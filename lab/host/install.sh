@@ -70,6 +70,7 @@ sed -i 's/listen 80 /listen 8080 /; s/listen \[::\]:80 /listen [::]:8080 /' /etc
 sed -i 's/^listen=NO/listen=YES/; s/^listen_ipv6=YES/listen_ipv6=NO/' /etc/vsftpd.conf
 if [ "$quiet" = yes ]; then
     printf 'ServerTokens Prod\nServerSignature Off\n' > /etc/apache2/conf-enabled/zz-lab.conf
+    sed -i '/server_tokens/d' /etc/nginx/nginx.conf  # Debian 13 has it already
     echo 'server_tokens off;' > /etc/nginx/conf.d/lab.conf
     echo 'DebianBanner no' > /etc/ssh/sshd_config.d/lab.conf
     sed -i 's/^options {/options { version "none";/' /etc/bind/named.conf.options

@@ -30,7 +30,7 @@ u24r-now    ubuntu:noble-20240423    now      no  rest
 d12r-2023   debian:bookworm-20230904 20230904 no  rest
 d12r-now    debian:bookworm-20230904 now      no  rest
 d13r-now    debian:trixie-20250811   now      no  rest
-u22-t1      ubuntu:jammy-20220428    20230215 no  exam
+u22-t1      ubuntu:jammy-20220428    20230620 no  exam
 u22-t2      ubuntu:jammy-20220428    20250610 yes exam
 u24-t1      ubuntu:noble-20240423    20240905 yes exam
 u24-t2      ubuntu:noble-20240423    20260320 no  exam
