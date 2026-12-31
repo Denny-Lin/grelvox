@@ -59,8 +59,9 @@ jobs:
         if: always()
         run: |
           nmap --version | head -1
+          sudo nmap -Pn -n -sU -sV --version-intensity 2 --host-timeout 4m --script snmp-sysdescr,ntp-info,dns-nsid -p $(cat lab/ports-udp) -oX work/nmap-udp.xml -oN work/nmap-udp.txt -iL work/ips > /dev/null &
           time nmap -Pn -n -sT -sV --script vulners,banner -p $(cat lab/ports) -oX work/nmap.xml -oN work/nmap.txt -iL work/ips > /dev/null
-          sudo nmap -Pn -n -sU -sV --version-light --script snmp-sysdescr,ntp-info,dns-nsid -p $(cat lab/ports-udp) -oX work/nmap-udp.xml -oN work/nmap-udp.txt -iL work/ips > /dev/null || true
+          wait
           grep -c 'CVE-' work/nmap.txt || true
           grep -E '^Nmap scan|^[0-9]+/tcp +open' work/nmap.txt
           grep -E '^Nmap scan|^[0-9]+/udp +open ' work/nmap-udp.txt
@@ -137,7 +138,7 @@ jobs:
           image=${{ matrix.image }} n=100
           bash lab/hosts.sh $image
           for mode in normal aggressive; do
-            for speed in fast steady slow; do
+            for speed in fast steady slow count; do
               n=$((n + 1)); echo "== $image $mode $speed"
               bash lab/guard.sh $image $image-$mode-$speed 172.30.0.$n $mode &
             done
@@ -147,8 +148,8 @@ jobs:
       - name: What fail2ban counts, and visits until a service refuses
         run: |
           image=${{ matrix.image }}
-          bash lab/questions.sh $image > work/questions-$image &
           for mode in normal aggressive; do
+            python3 lab/count.py $image-$mode-count > work/questions-$image-$mode &
             python3 lab/limits.py $image-$mode-fast 0 200 > work/limits-$image-$mode-fast &
             python3 lab/limits.py $image-$mode-steady 5 130 > work/limits-$image-$mode-steady &
             python3 lab/limits.py $image-$mode-slow 60 12 > work/limits-$image-$mode-slow &
