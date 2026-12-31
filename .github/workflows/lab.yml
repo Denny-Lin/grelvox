@@ -123,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [u22-now, d13-now, d12m-now]
+        image: [u22-now, d13-now, d12m-now, d13m-now]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     continue-on-error: true
@@ -137,10 +137,11 @@ jobs:
           image=${{ matrix.image }} n=100
           bash lab/hosts.sh $image
           for mode in normal aggressive; do
-            for speed in fast slow; do
+            for speed in fast steady slow; do
               n=$((n + 1)); echo "== $image $mode $speed"
-              bash lab/guard.sh $image $image-$mode-$speed 172.30.0.$n $mode
+              bash lab/guard.sh $image $image-$mode-$speed 172.30.0.$n $mode &
             done
+            wait
           done
           sleep 20
       - name: What fail2ban counts, and visits until a service refuses
@@ -148,8 +149,9 @@ jobs:
           image=${{ matrix.image }}
           bash lab/questions.sh $image > work/questions-$image &
           for mode in normal aggressive; do
-            bash lab/limits.sh $image-$mode-fast 0 120 > work/limits-$image-$mode-fast &
-            bash lab/limits.sh $image-$mode-slow 60 12 > work/limits-$image-$mode-slow &
+            python3 lab/limits.py $image-$mode-fast 0 200 > work/limits-$image-$mode-fast &
+            python3 lab/limits.py $image-$mode-steady 5 130 > work/limits-$image-$mode-steady &
+            python3 lab/limits.py $image-$mode-slow 60 12 > work/limits-$image-$mode-slow &
           done
           wait
           tail -n +1 work/questions-* work/limits-*
@@ -157,7 +159,9 @@ jobs:
         if: always()
         with:
           name: limits-${{ matrix.image }}
-          path: work/*limits*
+          path: |
+            work/limits-*
+            work/questions-*
 
   windows:
     strategy:
