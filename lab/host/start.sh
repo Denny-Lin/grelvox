@@ -1,5 +1,6 @@
 #!/bin/bash
 # Starts the services. The database takes connections from the network and has one user who may use them.
+[ "$ROLE" = more ] && exec bash /lab/start-more.sh
 . /etc/os-release
 mkdir -p /run/sshd /run/named /run/mysqld /run/vsftpd/empty /run/php-fpm
 /usr/sbin/sshd -E /var/log/sshd.log

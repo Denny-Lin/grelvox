@@ -1,0 +1,14 @@
+#!/bin/bash
+# Lets the services take connections from the network. Each keeps the texts it shows by default.
+set -euo pipefail
+postconf -e 'inet_interfaces = all' 'myhostname = mail.lab.test'
+sed -i 's/^Listen localhost:631/Listen *:631/; s/^\( *\)Order allow,deny/\1Order allow,deny\n\1Allow all/' /etc/cups/cupsd.conf
+for d in /etc/postgresql/*/main; do
+    echo "listen_addresses = '*'" >> "$d/postgresql.conf"
+    echo 'host all all 172.30.0.0/24 scram-sha-256' >> "$d/pg_hba.conf"
+done
+sed -i 's/^bind .*/bind 0.0.0.0/; s/^protected-mode yes/protected-mode no/' /etc/redis/redis.conf
+printf 'agentaddress udp:161\nrocommunity public 172.30.0.0/24\n' > /etc/snmp/snmpd.conf
+printf '[files]\npath = /srv\n' > /etc/rsyncd.conf
+printf 'listener 1883 0.0.0.0\nallow_anonymous true\n' > /etc/mosquitto/conf.d/lab.conf
+printf '\nfrontend stats\n    mode http\n    bind *:8404\n    stats enable\n    stats uri /\n' >> /etc/haproxy/haproxy.cfg

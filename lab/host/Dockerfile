@@ -2,6 +2,8 @@ ARG BASE
 FROM ${BASE}
 ARG STATE
 ARG QUIET=no
-COPY install.sh start.sh /lab/
-RUN bash /lab/install.sh "$STATE" "$QUIET"
+ARG ROLE=web
+COPY install.sh start.sh more.sh start-more.sh /lab/
+RUN bash /lab/install.sh "$STATE" "$QUIET" "$ROLE"
+ENV ROLE=$ROLE
 CMD ["bash", "/lab/start.sh"]

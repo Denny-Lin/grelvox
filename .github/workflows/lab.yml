@@ -4,7 +4,7 @@ name: Lab
 
 on:
   push:
-    paths: ["lab/**", .github/workflows/lab.yml]
+    paths: ["lab/**", "!lab/score.py", .github/workflows/lab.yml]
   workflow_dispatch:
 
 permissions:
@@ -19,30 +19,7 @@ env:
   RAGNAR: 086ccc7dd983b39f43e7bc6161e3739bc0825475
 
 jobs:
-  feeds:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    continue-on-error: true
-    steps:
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        id: feeds
-        with:
-          path: ~/.babylon
-          key: feeds-1
-      - if: steps.feeds.outputs.cache-hit != 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: "1.27"
-      - if: steps.feeds.outputs.cache-hit != 'true'
-        run: |
-          git clone -q https://github.com/pwngoblin/babylon && cd babylon && git checkout -q "$BABYLON"
-          go build -o babylon ./cmd/babylon
-          ./babylon update-feeds 2>&1 | tail -40
-          ./babylon update-feeds --status
-          du -sh ~/.babylon
-
   scan:
-    needs: feeds
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     continue-on-error: true
@@ -56,11 +33,12 @@ jobs:
           key: feeds-1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: "1.27"
+          go-version: "1.27.5"
       - name: Start the computers
         run: |
           sudo apt-get -qq update && sudo apt-get -qq -y install nmap > /dev/null
           bash lab/hosts.sh
+          cut -d' ' -f1 work/hosts > work/ips
       - name: Get the scanners
         run: |
           mkdir -p work/ragnar
@@ -73,7 +51,8 @@ jobs:
         if: always()
         run: |
           nmap --version | head -1
-          time nmap -Pn -n -sT -sV --script vulners,banner -p 21,22,53,80,3306,8080 -oX work/nmap.xml -oN work/nmap.txt 172.30.0.11-23 > /dev/null
+          time nmap -Pn -n -sT -sV --script vulners,banner -p $(cat lab/ports) -oX work/nmap.xml -oN work/nmap.txt -iL work/ips > /dev/null
+          sudo nmap -Pn -n -sU -sV --script snmp-info,snmp-sysdescr -p 161 -oX work/nmap-udp.xml -iL work/ips | grep -E 'scan report|^161|sysdescr|Linux' || true
           grep -c 'CVE-' work/nmap.txt || true
           grep -E '^Nmap scan|^[0-9]+/tcp' work/nmap.txt
       - name: Patch data of the distributions through Ragnar
@@ -84,7 +63,7 @@ jobs:
       - name: Babylon
         if: always()
         run: |
-          time ~/babylon/babylon scan $(cut -d" " -f1 work/hosts) --timing fast-lan < /dev/null 2>&1 | tail -60
+          time ~/babylon/babylon scan $(cat work/ips) --timing fast-lan < /dev/null 2>&1 | tail -60
           ~/babylon/babylon scans list
           ~/babylon/babylon scans export 1 --format json -o work/babylon.json
       - name: Questions that lead to a block

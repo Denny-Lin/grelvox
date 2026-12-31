@@ -1,0 +1,36 @@
+# Downloads the vulnerability data that babylon needs, once, for the workflow Lab.
+name: Feeds
+
+on:
+  push:
+    paths: [.github/workflows/feeds.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BABYLON: 52b9e2383aefa9271acb3ecbb072c6970cb7e186
+
+jobs:
+  feeds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: feeds
+        with:
+          path: ~/.babylon
+          key: feeds-1
+      - if: steps.feeds.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
+      - if: steps.feeds.outputs.cache-hit != 'true'
+        run: |
+          git clone -q https://github.com/pwngoblin/babylon && cd babylon && git checkout -q "$BABYLON"
+          go build -o babylon ./cmd/babylon
+          ./babylon update-feeds 2>&1 | tail -40
+          ./babylon update-feeds --status
+          du -sh ~/.babylon
