@@ -6,11 +6,11 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get -qq -y install openssl > /dev/null
 for p in openssh-server exim4-daemon-light lighttpd tomcat10 tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
     influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc \
-    freeradius nagios-nrpe-server munin-node git subversion inn2 distcc minidlna unbound pdns-server pdns-backend-bind \
+    freeradius nagios-nrpe-server munin-node git subversion distcc minidlna unbound pdns-server pdns-backend-bind \
     dnsmasq beanstalkd gearman-job-server tgt docker-registry cockpit-ws varnish tinyproxy privoxy firebird3.0-server \
     dropbear-bin prometheus-node-exporter prometheus zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd \
     mumble-server clamav-daemon spamd spamassassin nut-server coturn pgbouncer transmission-daemon bacula-fd \
-    valkey-server apcupsd; do
+    valkey-server apcupsd inn2; do
     apt-cache show "$p" > /dev/null 2>&1 || { echo "$p not in this distribution" >> /lab/skipped; continue; }
     timeout 600 apt-get -qq -y install --no-install-recommends "$p" > /tmp/out 2>&1 || { echo "$p not installed: $(tail -1 /tmp/out)" >> /lab/skipped; dpkg --configure -a > /dev/null 2>&1; }
 done
@@ -42,12 +42,13 @@ mkdir -p /srv/git /srv/svn; svnadmin create /srv/svn/lab 2> /dev/null; git init 
 unit git "/usr/bin/git daemon --reuseaddr --base-path=/srv/git"
 unit svn "/usr/bin/svnserve -d --foreground -r /srv/svn"
 edit /etc/default/distcc 's/^STARTDISTCC=.*/STARTDISTCC="true"/; s/^ALLOWEDNETS=.*/ALLOWEDNETS="172.30.0.0\/24"/; s/^LISTENER=.*/LISTENER=""/'
-put /etc/unbound/unbound.conf.d/lab.conf <<< $'server:\n interface: 0.0.0.0@5301\n access-control: 0.0.0.0/0 allow'
+put /etc/unbound/unbound.conf.d/lab.conf <<< $'server:\n port: 5301\n interface: 0.0.0.0\n access-control: 0.0.0.0/0 allow'
 [ -d /etc/powerdns ] && printf 'local-address=0.0.0.0\nlocal-port=5302\n' > /etc/powerdns/pdns.d/lab.conf
 put /etc/dnsmasq.d/lab.conf <<< $'port=53\nbind-interfaces\nno-resolv'
-systemctl disable systemd-resolved > /dev/null 2>&1
+systemctl disable systemd-resolved unbound-resolvconf > /dev/null 2>&1
 edit /etc/default/beanstalkd 's/^BEANSTALKD_LISTEN_ADDR=.*/BEANSTALKD_LISTEN_ADDR=0.0.0.0/'
 edit /etc/default/gearman-job-server 's/^PARAMS=.*/PARAMS="--listen=0.0.0.0"/'
+systemctl disable cockpit.socket > /dev/null 2>&1; rm -f /lib/systemd/system/cockpit.socket
 unit cockpit "$(ls /usr/lib/cockpit/cockpit-ws /usr/libexec/cockpit-ws 2> /dev/null | head -1) --no-tls -p 9095"
 edit /etc/tinyproxy/tinyproxy.conf 's/^Allow .*//'
 edit /etc/privoxy/config 's/^listen-address.*//' && echo 'listen-address 0.0.0.0:8118' >> /etc/privoxy/config

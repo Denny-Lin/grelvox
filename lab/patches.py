@@ -9,10 +9,18 @@ Standard input has the package lists of the lab (folder truth); only their sourc
 """
 import bz2
 import collections
+import concurrent.futures
+import email.utils
+import functools
 import json
+import os
+import re
 import sys
 import tarfile
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from order import older  # noqa: E402
 
 UBUNTU = {"Ubuntu:22.04:LTS": "jammy", "Ubuntu:24.04:LTS": "noble"}
 OSV = "https://security-metadata.canonical.com/osv/osv-all.tar.xz"
@@ -26,6 +34,56 @@ def fetch(url):
 
 def empty():
     return {"fixed": {}, "notices": {}, "open": [], "none": [], "versions": set()}
+
+
+# Sources whose files a web server shows by default. Files that the build made carry the date of the
+# newest entry in the changelog, so that date names the package.
+DATED = ["apache2", "cups", "tomcat9", "tomcat10", "icecast2", "transmission", "cockpit", "lighttpd", "nginx"]
+
+
+def text(url):
+    try:
+        return fetch(url).read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def dates(system, source, versions):
+    """{date as a number: version} from the public changelog"""
+    newest = sorted(versions, key=functools.cmp_to_key(lambda a, b: -1 if older(a, b) else 1), reverse=True)
+    for version in newest[:6]:
+        bare, where = version.split(":", 1)[-1], "%s/%s/%s_%s" % (source[0], source, source, version.split(":", 1)[-1])
+        if system in ("jammy", "noble"):
+            urls = ["https://changelogs.ubuntu.com/changelogs/pool/%s/%s/changelog" % (area, where) for area in ("main", "universe")]
+        else:
+            urls = ["https://metadata.ftp-master.debian.org/changelogs/main/%s_changelog" % where]
+        for log in map(text, urls):
+            found = re.findall(r"^\S+ \(([^)]+)\)[^\n]*\n(?:(?!^ -- ).*\n)*? -- .*>  (.*)$", log, re.M)
+            if found:
+                out = {}
+                for name, date in found:
+                    out.setdefault(int(email.utils.parsedate_to_datetime(date).timestamp()), name)
+                return out
+    return {}
+
+
+def postgres_lines():
+    """{main version: {line of the refusal in the source code: [versions]}}"""
+    def one(tag):
+        main_, minor = tag
+        file = "tcop/backend_startup.c" if main_ >= 17 else "postmaster/postmaster.c"
+        code = text("https://raw.githubusercontent.com/postgres/postgres/REL_%d_%d/src/backend/%s" % (main_, minor, file)).split("\n")
+        at = next((i for i, line in enumerate(code) if "unsupported frontend protocol" in line), None)
+        if at is None:
+            return None
+        start = next(i for i in range(at, 0, -1) if "ereport(" in code[i])
+        return main_, minor, start + 1
+    out = collections.defaultdict(lambda: collections.defaultdict(list))
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for found in pool.map(one, [(m, n) for m in (14, 15, 16, 17) for n in range(35)]):
+            if found:
+                out[found[0]][found[2]].append("%d.%d" % found[:2])
+    return out
 
 
 def main():
@@ -79,9 +137,16 @@ def main():
                     mine["versions"].add(fix)
                 else:
                     mine["open"].append(cve)
+    for system, sources in out.items():
+        for source in DATED:
+            if source in sources:
+                sources[source]["dates"] = dates(system, source, sources[source]["versions"])
+                print(system, source, len(sources[source]["dates"]), "dates in the changelog")
+    out["postgres lines"] = postgres_lines()
+    print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
     with open(sys.argv[1], "w") as file:
         json.dump(out, file, default=sorted)
-    print({c: (len(s), sum(len(a["fixed"]) for a in s.values())) for c, s in out.items()})
+    print({c: (len(s), sum(len(a["fixed"]) for a in s.values())) for c, s in out.items() if c in ("jammy", "noble", "bookworm", "trixie")})
 
 
 if __name__ == "__main__":

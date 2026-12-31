@@ -6,6 +6,7 @@ Every open CVE is then "open" (each package with the shown version misses the fi
 """
 import base64
 import collections
+import email.utils
 import json
 import re
 
@@ -30,7 +31,7 @@ RULES = [
     ({21, 2121}, rb"\(vsFTPd ([\d.]+)\)", "vsftpd"), ({21, 2121}, rb"ProFTPD ([\d.]+\w*)", "proftpd-dfsg"),
     ({25}, rb"ESMTP Exim ([\d.]+)", "exim4"), ({25}, rb"Postfix ([\d.]+)", "postfix"), ({119}, rb"INN ([\d.]+)", "inn2"),
     ({389}, rb"OpenLDAP ([\d.]+)", "openldap"), ({873}, rb"@RSYNCD: ([\d.]+)", "?rsync protocol"),
-    ({1883}, rb"mosquitto version ([\d.]+)", "mosquitto"), ({2181}, rb"[Zz]ookeeper.version[:=] ?([\w.+~-]+)", "zookeeper"),
+    ({1883}, rb"mosquitto version ([\d.]+)", "mosquitto"), ({2181}, rb"[Zz]ookeeper.version[:=] ?([\w.+~-]*?\w)-(?:-1|\$\{|[0-9a-f]{20})", "zookeeper"),
     ({3493}, rb"upsd ([\d.]+)", "nut"), ({3310}, rb"ClamAV ([\d.]+)", "clamav"), ({4222}, rb'"version":"([\d.]+)"', "nats-server"),
     ({4730}, rb"OK ([\d.]+)", "gearmand"), ({4949}, rb"version: ([\d.]+)", "munin"), ({5672}, rb"RabbitMQ.{0,60}?version\w?[^\d]{1,8}([\d.]+)", "rabbitmq-server"),
     ({5672}, rb"version[^\d]{1,8}([\d.]+)", "rabbitmq-server"),
@@ -86,10 +87,14 @@ def read(raw, patches):
     out = {}
     for ip, answers in hosts.items():
         votes = collections.Counter()
+        for answer, _, text in answers:
+            for system, source, version in dated(patches, text):
+                votes[system] += 50
         for answer, versions, text in answers:
             for source, version in versions:
                 version = package(version)
-                for system, sources in patches.items():
+                for system in SYSTEMS:
+                    sources = patches.get(system, {})
                     for name in (source, source + "-" + ".".join(version.split(".")[:2])):
                         known = {plain(v) for v in sources.get(name, {}).get("versions", [])}
                         if "-" in version and plain(version) in known:
@@ -104,10 +109,37 @@ def read(raw, patches):
         for answer, versions, _ in answers:
             for source, version in versions:
                 out[ip, answer["port"], source] = judge(patches, system, source, package(version))
+        for answer, versions, text in answers:
+            # The date of a file names the package exactly; where the server also shows a version, both must agree.
+            for home, source, version in dated(patches, text):
+                if home == system and all(upstream(version) == upstream(package(v) + "-0") for s, v in versions if s == source):
+                    out[ip, answer["port"], source] = dict(judge(patches, system, source, version), how="date")
+            line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
+            if line and system:
+                for source in patches[system]:
+                    if source.startswith("postgresql-"):
+                        same = patches.get("postgres lines", {}).get(source[11:], {}).get(line.group(1).decode())
+                        if same:
+                            out[ip, answer["port"], source] = dict(judge(patches, system, source, *same), how="line")
     return out
 
 
-def judge(patches, system, source, version):
+def dated(patches, text):
+    """[(system, source, version)] for the dates of files (Last-Modified) that are the date of a package"""
+    out = []
+    for date in set(re.findall(rb"Last-Modified: ([^\r\n]+)", text)):
+        try:
+            stamp = str(int(email.utils.parsedate_to_datetime(date.decode()).timestamp()))
+        except (ValueError, TypeError):
+            continue
+        for system in SYSTEMS:
+            for source, about in patches.get(system, {}).items():
+                if stamp in about.get("dates", {}):
+                    out.append((system, source, about["dates"][stamp]))
+    return out
+
+
+def judge(patches, system, source, version, *others):
     result = {"system": system, "source": source, "version": version, "kind": "upstream", "open": set(), "maybe": set()}
     sources = patches.get(system, {})
     about = sources.get(source) or sources.get(source + "-" + ".".join(version.split(".")[:2]))
@@ -122,7 +154,7 @@ def judge(patches, system, source, version):
         epochs = {v.split(":")[0] for v in about["versions"] if ":" in v}
         same, result["kind"] = [(max(epochs) + ":" if epochs else "") + version], "exact"
     else:
-        same = [v for v in about["versions"] if upstream(v) == version]
+        same = [v for v in about["versions"] if upstream(v) in (version, *others)]
     if not same:
         return dict(result, unknown=True)
     for cve, fix in about["fixed"].items():
