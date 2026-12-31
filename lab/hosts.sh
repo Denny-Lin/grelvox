@@ -58,6 +58,7 @@ while read -r ip name; do
     docker cp -q "$name:/lab/packages" "../work/truth/$name"
     docker cp -q "$name:/lab/skipped" "../work/skipped-$name" 2> /dev/null || true
     sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$name")" -n ss -Hltnup > "../work/listening-$name" || true
+    docker exec -i "$name" bash < dates.sh > "../work/dates-$name" 2> /dev/null || true
     open=; for p in $(tr , ' ' < ports); do timeout 2 bash -c "</dev/tcp/$ip/$p" 2>/dev/null && open="$open $p"; done
     echo "$ip $name open:$open"
     docker exec "$name" sh -c 'command -v systemctl > /dev/null && systemctl --failed --no-legend --plain | cut -c1-90' || true

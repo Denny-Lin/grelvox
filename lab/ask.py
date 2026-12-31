@@ -44,8 +44,8 @@ SNMP = der(0x30, der(2, b"\x01"), der(4, b"public"), der(0xA0, der(2, b"\x01"), 
 TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 TLS.check_hostname, TLS.verify_mode = False, ssl.CERT_NONE
 MQTT = bytes([0x10, 16]) + b"\x00\x04MQTT\x04\x02\x00\x3c\x00\x04lab1"
-SYS = bytes([0x82, 23, 0, 1]) + b"\x00\x12$SYS/broker/version\x00"
-POSTGRES = struct.pack(">II", 8, 196608)
+SYS = bytes([0x82, 24, 0, 1]) + b"\x00\x13$SYS/broker/version\x00"
+POSTGRES = struct.pack(">II", 8, 1 << 16)  # asks for protocol 1.0; the refusal names the line of the source code
 
 
 def dns(name, tcp):
@@ -84,8 +84,8 @@ TCP = {
     11211: [("version", [b"version\r\n", b"quit\r\n"])], 11300: [("stats", [b"stats\r\n", b"quit\r\n"])],
     1433: [("prelogin", [TDS])], 5985: [("ntlm", [winrm])], 135: [("banner", [None])],
 }
-PATHS = {631: [b"/"], 2379: [b"/version"], 5000: [b"/v2/"], 8086: [b"/ping"], 9090: [b"/version"], 9091: [b"/api/v1/status/buildinfo"], 9092: [b"/transmission/rpc"],
-         9095: [b"/"], 9100: [b"/metrics"], 8000: [b"/status-json.xsl"], 8080: [b"/", b"/lab-not-there"], 80: [b"/", b"/lab-not-there"], 8404: [b"/"], 8118: [b"/"]}
+PATHS = {631: [b"/", b"/cups.css"], 2379: [b"/version"], 5000: [b"/v2/"], 8086: [b"/ping"], 9090: [b"/version"], 9091: [b"/api/v1/status/buildinfo"], 9092: [b"/transmission/rpc", b"/transmission/web/index.html"],
+         9095: [b"/"], 9100: [b"/metrics"], 8000: [b"/status-json.xsl", b"/style.css"], 8080: [b"/", b"/lab-not-there"], 80: [b"/", b"/lab-not-there", b"/icons/README.html", b"/icons/ubuntu-logo.png", b"/icons/openlogo-75.png"], 8404: [b"/"], 8118: [b"/"]}
 SIP = b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/UDP lab;branch=z9hG4bK1;rport\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nContact: <sip:lab@lab>\r\nMax-Forwards: 5\r\nContent-Length: 0\r\n\r\n"
 UDP = {
     53: ("version", dns(b"version.bind", False)), 5301: ("version", dns(b"version.bind", False)), 5302: ("version", dns(b"version.bind", False)),
@@ -153,7 +153,7 @@ def one_host(line):
     for port in UDP_PORTS:
         try:
             out.append(udp(ip, port))
-        except (OSError, KeyError) as error:
+        except OSError as error:
             out.append({"ip": ip, "port": port, "kind": "udp", "question": "", "error": repr(error)})
     return out
 

@@ -53,6 +53,8 @@ jobs:
           pip -q install requests
           git clone -q https://github.com/pwngoblin/babylon ~/babylon && cd ~/babylon && git checkout -q "$BABYLON"
           go build -o babylon ./cmd/babylon
+          go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.4.10 2>&1 | tail -3
+          ~/go/bin/nuclei -update-templates 2>&1 | tail -2 || true
       - name: Nmap with vulners
         if: always()
         run: |
@@ -64,7 +66,13 @@ jobs:
           grep -E '^Nmap scan|^[0-9]+/udp +open ' work/nmap-udp.txt
       - name: Patch data of the distributions through Ragnar
         if: always()
-        run: time python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar.json
+        run: |
+          time python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar-once.json
+          # It stops asking ubuntu.com after one slow answer and keeps what it has. Give it more chances.
+          for i in $(seq 12); do
+            python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar.json 2> work/ragnar.log
+            grep -q 'lookup failed' work/ragnar.log || break
+          done; echo "asked $i times"; cat work/ragnar.log
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.babylon
@@ -72,6 +80,7 @@ jobs:
       - name: Babylon
         if: always()
         run: |
+          export PATH="$PATH:$HOME/go/bin"
           ~/babylon/babylon doctor || true
           ~/babylon/babylon update-feeds --status || true
           time ~/babylon/babylon scan $(cat work/ips) --ports "$(cat lab/ports)" --timing fast-lan < /dev/null 2>&1 | tail -60
