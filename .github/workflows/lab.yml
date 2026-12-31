@@ -20,8 +20,12 @@ env:
 
 jobs:
   scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [web, more, rest]
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 75
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -37,12 +41,19 @@ jobs:
       - name: Start the computers
         run: |
           sudo apt-get -qq update && sudo apt-get -qq -y install nmap > /dev/null
-          bash lab/hosts.sh
+          bash lab/hosts.sh ${{ matrix.role }}
           cut -d' ' -f1 work/hosts > work/ips
+      - name: Raw answers
+        if: always()
+        run: |
+          time python3 lab/ask.py work/hosts lab/ports lab/ports-udp > work/raw.json
+          python3 -c "import json; a = json.load(open('work/raw.json')); print(len(a), 'questions,', sum(any(x.get('answers', [])) for x in a), 'answered')"
       - name: Get the scanners
+        if: always()
         run: |
           mkdir -p work/ragnar
           curl -sSfL -o work/ragnar/distro_cve.py "https://raw.githubusercontent.com/PierreGode/Ragnar/$RAGNAR/distro_cve.py"
+          pip -q install requests
           git clone -q https://github.com/pwngoblin/babylon ~/babylon && cd ~/babylon && git checkout -q "$BABYLON"
           go build -o babylon ./cmd/babylon
           ./babylon doctor || true
@@ -52,14 +63,13 @@ jobs:
         run: |
           nmap --version | head -1
           time nmap -Pn -n -sT -sV --script vulners,banner -p $(cat lab/ports) -oX work/nmap.xml -oN work/nmap.txt -iL work/ips > /dev/null
-          sudo nmap -Pn -n -sU -sV --script snmp-info,snmp-sysdescr -p 161 -oX work/nmap-udp.xml -iL work/ips | grep -E 'scan report|^161|sysdescr|Linux' || true
+          sudo nmap -Pn -n -sU -sV --version-light --script snmp-sysdescr,ntp-info,dns-nsid -p $(cat lab/ports-udp) -oX work/nmap-udp.xml -oN work/nmap-udp.txt -iL work/ips > /dev/null || true
           grep -c 'CVE-' work/nmap.txt || true
-          grep -E '^Nmap scan|^[0-9]+/tcp' work/nmap.txt
+          grep -E '^Nmap scan|^[0-9]+/tcp +open' work/nmap.txt
+          grep -E '^Nmap scan|^[0-9]+/udp +open ' work/nmap-udp.txt
       - name: Patch data of the distributions through Ragnar
         if: always()
-        run: |
-          pip -q install requests
-          time python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar.json
+        run: time python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar.json
       - name: Babylon
         if: always()
         run: |
@@ -69,14 +79,18 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: answers
+          name: answers-${{ matrix.role }}
           path: |
             work
             !work/ragnar-cache
 
   limits:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [u22-now, d13-now, d12m-now]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -85,26 +99,55 @@ jobs:
       - name: Start the computers
         run: |
           sudo apt-get -qq update && sudo apt-get -qq -y install nmap > /dev/null
-          bash lab/hosts.sh u22-now d13-now d12m-now
-          n=100
-          for image in u22-now d13-now d12m-now; do
-            for mode in normal aggressive; do
-              for speed in fast slow; do
-                n=$((n + 1)); echo "== $image $mode $speed"
-                bash lab/guard.sh $image $image-$mode-$speed 172.30.0.$n $mode
-              done
+          image=${{ matrix.image }} n=100
+          bash lab/hosts.sh $image
+          for mode in normal aggressive; do
+            for speed in fast slow; do
+              n=$((n + 1)); echo "== $image $mode $speed"
+              bash lab/guard.sh $image $image-$mode-$speed 172.30.0.$n $mode
             done
           done
           sleep 20
-      - name: What fail2ban counts at the SSH server
-        run: bash lab/questions.sh u22-now & bash lab/questions.sh d13-now > q; wait; cat q
-      - name: Visits until a service refuses
+      - name: What fail2ban counts, and visits until a service refuses
         run: |
-          for image in u22-now d13-now d12m-now; do
-            for mode in normal aggressive; do
-              bash lab/limits.sh $image-$mode-fast 0 120 > work/$image-$mode-fast &
-              bash lab/limits.sh $image-$mode-slow 60 12 > work/$image-$mode-slow &
-            done
+          image=${{ matrix.image }}
+          bash lab/questions.sh $image > work/questions-$image &
+          for mode in normal aggressive; do
+            bash lab/limits.sh $image-$mode-fast 0 120 > work/limits-$image-$mode-fast &
+            bash lab/limits.sh $image-$mode-slow 60 12 > work/limits-$image-$mode-slow &
           done
           wait
-          tail -n +1 work/*-fast work/*-slow
+          tail -n +1 work/questions-* work/limits-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: limits-${{ matrix.image }}
+          path: work/*limits*
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Start the services and write down what is installed
+        shell: pwsh
+        run: ./lab/windows.ps1
+      - name: Raw answers and Nmap
+        if: always()
+        shell: bash
+        run: |
+          python lab/ask.py work/hosts lab/ports-windows lab/ports-udp > work/raw.json
+          export PATH="$PATH:/c/Program Files (x86)/Nmap"
+          nmap --unprivileged -Pn -n -sT -sV --script vulners,banner,rdp-ntlm-info,ms-sql-info,ms-sql-ntlm-info,http-ntlm-info,smb-protocols,smb2-security-mode,smb-os-discovery -p "$(cat lab/ports-windows)" -oX work/nmap.xml -oN work/nmap.txt "$(cut -d' ' -f1 work/hosts)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: answers-${{ matrix.os }}
+          path: work

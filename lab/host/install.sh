@@ -33,6 +33,7 @@ esac > /etc/apt/sources.list
 printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\n' > /etc/apt/apt.conf.d/99lab
 apt-get -qq update
 apt-get -qq -y dist-upgrade > /dev/null
+if [ "$role" = rest ]; then bash /lab/rest.sh; exit; fi
 if [ "$role" = more ]; then
     apt-get -qq -y install --no-install-recommends openssh-server postfix dovecot-imapd dovecot-pop3d samba cups postgresql redis-server \
         memcached snmpd slapd rsync squid haproxy proftpd-core mosquitto xrdp > /dev/null
