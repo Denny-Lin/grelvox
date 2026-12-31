@@ -1,0 +1,102 @@
+# Starts computers with old and new packages, looks at them from the network with existing scanners and
+# keeps all raw answers. A failure only shows in the run and sends no mail.
+name: Lab
+
+on:
+  push:
+    paths: ["lab/**", .github/workflows/lab.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BABYLON: 52b9e2383aefa9271acb3ecbb072c6970cb7e186
+  RAGNAR: 086ccc7dd983b39f43e7bc6161e3739bc0825475
+
+jobs:
+  feeds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: feeds
+        with:
+          path: ~/.babylon
+          key: feeds-1
+      - if: steps.feeds.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27"
+      - if: steps.feeds.outputs.cache-hit != 'true'
+        run: |
+          git clone -q https://github.com/pwngoblin/babylon && cd babylon && git checkout -q "$BABYLON"
+          go build -o babylon ./cmd/babylon
+          ./babylon update-feeds 2>&1 | tail -40
+          ./babylon update-feeds --status
+          du -sh ~/.babylon
+
+  scan:
+    needs: feeds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.babylon
+          key: feeds-1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27"
+      - name: Start the computers
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq -y install nmap > /dev/null
+          bash lab/hosts.sh
+      - name: Get the scanners
+        run: |
+          mkdir -p work/ragnar
+          curl -sSfL -o work/ragnar/distro_cve.py "https://raw.githubusercontent.com/PierreGode/Ragnar/$RAGNAR/distro_cve.py"
+          git clone -q https://github.com/pwngoblin/babylon ~/babylon && cd ~/babylon && git checkout -q "$BABYLON"
+          go build -o babylon ./cmd/babylon
+          ./babylon doctor || true
+          ./babylon update-feeds --status || true
+      - name: Nmap with vulners
+        if: always()
+        run: |
+          nmap --version | head -1
+          time nmap -Pn -n -sT -sV --script vulners,banner -p 21,22,53,80,3306,8080 -oX work/nmap.xml -oN work/nmap.txt 172.30.0.11-23 > /dev/null
+          grep -c 'CVE-' work/nmap.txt || true
+          grep -E '^Nmap scan|^[0-9]+/tcp' work/nmap.txt
+      - name: Patch data of the distributions through Ragnar
+        if: always()
+        run: |
+          pip -q install requests
+          time python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar.json
+      - name: Babylon
+        if: always()
+        run: |
+          time ~/babylon/babylon scan $(cut -d" " -f1 work/hosts) --timing fast-lan < /dev/null 2>&1 | tail -60
+          ~/babylon/babylon scans list
+          ~/babylon/babylon scans export 1 --format json -o work/babylon.json
+      - name: Questions that lead to a block
+        if: always()
+        run: |
+          bash lab/questions.sh u22-now &
+          bash lab/questions.sh d13-now > work/questions-d13.txt &
+          wait; cat work/questions-d13.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: answers
+          path: |
+            work
+            !work/ragnar-cache
