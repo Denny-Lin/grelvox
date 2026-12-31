@@ -148,6 +148,7 @@ jobs:
       - name: What fail2ban counts, and visits until a service refuses
         run: |
           image=${{ matrix.image }}
+          bash lab/others.sh $image 172.30.0.200 > work/questions-$image-others 2>&1 &
           for mode in normal aggressive; do
             python3 lab/count.py $image-$mode-count > work/questions-$image-$mode &
             python3 lab/limits.py $image-$mode-fast 0 200 > work/limits-$image-$mode-fast &

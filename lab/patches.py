@@ -12,6 +12,7 @@ import collections
 import concurrent.futures
 import email.utils
 import functools
+import io
 import json
 import os
 import re
@@ -48,6 +49,16 @@ def text(url):
         return ""
 
 
+def changelog(url):
+    if not url.endswith(".tar.xz"):
+        return text(url)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(fetch(url).read()), mode="r:xz") as archive:
+            return archive.extractfile("debian/changelog").read().decode("utf-8", "replace")
+    except (OSError, KeyError, tarfile.TarError):
+        return ""
+
+
 def dates(system, source, versions):
     """{date as a number: version} from the public changelog"""
     newest = sorted(versions, key=functools.cmp_to_key(lambda a, b: -1 if older(a, b) else 1), reverse=True)
@@ -56,8 +67,9 @@ def dates(system, source, versions):
         if system in ("jammy", "noble"):
             urls = ["https://changelogs.ubuntu.com/changelogs/pool/%s/%s/changelog" % (area, where) for area in ("main", "universe")]
         else:
-            urls = ["https://metadata.ftp-master.debian.org/changelogs/main/%s_changelog" % where]
-        for log in map(text, urls):
+            urls = ["https://security.debian.org/debian-security/pool/updates/main/%s.debian.tar.xz" % where,
+                    "https://deb.debian.org/debian/pool/main/%s.debian.tar.xz" % where]
+        for log in map(changelog, urls):
             found = re.findall(r"^\S+ \(([^)]+)\)[^\n]*\n(?:(?!^ -- ).*\n)*? -- .*>  (.*)$", log, re.M)
             if found:
                 out = {}
