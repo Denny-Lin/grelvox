@@ -13,15 +13,15 @@ RUN rm -f /etc/fail2ban/jail.d/* /lab/ready; touch /var/log/auth.log /var/log/ma
     printf "[sshd]\nenabled = true\nmode = $mode\nlogpath = /var/log/auth.log\n"; \
     jail apache2 apache-auth apache-badbots apache-noscript apache-overflows apache-botsearch; \
     jail nginx nginx-http-auth nginx-botsearch; jail vsftpd vsftpd; \
-    jail proftpd proftpd; jail postfix postfix; jail dovecot dovecot; \
-    command -v postfix > /dev/null && printf "[postfix]\nmode = $mode\nlogpath = /var/log/mail.log\n[dovecot]\nmode = $mode\nlogpath = /var/log/mail.log\n"; true; \
+    jail proftpd proftpd; \
+    for j in postfix dovecot; do jail \$j \$j; command -v \$j > /dev/null && printf "mode = $mode\nlogpath = /var/log/mail.log\n"; done; true; \
   } > /etc/fail2ban/jail.local; systemctl enable fail2ban
 END
 docker run -d --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --name "$name" --network lab --ip "$ip" "lab-$image-$mode" > /dev/null
 echo "$ip $name" >> "$(dirname "$0")/../work/hosts"
 for _ in $(seq 120); do docker exec "$name" test -e /lab/ready && break; sleep 1; done
 # The guard must work, or "never blocked" means nothing: made-up log lines have to block 203.0.113.7.
-for i in 1 2 3 4 5 6; do docker exec "$name" logger -t 'sshd[99]' "Failed password for root from 203.0.113.7 port 4000$i ssh2"; sleep 1; done
+for i in 1 2 3 4 5 6; do docker exec "$name" logger -p auth.info -t 'sshd[99]' "Failed password for root from 203.0.113.7 port 4000$i ssh2"; sleep 1; done
 works=no
 for _ in $(seq 20); do docker exec "$name" fail2ban-client status sshd 2>&1 | grep -q 'Banned IP list:.*203.0.113.7' && works=yes && break; sleep 1; done
 echo "$name guard works: $works, jails: $(docker exec "$name" fail2ban-client status 2>&1 | sed -n 's/.*Jail list:[[:space:]]*//p')"
