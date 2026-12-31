@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [web, more, rest]
+        role: [web, more, rest, exam, exam-more]
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     continue-on-error: true
@@ -47,18 +47,22 @@ jobs:
           python3 -c "import json; a = json.load(open('work/raw.json')); print(len(a), 'questions,', sum(any(x.get('answers', [])) for x in a), 'answered')"
       - name: Get the scanners
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p work/ragnar
           curl -sSfL -o work/ragnar/distro_cve.py "https://raw.githubusercontent.com/PierreGode/Ragnar/$RAGNAR/distro_cve.py"
           pip -q install requests
           git clone -q https://github.com/pwngoblin/babylon ~/babylon && cd ~/babylon && git checkout -q "$BABYLON"
           go build -o babylon ./cmd/babylon
-          go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.4.10 2>&1 | tail -3
-          ~/go/bin/nuclei -update-templates 2>&1 | tail -2 || true
+          mkdir ~/nuclei && cd ~/nuclei && gh release download -R projectdiscovery/nuclei -p '*_linux_amd64.zip' && unzip -q *.zip
+          ./nuclei -update-templates 2>&1 | tail -2 || true
       - name: Nmap with vulners
         if: always()
         run: |
           nmap --version | head -1
+          # Databases block an address after many visits without a login; each scanner starts unblocked.
+          for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done
           sudo nmap -Pn -n -sU -sV --version-intensity 2 --host-timeout 4m --script snmp-sysdescr,ntp-info,dns-nsid -p $(cat lab/ports-udp) -oX work/nmap-udp.xml -oN work/nmap-udp.txt -iL work/ips > /dev/null &
           time nmap -Pn -n -sT -sV --script vulners,banner -p $(cat lab/ports) -oX work/nmap.xml -oN work/nmap.txt -iL work/ips > /dev/null
           wait
@@ -81,7 +85,9 @@ jobs:
       - name: Babylon
         if: always()
         run: |
-          export PATH="$PATH:$HOME/go/bin"
+          # Databases block an address after many visits without a login; each scanner starts unblocked.
+          for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done
+          export PATH="$PATH:$HOME/nuclei"
           ~/babylon/babylon doctor || true
           ~/babylon/babylon update-feeds --status || true
           time ~/babylon/babylon scan $(cat work/ips) --ports "$(cat lab/ports)" --timing fast-lan < /dev/null 2>&1 | tail -60

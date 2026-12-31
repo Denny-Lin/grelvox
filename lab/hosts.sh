@@ -30,14 +30,26 @@ u24r-now    ubuntu:noble-20240423    now      no  rest
 d12r-2023   debian:bookworm-20230904 20230904 no  rest
 d12r-now    debian:bookworm-20230904 now      no  rest
 d13r-now    debian:trixie-20250811   now      no  rest
+u22-t1      ubuntu:jammy-20220428    20230215 no  exam
+u22-t2      ubuntu:jammy-20220428    20250610 yes exam
+u24-t1      ubuntu:noble-20240423    20240905 yes exam
+u24-t2      ubuntu:noble-20240423    20260320 no  exam
+d12-t1      debian:bookworm-20230904 20240215 yes exam
+d12-t2      debian:bookworm-20230904 20250715 no  exam
+d13-t1      debian:trixie-20250811   20260210 yes exam
+u22m-t1     ubuntu:jammy-20220428    20240610 no  exam-more
+u24m-t1     ubuntu:noble-20240423    20250820 no  exam-more
+d12m-t1     debian:bookworm-20230904 20241120 no  exam-more
+d13m-t1     debian:trixie-20250811   20260505 no  exam-more
 '
+# The computers "exam" and "exam-more" are for the last test only: nobody looked at them while the rules of see.py were made.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
 mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$5" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed "s/^exam$/web/; s/^exam-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"
