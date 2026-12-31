@@ -35,7 +35,7 @@ def visit(ip, port, gap, visits):
         answer = ask_once(ip, port)
         # A refusal is often an answer too ("Host is blocked", "Not allowed at this time", "429"), so an
         # answer only counts when it begins like the first one. HTTP shows its status in these 11 bytes.
-        if answer[:11] == normal[:11]:
+        if answer[:11] == normal[:11] or answer[:1] == normal[:1] == b"$":  # Redis starts with a length that changes
             good += 1
         elif first is None:
             first, words = i, answer
@@ -57,10 +57,7 @@ def main():
     # 203.0.113.7 is the made-up address of guard.sh.
     print(host, "fail2ban blocks us now:", "172.30.0.1'" in banned, banned.replace("'", "")[:400])
     # The proof that a block would have been seen: made-up failed logins of our own address, then one more visit.
-    for i in range(6):
-        subprocess.run(["docker", "exec", host, "logger", "-p", "auth.info", "-t", "sshd[99]", "Failed password for root from 172.30.0.1 port 4000%d ssh2" % i])
-        time.sleep(1)
-    time.sleep(8)
+    subprocess.run(["docker", "exec", host, "bash", "/lab/pretend.sh", "172.30.0.1", "sshd", "6"])
     print(host, "after made-up failures of our address SSH says:", ask_once(ip, 22)[:60] or "nothing")
 
 
