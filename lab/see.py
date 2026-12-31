@@ -20,7 +20,7 @@ RULES = [
     ({3306}, rb"5\.5\.5-([\d.]+-MariaDB-[\w.+~]+)", "mariadb"), ({3306}, rb"\n([\d.]+-MariaDB-[\w.+~]+)", "mariadb"),
     ({3306}, rb"\n(\d+\.\d+\.\d+(?:-[\w.+~]+)?)\0", "mysql-{0}.{1}"),
     ({53, 5301, 5302}, rb"unbound ([\d.]+)", "unbound"), ({53, 5301, 5302}, rb"PowerDNS Authoritative Server ([\d.]+)", "pdns"),
-    ({53, 5301, 5302}, rb"dnsmasq-([\d.]+)", "dnsmasq"), ({53, 5301, 5302}, rb"\x00[\x04-\x60](9\.\d+\.\d+[\w.+~-]*)", "bind9"),
+    ({53, 5301, 5302}, rb"dnsmasq-([\d.]+)", "dnsmasq"), ({53, 5301, 5302}, rb"[\x04-\x60](9\.\d+\.\d+[\w.+~-]*)", "bind9"),
     (None, rb"(?i)X-Powered-By: PHP/([\w.+~-]+)", "php{0}.{1}"), (None, rb"Server: Apache/([\d.]+)", "apache2"), (None, rb"Server: nginx/([\d.]+)", "nginx"),
     (None, rb"Server: lighttpd/([\d.]+)", "lighttpd"), (None, rb"Apache Tomcat/([\d.]+)", "tomcat{0}"), (None, rb"Server: CUPS/([\d.]+)", "cups"),
     (None, rb"Server: Icecast ([\d.]+)", "icecast2"), (None, rb"(?i)(?:Server: |Via: [\d.]+ \S+ \()squid/([\d.]+)", "squid"), (None, rb"\(Varnish/([\d.]+)\)", "varnish"),
@@ -52,6 +52,11 @@ def upstream(version):
     return re.split(r"[+~]|-\d*really", bare(version).rpartition("-")[0] or bare(version))[0]
 
 
+def plain(version):
+    """Without the epoch and without "+ds", "+dfsg1": servers show the version of the project, not that mark."""
+    return re.sub(r"[+~.](ds|dfsg)[\d.]*(?=-|$)", "", bare(version))
+
+
 def shown(answer):
     """[(source, version as shown)] in one answer"""
     out, text = {}, b"\n" + b"\n".join(base64.b64decode(a) for a in answer.get("answers", []))
@@ -69,7 +74,7 @@ def shown(answer):
 
 def package(version):
     """Turns the shown text into the way packages are named: "8.9p1 Ubuntu-3ubuntu0.1" -> 8.9p1-3ubuntu0.1"""
-    return re.sub(r" (Ubuntu|Debian)-|-MariaDB-", "-", version)
+    return re.sub(r"-(Ubuntu|Debian)$", "", re.sub(r" (Ubuntu|Debian)-|-MariaDB-", "-", version))
 
 
 def read(raw, patches):
@@ -86,8 +91,8 @@ def read(raw, patches):
                 version = package(version)
                 for system, sources in patches.items():
                     for name in (source, source + "-" + ".".join(version.split(".")[:2])):
-                        known = {bare(v) for v in sources.get(name, {}).get("versions", [])}
-                        if "-" in version and version in known:
+                        known = {plain(v) for v in sources.get(name, {}).get("versions", [])}
+                        if "-" in version and plain(version) in known:
                             votes[system] += 100
                         elif upstream(version) in {upstream(v) for v in known}:
                             votes[system] += 3
@@ -108,7 +113,9 @@ def judge(patches, system, source, version):
     about = sources.get(source) or sources.get(source + "-" + ".".join(version.split(".")[:2]))
     if about is None:
         return dict(result, kind="exact" if "-" in version else "upstream", unknown=True)
-    same = [v for v in about["versions"] if bare(v) == version]
+    same = [v for v in about["versions"] if plain(v) == plain(version)]
+    if not same and source == "openssh" and "-" in version:  # Debian 13 says 10.0p2 and names its package 10.0p1
+        same = [v for v in about["versions"] if v.rpartition("-")[2] == version.rpartition("-")[2] and upstream(v)[:4] == version[:4]]
     if same:
         result["kind"] = "exact"
     elif "-" in version:  # an exact version that the patch data does not list; the epoch comes from its siblings

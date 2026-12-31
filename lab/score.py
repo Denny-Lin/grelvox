@@ -122,8 +122,8 @@ def main():
                 said = told[host, port].get(source) or told[host, port].get(re.sub(r"-[\d.]+$", "", source))
                 kind = said["kind"] if said else "none"
                 if said:
-                    real = see.bare(version)
-                    right = said["version"] == real if kind == "exact" else see.upstream(version).startswith(see.upstream(said["version"] + "-0"))
+                    real = see.plain(version)
+                    right = see.plain(said["version"]) == real or (source == "openssh" and said["version"].rpartition("-")[2] == real.rpartition("-")[2]) if kind == "exact" else see.upstream(version).startswith(see.upstream(said["version"] + "-0"))
                     kind += "" if right else " WRONG"
                 kinds[protocol, re.sub(r"[\d.]+$", "N", source) if source not in ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0") else source][kind] += 1
                 print("%-12s %5d %-12s %-26s %-42s missing %3d  seen: %s %s" % (host, port, protocol, source, version, len(missing), kind, said["version"] if said else ""))
