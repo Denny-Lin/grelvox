@@ -68,6 +68,8 @@ done <<< "$hosts"
 while read -r ip name; do
     for _ in $(seq 240); do docker exec "$name" test -e /lab/ready && break; sleep 1; done
     docker cp -q "$name:/lab/packages" "../work/truth/$name"
+    # On Rocky the packages themselves name the CVEs that they fix.
+    docker exec "$name" sh -c 'command -v rpm > /dev/null && rpm -qa --changelog | grep -oE "CVE-[0-9]+-[0-9]+" | sort -u' > "../work/fixed-$name" || rm -f "../work/fixed-$name"
     docker cp -q "$name:/lab/skipped" "../work/skipped-$name" 2> /dev/null || true
     sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$name")" -n ss -Hltnup > "../work/listening-$name" || true
     docker exec -i "$name" bash < dates.sh > "../work/dates-$name" 2> /dev/null || true

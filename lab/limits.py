@@ -25,8 +25,10 @@ def ask_once(ip, port):
 
 def visit(ip, port, gap, visits):
     normal = ask_once(ip, port)
+    if normal.startswith(b"[Errno 111]"):
+        return None  # nothing listens there
     if not normal or normal.startswith(b"[Errno"):
-        return None
+        return 0, 1, normal
     good, first, words = 1, None, b""
     for i in range(2, visits + 1):
         time.sleep(gap)
@@ -49,9 +51,17 @@ def main():
             if result:
                 print("%s port %d, every %gs: %d of %d visits answered%s" % (
                     host, port, gap, result[0], visits, ", first other answer at visit %d: %r" % (result[1], result[2][:90]) if result[1] else ""))
+    status = "for j in $(fail2ban-client status | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ,); do echo $j $(fail2ban-client status $j | sed -n 's/.*Total banned:[[:space:]]*//p'); done"
+    print(host, "bans so far (sshd 1 is the made-up one):", subprocess.run(["docker", "exec", host, "bash", "-c", status], capture_output=True, text=True).stdout.split())
     banned = subprocess.run(["docker", "exec", host, "fail2ban-client", "banned"], capture_output=True, text=True).stdout.strip()
     # 203.0.113.7 is the made-up address of guard.sh.
-    print(host, "fail2ban blocked us:", "172.30.0.1'" in banned, banned.replace("'", "")[:400])
+    print(host, "fail2ban blocks us now:", "172.30.0.1'" in banned, banned.replace("'", "")[:400])
+    # The proof that a block would have been seen: made-up failed logins of our own address, then one more visit.
+    for i in range(6):
+        subprocess.run(["docker", "exec", host, "logger", "-p", "auth.info", "-t", "sshd[99]", "Failed password for root from 172.30.0.1 port 4000%d ssh2" % i])
+        time.sleep(1)
+    time.sleep(8)
+    print(host, "after made-up failures of our address SSH says:", ask_once(ip, 22)[:60] or "nothing")
 
 
 if __name__ == "__main__":

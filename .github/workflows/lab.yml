@@ -64,7 +64,7 @@ jobs:
           # Databases block an address after many visits without a login; each scanner starts unblocked.
           for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done
           sudo nmap -Pn -n -sU -sV --version-intensity 2 --host-timeout 4m --script snmp-sysdescr,ntp-info,dns-nsid -p $(cat lab/ports-udp) -oX work/nmap-udp.xml -oN work/nmap-udp.txt -iL work/ips > /dev/null &
-          time nmap -Pn -n -sT -sV --script vulners,banner -p $(cat lab/ports) -oX work/nmap.xml -oN work/nmap.txt -iL work/ips > /dev/null
+          time nmap -Pn -n -sT -sV --allports --script vulners,banner -p $(cat lab/ports) -oX work/nmap.xml -oN work/nmap.txt -iL work/ips > /dev/null
           wait
           grep -c 'CVE-' work/nmap.txt || true
           grep -E '^Nmap scan|^[0-9]+/tcp +open' work/nmap.txt
@@ -121,10 +121,18 @@ jobs:
         run: |
           gh run download ${{ github.run_id }} -p 'answers-*' -D answers
           cat answers/answers-*/truth/* | time python3 -I lab/patches.py patches.json
+          # Ragnar once more, with the data of Ubuntu from here, because ubuntu.com does not answer it in time.
+          pip -q install requests
+          for d in answers/answers-*/; do
+            [ -s "$d/nmap.xml" ] || continue
+            python3 lab/tracker.py "$d/ragnar" "$d/nmap.xml" patches.json > "ragnar-full-$(basename "$d").json"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: patches
-          path: patches.json
+          path: |
+            patches.json
+            ragnar-full-*.json
 
   limits:
     strategy:

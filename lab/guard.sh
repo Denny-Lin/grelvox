@@ -25,6 +25,19 @@ for i in 1 2 3 4 5 6; do docker exec "$name" logger -p auth.info -t 'sshd[99]' "
 works=no
 for _ in $(seq 20); do docker exec "$name" fail2ban-client status sshd 2>&1 | grep -q 'Banned IP list:.*203.0.113.7' && works=yes && break; sleep 1; done
 echo "$name guard works: $works, jails: $(docker exec "$name" fail2ban-client status 2>&1 | sed -n 's/.*Jail list:[[:space:]]*//p')"
+# The same for the other services: each jail has to count a made-up failure of 203.0.113.8.
+docker exec -i "$name" bash <<'END'
+from=203.0.113.8
+logger -p mail.info -t 'postfix/smtpd[99]' "NOQUEUE: reject: RCPT from unknown[$from]: 554 5.7.1 <x@lab.test>: Relay access denied; from=<a@lab.test> to=<x@lab.test> proto=ESMTP helo=<x>"
+logger -p mail.info -t dovecot "imap-login: Disconnected (auth failed, 1 attempts in 2 secs): user=<nobodyhere>, method=PLAIN, rip=$from, lip=172.30.0.9, session=<x>"
+echo "$(date '+%a %b %e %T %Y') [pid 9] [nobodyhere] FAIL LOGIN: Client \"$from\"" >> /var/log/vsftpd.log
+[ -d /var/log/apache2 ] && echo "[$(date '+%a %b %d %T.000000 %Y')] [auth_basic:error] [pid 9:tid 9] [client $from:4000] AH01618: user nobodyhere not found: /x" >> /var/log/apache2/error.log
+[ -d /var/log/nginx ] && echo "$(date '+%Y/%m/%d %T') [error] 9#9: *1 user \"nobodyhere\" was not found in \"/x\", client: $from, server: x, request: \"GET / HTTP/1.1\", host: \"x\"" >> /var/log/nginx/error.log
+[ -d /var/log/proftpd ] && echo "$(date '+%F %T,000') lab proftpd[9] lab ($from[$from]): USER nobodyhere: no such user found from $from [$from] to 172.30.0.9:21" >> /var/log/proftpd/proftpd.log
+sleep 5
+for jail in $(fail2ban-client status | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ,); do echo "$jail $(fail2ban-client status "$jail" | sed -n 's/.*Total failed:[[:space:]]*//p')"; done > /lab/counted
+END
+echo "$name failures that each jail counted: $(docker exec "$name" cat /lab/counted | tr '\n' ',')"
 if [ $works = no ]; then
     docker exec "$name" bash -c 'fail2ban-client status sshd; tail -15 /var/log/fail2ban.log; tail -4 /var/log/auth.log; systemctl --no-pager status fail2ban rsyslog | head -30' 2>&1 | sed "s/^/   $name: /" | cut -c1-220
 fi

@@ -8,6 +8,7 @@ import base64
 import concurrent.futures
 import contextlib
 import json
+import os
 import socket
 import ssl
 import struct
@@ -43,7 +44,7 @@ LDAP = der(0x30, der(2, b"\x01"), der(0x63, der(4), der(10, b"\0"), der(10, b"\0
 SNMP = der(0x30, der(2, b"\x01"), der(4, b"public"), der(0xA0, der(2, b"\x01"), der(2, b"\0"), der(2, b"\0"), der(0x30, der(0x30, der(6, bytes.fromhex("2b06010201010100")), der(5)))))
 TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 TLS.check_hostname, TLS.verify_mode = False, ssl.CERT_NONE
-MQTT = bytes([0x10, 16]) + b"\x00\x04MQTT\x04\x02\x00\x3c\x00\x04lab1"
+MQTT = bytes([0x10, 20]) + b"\x00\x04MQTT\x04\x02\x00\x3c\x00\x08" + os.urandom(4).hex().encode()  # a used name would throw out its owner
 SYS = bytes([0x82, 24, 0, 1]) + b"\x00\x13$SYS/broker/version\x00"
 POSTGRES = struct.pack(">II", 8, 4 << 16)  # asks for protocol 4.0; the refusal names the line of the source code
 
@@ -150,7 +151,7 @@ def one_host(line):
                 if isinstance(error, ConnectionRefusedError):
                     break
                 out.append({"ip": ip, "port": port, "kind": "tcp", "question": name, "error": str(error)})
-    for port in UDP_PORTS:
+    for port in (p for p in UDP_PORTS if p in UDP):
         try:
             out.append(udp(ip, port))
         except OSError as error:

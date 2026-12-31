@@ -4,7 +4,8 @@
 
 Standard input has the package lists of the lab (folder truth); only their sources are kept. Output:
 {codename: {source: {"fixed": {CVE: version}, "notices": {CVE: version}, "open": [CVE without a fix],
-                     "none": [CVE that does not affect it], "versions": [all versions there ever were]}}}
+                     "none": [CVE that does not affect it], "versions": [versions that the data names],
+                     "past": [versions in the changelog], "dates": {date: version}}}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
@@ -18,6 +19,8 @@ import os
 import re
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -42,21 +45,38 @@ def empty():
 DATED = ["apache2", "cups", "tomcat9", "tomcat10", "icecast2", "transmission", "cockpit", "lighttpd", "nginx"]
 
 
+# Sources whose servers show the whole version of the package. The data of Debian does not name all of them.
+SHOWN = ["openssh", "bind9", "mariadb", "mariadb-10.6", "mysql-8.0", "haproxy", "asterisk", "zookeeper", "php8.1", "php8.2", "php8.3", "php8.4"]
+
+
+def load(url):
+    """The file, or None if there is none. Anything else that fails must not look like missing data."""
+    for wait in (5, 20, 60, None):
+        try:
+            return fetch(url).read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            problem = error
+        except OSError as error:
+            problem = error
+        if wait:
+            time.sleep(wait)
+    raise SystemExit("%s: %s" % (url, problem))
+
+
 def text(url):
-    try:
-        return fetch(url).read().decode("utf-8", "replace")
-    except OSError:
-        return ""
+    return (load(url) or b"").decode("utf-8", "replace")
 
 
 def changelog(url):
     if not url.endswith(".tar.xz"):
         return text(url)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(fetch(url).read()), mode="r:xz") as archive:
-            return archive.extractfile("debian/changelog").read().decode("utf-8", "replace")
-    except (OSError, KeyError, tarfile.TarError):
+    data = load(url)
+    if data is None:
         return ""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as archive:
+        return archive.extractfile("debian/changelog").read().decode("utf-8", "replace")
 
 
 def dates(system, source, versions):
@@ -150,10 +170,13 @@ def main():
                 else:
                     mine["open"].append(cve)
     for system, sources in out.items():
-        for source in DATED:
-            if source in sources:
-                sources[source]["dates"] = dates(system, source, sources[source]["versions"])
-                print(system, source, len(sources[source]["dates"]), "dates in the changelog")
+        for source in DATED + SHOWN:
+            if source in sources and sources[source]["versions"]:
+                found = dates(system, source, sources[source]["versions"])
+                sources[source]["past"] = sorted(set(found.values()))
+                if source in DATED:
+                    sources[source]["dates"] = found
+                print(system, source, len(found), "versions in the changelog")
     out["postgres lines"] = postgres_lines()
     print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
     with open(sys.argv[1], "w") as file:

@@ -5,6 +5,9 @@
 PATCHES comes from patches.py, each WORK is the folder "work" of a scan. A CVE counts as missing when an
 update of the distribution fixes it and the installed package is older. "Unclear" are CVEs where the two
 sources of Ubuntu disagree. CVEs that a scanner names and that no update fixes yet are counted apart ("no fix").
+"raw" (see.py) uses the same patch data as this check. So its numbers show how well it recognises packages,
+and they cannot show mistakes in the data of the distributions. Only TCP services are in the table, because
+the other scanners got no UDP ports. vulners does not say how sure it is; all that it names is "maybe".
 """
 import collections
 import json
@@ -22,7 +25,7 @@ PORTS = {
     21: ("FTP", {"": "vsftpd", "m": "proftpd-dfsg"}), 2121: ("FTP", {"": "pure-ftpd"}), 22: ("SSH", {"": "openssh"}), 2222: ("SSH", {"": "dropbear"}),
     23: ("Telnet", {"": "inetutils"}), 25: ("SMTP", {"m": "postfix", "r": "exim4"}), 53: ("DNS", {"": "bind9", "r": "dnsmasq"}),
     5301: ("DNS", {"": "unbound"}), 5302: ("DNS", {"": "pdns"}), 80: ("HTTP", {"": "apache2 php*", "r": "lighttpd"}), 8080: ("HTTP", {"": "nginx", "r": "tomcat*"}),
-    88: ("Kerberos", {"": "krb5"}), 110: ("POP3", {"": "dovecot"}), 143: ("IMAP", {"": "dovecot"}), 111: ("RPC", {"": "rpcbind"}), 119: ("NNTP", {"": "inn2"}),
+    88: ("Kerberos", {"": "krb5"}), 143: ("IMAP and POP3", {"": "dovecot"}), 111: ("RPC", {"": "rpcbind"}), 119: ("NNTP", {"": "inn2"}),
     389: ("LDAP", {"": "openldap"}), 445: ("SMB", {"": "samba"}), 631: ("IPP", {"": "cups"}), 783: ("spamd", {"": "spamassassin"}), 873: ("rsync", {"": "rsync"}),
     1883: ("MQTT", {"": "mosquitto"}), 2181: ("ZooKeeper", {"": "zookeeper"}), 2379: ("etcd", {"": "etcd"}), 3050: ("Firebird", {"": "firebird3.0"}),
     3128: ("Proxy", {"": "squid"}), 3260: ("iSCSI", {"": "tgt"}), 3306: ("MySQL", {"": "mysql-* mariadb mariadb-*"}), 3389: ("RDP", {"": "xrdp"}),
@@ -36,6 +39,8 @@ PORTS = {
     10050: ("Zabbix", {"": "zabbix"}), 11211: ("Memcached", {"": "memcached"}), 11300: ("Beanstalk", {"": "beanstalkd"}), 64738: ("Mumble", {"": "mumble"}),
     161: ("SNMP", {"": "net-snmp"}), 123: ("NTP", {"": "ntpsec"}), 69: ("TFTP", {"": "tftp-hpa"}), 1812: ("RADIUS", {"": "freeradius"}), 3478: ("STUN", {"": "coturn"}), 3310: ("ClamAV", {"": "clamav"}),
 }
+
+UDP = {161, 123, 69, 1812, 3478, 5060}
 
 
 def fits(source, wanted):
@@ -79,12 +84,14 @@ def answers(work, patches):
             ip = host.find("address").get("addr")
             for port in host.iter("port"):
                 text = "".join(s.get("output") for s in port.iter("script") if s.get("id") == "vulners")
-                out["vulners"][names[ip], int(port.get("portid"))] = {c: "open" for c in re.findall(r"CVE-\d+-\d+", text)}
-    path = os.path.join(work, "ragnar.json")
-    if os.path.exists(path) and os.path.getsize(path):
-        kinds = {"distro-open": "open", "distro-deferred": "nofix", "distro-fixed": "fixed", "distro-not-affected": "fixed"}
+                out["vulners"][names[ip], int(port.get("portid"))] = {c: "maybe" for c in re.findall(r"CVE-\d+-\d+", text)}
+    for scanner in ("ragnar", "ragnar-full"):  # "full" has the data of Ubuntu from patches.py
+        path = os.path.join(work, scanner + ".json")
+        if not os.path.exists(path) or not os.path.getsize(path):
+            continue
+        kinds = {"distro-open": "open", "distro-deferred": "open", "distro-fixed": "fixed", "distro-not-affected": "fixed"}
         for one in json.load(open(path)):
-            out["ragnar"][names[one["ip"]], one["port"]] = {t["cve"]: kinds.get(t["status"], "maybe") for t in one["tags"].values() if t.get("cve")}
+            out[scanner][names[one["ip"]], one["port"]] = {t["cve"]: kinds.get(t["status"], "maybe") for t in one["tags"].values() if t.get("cve")}
     path = os.path.join(work, "babylon.json")
     if os.path.exists(path):
         report = json.load(open(path))
@@ -92,7 +99,7 @@ def answers(work, patches):
             for service in host.get("services") or []:
                 out["babylon"][names[host["address"]], service["port"]] = {}
         for one in report.get("findings") or []:
-            if one["host"] in names:
+            if one["host"] in names and one["detection"] != "config":  # a weak setting is not a missing update
                 said = out["babylon"][names[one["host"]], one.get("port", 0)]
                 for cve in one.get("cve_ids") or []:
                     kind = "maybe" if one["confidence"] == "tentative" else "open"
@@ -123,12 +130,12 @@ def main():
                 kind = said["kind"] if said else "none"
                 if said:
                     real = see.plain(version)
-                    right = see.plain(said["version"]) == real or (source == "openssh" and said["version"].rpartition("-")[2] == real.rpartition("-")[2]) if kind == "exact" else see.upstream(version).startswith(see.upstream(said["version"] + "-0"))
+                    right = see.plain(said["version"]) == real if kind == "exact" else see.upstream(version) in map(see.upstream, said["group"]) if said.get("how") == "line" else see.starts(see.upstream(version), see.upstream(said["version"] + "-0"))
                     kind += " (%s)" % said["how"] if "how" in said else ""
                     kind += "" if right else " WRONG"
                 kinds[protocol, re.sub(r"[\d.]+$", "N", source) if source not in ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0") else source][kind] += 1
                 print("%-12s %5d %-12s %-26s %-42s missing %3d  seen: %s %s" % (host, port, protocol, source, version, len(missing), kind, said["version"] if said else ""))
-            for scanner, about in found.items():
+            for scanner, about in found.items() if port not in UDP else []:
                 said = about.get((host, port), {})
                 row = table[scanner, protocol]
                 row["services"] += 1
@@ -140,17 +147,24 @@ def main():
                     row[kind + " unclear"] += len(cves & unclear)
                     row[kind + " wrong"] += len(cves - sure - unclear - nofix)
                 row["not named"] += len(sure - {c for c, k in said.items() if k in ("open", "maybe")})
+        for name in names.values():  # Rocky Linux: no data here, but its packages name the CVEs that they fix
+            if name[:3] not in CODENAMES:
+                path = os.path.join(work, "fixed-" + name)
+                fixed = set(open(path).read().split()) if os.path.exists(path) else set()
+                for scanner, about in found.items():
+                    said = {k: set().union(*({c for c, x in v.items() if x == k} for (h, _), v in about.items() if h == name)) for k in ("open", "maybe")}
+                    print("%s (other system) %-12s %s" % (name, scanner, ", ".join("%s %d, %d of them fixed in its packages" % (k, len(v), len(v & fixed)) for k, v in said.items())))
     print("\nWhat a service shows without a login (number of computers)")
     for (protocol, source), count in sorted(kinds.items()):
         print("  %-14s %-26s %s" % (protocol, source, ", ".join("%s %d" % x for x in count.items())))
-    columns = ["services", "missing", "open right", "open wrong", "open no fix", "maybe right", "maybe wrong", "maybe no fix", "not named"]
-    print("\n%-9s %-13s " % ("", "") + " ".join("%12s" % c for c in columns))
+    columns = ["services", "missing", "open right", "open wrong", "open no fix", "open unclear", "maybe right", "maybe wrong", "maybe no fix", "maybe unclear", "not named"]
+    print("\n%-11s %-13s " % ("", "") + " ".join("%13s" % c for c in columns))
     total = collections.defaultdict(collections.Counter)
     for (scanner, protocol), row in sorted(table.items()):
         total[scanner].update(row)
-        print("%-9s %-13s " % (scanner, protocol) + " ".join("%12d" % row[c] for c in columns))
+        print("%-11s %-13s " % (scanner, protocol) + " ".join("%13d" % row[c] for c in columns))
     for scanner, row in total.items():
-        print("%-9s %-13s " % (scanner, "ALL") + " ".join("%12d" % row[c] for c in columns))
+        print("%-11s %-13s " % (scanner, "ALL") + " ".join("%13d" % row[c] for c in columns))
 
 
 if __name__ == "__main__":

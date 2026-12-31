@@ -1,11 +1,13 @@
 """What can be told about the installed packages from the raw answers alone (ask.py), without a login?
 
 For each service: the source package, the version that it shows, and whether that is the exact package
-("exact"), only the version of the upstream project ("upstream"), or nothing ("none").
+("exact"), only the version of the upstream project ("upstream"), a package that the distribution never had
+("foreign", such as one of the project's own repository; no CVE is claimed for it), or nothing ("none").
 Every open CVE is then "open" (each package with the shown version misses the fix) or "maybe" (some do).
 """
 import base64
 import collections
+import contextlib
 import email.utils
 import json
 import re
@@ -43,6 +45,10 @@ RULES = [
 ]
 
 
+# Names of systems that this data does not cover. A version alone never tells the system.
+OTHERS = rb"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\b|\.el\d"
+
+
 def bare(version):
     """The version without its epoch."""
     return version.split(":", 1)[-1]
@@ -51,6 +57,11 @@ def bare(version):
 def upstream(version):
     """1:2.3.16+dfsg1-3ubuntu2 -> 2.3.16"""
     return re.split(r"[+~]|-\d*really", bare(version).rpartition("-")[0] or bare(version))[0]
+
+
+def family(source):
+    """tomcat9 -> tomcat"""
+    return re.sub(r"[-\d.]+$", "", source)
 
 
 def starts(version, short):
@@ -80,7 +91,8 @@ def shown(answer):
 
 def package(version):
     """Turns the shown text into the way packages are named: "8.9p1 Ubuntu-3ubuntu0.1" -> 8.9p1-3ubuntu0.1"""
-    return re.sub(r"-(Ubuntu|Debian)$", "", re.sub(r" (Ubuntu|Debian)-|-MariaDB-", "-", version))
+    version = re.sub(r"-(Ubuntu|Debian)$", "", re.sub(r" (Ubuntu|Debian)-|-MariaDB-", "-", version))
+    return re.sub(r"^10\.0p2(?=-|$)", "10.0p1", version)  # Debian names the package of OpenSSH 10.0p2 10.0p1
 
 
 def read(raw, patches):
@@ -91,10 +103,12 @@ def read(raw, patches):
             hosts[answer["ip"]].append((answer, *shown(answer)))
     out = {}
     for ip, answers in hosts.items():
-        votes = collections.Counter()
+        votes, proof = collections.Counter(), set()  # proof: more than a version of the upstream project
+        foreign = any(re.search(OTHERS, text) for _, _, text in answers)
         for answer, _, text in answers:
             for system, source, version in dated(patches, text):
                 votes[system] += 50
+                proof.add(system)
         for answer, versions, text in answers:
             for source, version in versions:
                 version = package(version)
@@ -102,22 +116,28 @@ def read(raw, patches):
                     sources = patches.get(system, {})
                     for name in (source, source + "-" + ".".join(version.split(".")[:2])):
                         known = {plain(v) for v in sources.get(name, {}).get("versions", [])}
-                        if "-" in version and plain(version) in known:
-                            votes[system] += 100
+                        if "-" in version and plain(version) in known | {plain(v) for v in sources.get(name, {}).get("past", [])}:
+                            votes[system] += 100 if plain(version) in known else 50
+                            proof.add(system)
+                            if plain(version) not in known and upstream(version) in {upstream(v) for v in known}:
+                                votes[system] += 3
                         elif upstream(version) in {upstream(v) for v in known}:
                             votes[system] += 3
-            for word, family in ((rb"\(?Ubuntu", "ubuntu"), (rb"\(?Debian", "debian")):
+            for word, kin in ((rb"\(?Ubuntu", "ubuntu"), (rb"\(?Debian", "debian")):
                 if re.search(word, text):
-                    votes.update({s: 5 for s, f in SYSTEMS.items() if f == family})
+                    votes.update({s: 5 for s, f in SYSTEMS.items() if f == kin})
+                    if not foreign:
+                        proof.update(s for s, f in SYSTEMS.items() if f == kin)
         best = votes.most_common(2)
         system = best[0][0] if best and (len(best) == 1 or best[0][1] > best[1][1]) else None
+        system = system if system in proof else None
         for answer, versions, _ in answers:
             for source, version in versions:
                 out[ip, answer["port"], source] = judge(patches, system, source, package(version))
         for answer, versions, text in answers:
             # The date of a file names the package exactly; where the server also shows a version, both must agree.
             for home, source, version in dated(patches, text):
-                if home == system and all(starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if s == source):
+                if home == system and all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source)):
                     out[ip, answer["port"], source] = dict(judge(patches, system, source, version), how="date")
             line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
             if line and system:
@@ -130,13 +150,12 @@ def read(raw, patches):
 
 
 def dated(patches, text):
-    """[(system, source, version)] for the dates of files (Last-Modified) that are the date of a package"""
-    out = []
+    """[(system, source, version)] for the dates of files (Last-Modified) that are the date of a package, newest last"""
+    out, stamps = [], set()
     for date in set(re.findall(rb"Last-Modified: ([^\r\n]+)", text)):
-        try:
-            stamp = str(int(email.utils.parsedate_to_datetime(date.decode()).timestamp()))
-        except (ValueError, TypeError):
-            continue
+        with contextlib.suppress(ValueError, TypeError):
+            stamps.add(int(email.utils.parsedate_to_datetime(date.decode()).timestamp()))
+    for stamp in map(str, sorted(stamps)):
         for system in SYSTEMS:
             for source, about in patches.get(system, {}).items():
                 if stamp in about.get("dates", {}):
@@ -149,19 +168,18 @@ def judge(patches, system, source, version, *others):
     sources = patches.get(system, {})
     about = sources.get(source) or sources.get(source + "-" + ".".join(version.split(".")[:2]))
     if about is None:
-        return dict(result, kind="exact" if "-" in version else "upstream", unknown=True)
+        return dict(result, kind="foreign" if "-" in version else "upstream", unknown=True)
     same = [v for v in about["versions"] if plain(v) == plain(version)]
-    if not same and source == "openssh" and "-" in version:  # Debian 13 says 10.0p2 and names its package 10.0p1
-        same = [v for v in about["versions"] if v.rpartition("-")[2] == version.rpartition("-")[2] and upstream(v)[:4] == version[:4]]
+    same = same or [v for v in about.get("past", []) if plain(v) == plain(version)]
     if same:
         result["kind"] = "exact"
-    elif "-" in version:  # an exact version that the patch data does not list; the epoch comes from its siblings
-        epochs = {v.split(":")[0] for v in about["versions"] if ":" in v}
-        same, result["kind"] = [(max(epochs) + ":" if epochs else "") + version], "exact"
+    elif "-" in version:
+        result["kind"] = "foreign"
     else:
         same = [v for v in about["versions"] if upstream(v) in others or starts(upstream(v), version)]
     if not same:
         return dict(result, unknown=True)
+    result["group"] = sorted(same)
     for cve, fix in about["fixed"].items():
         missing = [older(v, fix) for v in same]
         if all(missing):
