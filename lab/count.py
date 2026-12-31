@@ -57,7 +57,8 @@ def main():
         before, answered = failures(host), 0
         for _ in range(12):
             try:
-                answered += bool(question())
+                answer = question()
+                answered += any(answer["answers"]) if isinstance(answer, dict) else bool(answer)
             except OSError:
                 pass
             time.sleep(1.2)  # slower than the penalties of OpenSSH grow
