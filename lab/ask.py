@@ -45,7 +45,7 @@ TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 TLS.check_hostname, TLS.verify_mode = False, ssl.CERT_NONE
 MQTT = bytes([0x10, 16]) + b"\x00\x04MQTT\x04\x02\x00\x3c\x00\x04lab1"
 SYS = bytes([0x82, 24, 0, 1]) + b"\x00\x13$SYS/broker/version\x00"
-POSTGRES = struct.pack(">II", 8, 1 << 16)  # asks for protocol 1.0; the refusal names the line of the source code
+POSTGRES = struct.pack(">II", 8, 4 << 16)  # asks for protocol 4.0; the refusal names the line of the source code
 
 
 def dns(name, tcp):

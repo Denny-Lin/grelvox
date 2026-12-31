@@ -53,6 +53,11 @@ def upstream(version):
     return re.split(r"[+~]|-\d*really", bare(version).rpartition("-")[0] or bare(version))[0]
 
 
+def starts(version, short):
+    """2.4.1op1 starts with 2.4, and 2.41 does not"""
+    return re.match(re.escape(short) + r"(?!\d)", version) is not None
+
+
 def plain(version):
     """Without the epoch and without "+ds", "+dfsg1": servers show the version of the project, not that mark."""
     return re.sub(r"[+~.](ds|dfsg)[\d.]*(?=-|$)", "", bare(version))
@@ -112,7 +117,7 @@ def read(raw, patches):
         for answer, versions, text in answers:
             # The date of a file names the package exactly; where the server also shows a version, both must agree.
             for home, source, version in dated(patches, text):
-                if home == system and all(upstream(version) == upstream(package(v) + "-0") for s, v in versions if s == source):
+                if home == system and all(starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if s == source):
                     out[ip, answer["port"], source] = dict(judge(patches, system, source, version), how="date")
             line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
             if line and system:
@@ -154,7 +159,7 @@ def judge(patches, system, source, version, *others):
         epochs = {v.split(":")[0] for v in about["versions"] if ":" in v}
         same, result["kind"] = [(max(epochs) + ":" if epochs else "") + version], "exact"
     else:
-        same = [v for v in about["versions"] if upstream(v) in (version, *others)]
+        same = [v for v in about["versions"] if upstream(v) in others or starts(upstream(v), version)]
     if not same:
         return dict(result, unknown=True)
     for cve, fix in about["fixed"].items():
