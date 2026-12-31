@@ -8,7 +8,7 @@ echo "$ip $host" > "work/one-$host"
 docker exec "$host" journalctl --version > /dev/null 2>&1 || exit 0
 docker exec "$host" sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1
 # The files that rsyslog writes repeat the journal, so they are left out.
-files() { docker exec "$host" bash -c 'find /var/log -type f -name "*log*" ! -path "*/journal/*" ! -name syslog ! -name "*.gz" ! -name "auth.log" ! -name "mail.log" ! -name "daemon.log" ! -name "[bwl]tmp*" ! -name lastlog -exec grep -aH "" {} +' | LC_ALL=C sort; }
+files() { docker exec "$host" bash -c 'find /var/log -type f -name "*log*" ! -path "*/journal/*" ! -name syslog ! -name "*.gz" ! -name "auth.log" ! -name "mail.log" ! -name "daemon.log" ! -name "[bwl]tmp*" ! -name lastlog -exec grep -aH "" {} +' | tr -d '\0' | LC_ALL=C sort; }
 logs() { docker exec "$host" bash -c 'journalctl -q --no-pager -o cat --since "@'"$1"'"'; }
 for port in $(tr , ' ' < lab/ports); do
     timeout 2 bash -c "</dev/tcp/$ip/$port" 2> /dev/null || continue
