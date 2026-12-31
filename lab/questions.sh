@@ -1,6 +1,7 @@
 #!/bin/bash
 # Which questions to an SSH server does fail2ban count, with its normal and its aggressive filter?
-# Also shows whether the server itself starts to refuse (OpenSSH 9.8 and later).
+# "methods" asks which logins are allowed, with an invented name and without a password. It is here to show
+# that the count works: it must be counted, the others should not. Also shows whether the server itself starts to refuse (OpenSSH 9.8 and later).
 cd "$(dirname "$0")/.."
 host=$1 ip=$(awk -v n="$1" '$2 == n {print $1}' work/hosts)
 docker exec "$host" bash -c 'apt-get -qq update; apt-get -qq -y install --no-install-recommends fail2ban > /dev/null' 2> /dev/null
@@ -11,15 +12,15 @@ methods() { ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFi
 version() { nmap -Pn -n -sV -p 22 "$ip" | grep -q '^22.*OpenSSH'; }
 for q in banner polite keys methods version; do
     for gap in 0 3; do
-        docker exec "$host" truncate -s 0 /var/log/sshd.log
+        docker exec "$host" truncate -s 0 /var/log/auth.log
         ok=0; for _ in $(seq 12); do $q && ok=$((ok + 1)); sleep $gap; done
         out="$host $q, 12 times, ${gap}s apart: $ok answered"
         for mode in normal aggressive; do
-            hits=$(docker exec "$host" fail2ban-regex /var/log/sshd.log "sshd[mode=$mode]" 2>&1 | sed -n 's/^Failregex: \([0-9]*\) total/\1/p')
+            hits=$(docker exec "$host" fail2ban-regex /var/log/auth.log "sshd[mode=$mode]" 2>&1 | sed -n 's/^Failregex: \([0-9]*\) total/\1/p')
             out="$out, fail2ban $mode counts ${hits:-?}"
         done
         echo "$out"
-        docker exec "$host" cat /var/log/sshd.log | sort | uniq -c | sort -rn | head -3 | sed 's/^/      /'
+        docker exec "$host" cat /var/log/auth.log | grep sshd | sed 's/^.*sshd[^:]*: //; s/port [0-9]*/port N/' | sort | uniq -c | sort -rn | head -3 | sed 's/^/      /'
         sleep 15
     done
 done

@@ -37,7 +37,7 @@ mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build -q -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$5" host > /dev/null 2> "../work/build-$1.log" && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$5" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"
@@ -46,12 +46,11 @@ export -f build
 echo "$hosts" | sed '/^$/d' | xargs -P 5 -L 1 bash -c 'build "$@"' _
 n=10
 : > ../work/hosts
-while read -r name _ _ _ role; do
+while read -r name _; do
     [ -n "$name" ] || continue
     n=$((n + 1))
     docker image inspect "lab-$name" > /dev/null 2>&1 || continue
-    options=; [ "$role" = rest ] && options="--privileged --tmpfs /run --tmpfs /run/lock"
-    docker run -d $options --name "$name" --network lab --ip "172.30.0.$n" "lab-$name" > /dev/null
+    docker run -d --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --name "$name" --network lab --ip "172.30.0.$n" "lab-$name" > /dev/null
     echo "172.30.0.$n $name" >> ../work/hosts
 done <<< "$hosts"
 while read -r ip name; do
@@ -61,6 +60,5 @@ while read -r ip name; do
     sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$name")" -n ss -Hltnup > "../work/listening-$name" || true
     open=; for p in $(tr , ' ' < ports); do timeout 2 bash -c "</dev/tcp/$ip/$p" 2>/dev/null && open="$open $p"; done
     echo "$ip $name open:$open"
-    docker logs "$name" 2>&1 | grep -a 'service .* failed' || true
     docker exec "$name" sh -c 'command -v systemctl > /dev/null && systemctl --failed --no-legend --plain | cut -c1-90' || true
 done < ../work/hosts

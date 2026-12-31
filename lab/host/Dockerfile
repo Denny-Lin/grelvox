@@ -3,7 +3,7 @@ FROM ${BASE}
 ARG STATE
 ARG QUIET=no
 ARG ROLE=web
-COPY install.sh start.sh more.sh start-more.sh rest.sh /lab/
-RUN bash /lab/install.sh "$STATE" "$QUIET" "$ROLE"
-ENV ROLE=$ROLE
-CMD ["bash", "/lab/start.sh"]
+COPY *.sh /lab/
+RUN bash /lab/install.sh "$STATE" "$QUIET" "$ROLE" > /lab/install.log 2>&1 || { tail -30 /lab/install.log; exit 1; }
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

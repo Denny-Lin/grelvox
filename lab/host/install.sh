@@ -8,17 +8,34 @@ state=$1 quiet=$2 role=$3
 . /etc/os-release
 export DEBIAN_FRONTEND=noninteractive
 
+# Marks the computer as ready one minute after its services are allowed to start.
+ready() {
+    printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "sleep 60; touch /lab/ready"\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/lab-ready.service
+    systemctl enable lab-ready
+}
+# A database user who may come from the network. Without one the database shows nothing to strangers.
+dbuser() {
+    printf '%s\n' '#!/bin/bash' 'sql=$(command -v mysql mariadb | head -1)' 'for _ in $(seq 60); do "$sql" -e "CREATE USER IF NOT EXISTS app@'"'%'"' IDENTIFIED BY '"'labpassword'"'" && break; sleep 1; done' > /lab/dbuser.sh
+    printf '[Service]\nType=oneshot\nExecStart=/bin/bash /lab/dbuser.sh\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/lab-dbuser.service
+    systemctl enable lab-dbuser
+}
 if [ "$ID" = rocky ]; then
     dnf -y -q upgrade
-    dnf -y -q install openssh-server httpd php nginx mariadb-server bind vsftpd
+    dnf -y -q install systemd openssh-server httpd php nginx mariadb-server bind vsftpd
     rpm -qa --qf '%{NAME} %{SOURCERPM} %{EVR}\n' | sort > /lab/packages
-    ssh-keygen -A
     sed -i 's/^\( *listen *\)80;/\18080;/; s/^\( *listen *\)\[::\]:80;/\1[::]:8080;/' /etc/nginx/nginx.conf
+    sed -i 's/listen-on port 53 .*/listen-on port 53 { any; };/; s/allow-query .*/allow-query { any; };/' /etc/named.conf
+    systemctl enable sshd httpd nginx mariadb named vsftpd
+    dbuser; ready
     exit
 fi
 
 rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
 c=$VERSION_CODENAME
+if [ "$ID" = ubuntu ] && [[ $state = 20* ]]; then  # its snapshots need https
+    echo "deb http://archive.ubuntu.com/ubuntu $c main" > /etc/apt/sources.list
+    apt-get -qq update && apt-get -qq -y install --no-install-recommends ca-certificates > /dev/null
+fi
 case "$ID-$state" in
     ubuntu-release) echo "deb http://archive.ubuntu.com/ubuntu $c main universe" ;;
     ubuntu-now) for s in $c $c-updates $c-security; do echo "deb http://archive.ubuntu.com/ubuntu $s main universe"; done ;;
@@ -33,12 +50,14 @@ esac > /etc/apt/sources.list
 printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\n' > /etc/apt/apt.conf.d/99lab
 apt-get -qq update
 apt-get -qq -y dist-upgrade > /dev/null
-if [ "$role" = rest ]; then bash /lab/rest.sh; exit; fi
+apt-get -qq -y install --no-install-recommends systemd systemd-sysv dbus iproute2 rsyslog > /dev/null
+if [ "$role" = rest ]; then bash /lab/rest.sh; ready; exit; fi
 if [ "$role" = more ]; then
     apt-get -qq -y install --no-install-recommends openssh-server postfix dovecot-imapd dovecot-pop3d samba cups postgresql redis-server \
         memcached snmpd slapd rsync squid haproxy proftpd-core mosquitto xrdp > /dev/null
     dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${source:Package} ${source:Version}\n' | sed -n 's/^installed //p' > /lab/packages
     bash /lab/more.sh
+    ready
     exit
 fi
 db=mariadb-server; [ "$ID" = ubuntu ] && db=mysql-server
@@ -55,3 +74,8 @@ if [ "$quiet" = yes ]; then
     echo 'DebianBanner no' > /etc/ssh/sshd_config.d/lab.conf
     sed -i 's/^options {/options { version "none";/' /etc/bind/named.conf.options
 fi
+printf '[mysqld]\nbind-address = 0.0.0.0\nmysqlx-bind-address = 127.0.0.1\n' > /etc/mysql/conf.d/zz-lab.cnf
+[ "$ID" = debian ] && printf '[mysqld]\nbind-address = 0.0.0.0\n' > /etc/mysql/mariadb.conf.d/99-lab.cnf && rm /etc/mysql/conf.d/zz-lab.cnf
+[ "$ID" = ubuntu ] && mv /etc/mysql/conf.d/zz-lab.cnf /etc/mysql/mysql.conf.d/zz-lab.cnf
+systemctl disable systemd-resolved || true
+dbuser; ready

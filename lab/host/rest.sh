@@ -3,7 +3,7 @@
 # from the network. systemd starts them, as on a real computer. Each keeps the texts it shows by default.
 set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get -qq -y install systemd systemd-sysv dbus iproute2 openssl > /dev/null
+apt-get -qq -y install openssl > /dev/null
 for p in openssh-server exim4-daemon-light lighttpd tomcat10 tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
     influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc \
     freeradius nagios-nrpe-server munin-node git subversion inn2 distcc minidlna unbound pdns-server pdns-backend-bind \
@@ -79,6 +79,4 @@ for s in exim4 lighttpd tomcat10 tomcat9 rabbitmq-server zookeeper nats-server e
     nut-server coturn pgbouncer transmission-daemon bacula-fd valkey-server apcupsd ssh; do
     systemctl enable "$s" > /dev/null 2>&1
 done
-printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "sleep 60; touch /lab/ready"\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/lab-ready.service
-systemctl enable lab-ready > /dev/null 2>&1
 exit 0
