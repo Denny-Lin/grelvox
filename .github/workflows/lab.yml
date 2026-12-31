@@ -89,6 +89,7 @@ jobs:
           for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done
           export PATH="$PATH:$HOME/nuclei"
           ~/babylon/babylon doctor || true
+          ~/babylon/babylon update-feeds --only nuclei-templates 2>&1 | tail -3 || true
           ~/babylon/babylon update-feeds --status || true
           time ~/babylon/babylon scan $(cat work/ips) --ports "$(cat lab/ports)" --timing fast-lan < /dev/null 2>&1 | tail -60
           ~/babylon/babylon scans list
