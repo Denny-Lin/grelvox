@@ -66,12 +66,6 @@ jobs:
           time ~/babylon/babylon scan $(cat work/ips) --timing fast-lan < /dev/null 2>&1 | tail -60
           ~/babylon/babylon scans list
           ~/babylon/babylon scans export 1 --format json -o work/babylon.json
-      - name: Questions that lead to a block
-        if: always()
-        run: |
-          bash lab/questions.sh u22-now &
-          bash lab/questions.sh d13-now > work/questions-d13.txt &
-          wait; cat work/questions-d13.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -79,3 +73,38 @@ jobs:
           path: |
             work
             !work/ragnar-cache
+
+  limits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Start the computers
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq -y install nmap > /dev/null
+          bash lab/hosts.sh u22-now d13-now d12m-now
+          n=100
+          for image in u22-now d13-now d12m-now; do
+            for mode in normal aggressive; do
+              for speed in fast slow; do
+                n=$((n + 1)); echo "== $image $mode $speed"
+                bash lab/guard.sh $image $image-$mode-$speed 172.30.0.$n $mode
+              done
+            done
+          done
+          sleep 20
+      - name: What fail2ban counts at the SSH server
+        run: bash lab/questions.sh u22-now & bash lab/questions.sh d13-now > q; wait; cat q
+      - name: Visits until a service refuses
+        run: |
+          for image in u22-now d13-now d12m-now; do
+            for mode in normal aggressive; do
+              bash lab/limits.sh $image-$mode-fast 0 120 > work/$image-$mode-fast &
+              bash lab/limits.sh $image-$mode-slow 60 12 > work/$image-$mode-slow &
+            done
+          done
+          wait
+          tail -n +1 work/*-fast work/*-slow

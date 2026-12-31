@@ -24,6 +24,8 @@ d12m-2023   debian:bookworm-20230904 20230904 no  more
 d12m-now    debian:bookworm-20230904 now      no  more
 d13m-now    debian:trixie-20250811   now      no  more
 '
+# With names as arguments, only those.
+[ $# = 0 ] || hosts=$(for n in "$@"; do grep "^$n " <<< "$hosts"; done)
 mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
