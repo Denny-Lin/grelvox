@@ -1,127 +1,78 @@
-"""Compares the answers of the scanners with the packages that are really installed.
+"""Compares what the scanners say with the packages that are really installed.
 
-  python3 lab/score.py WORK DATA
+  python3 lab/score.py PATCHES WORK...
 
-WORK is the folder "work" of a run. DATA holds the patch data of the distributions: deb.json (Debian
-security tracker), usn.bz2 (Ubuntu security notices) and osv22.zip, osv24.zip (Ubuntu CVE data as OSV).
-A CVE counts as open when an update that fixes it exists and is not installed.
+PATCHES comes from patches.py, each WORK is the folder "work" of a scan. A CVE counts as missing when an
+update of the distribution fixes it and the installed package is older. "Unclear" are CVEs where the two
+sources of Ubuntu disagree. CVEs that a scanner names and that no update fixes yet are counted apart ("no fix").
 """
-import bz2
 import collections
-import functools
 import json
 import os
 import re
 import sys
 import xml.etree.ElementTree as ET
-import zipfile
 
-# Source packages by port. A name that ends in "-" stands for a version, such as postgresql-14.
-PORTS = {22: "openssh", 25: "postfix", 53: "bind9", 110: "dovecot", 143: "dovecot", 389: "openldap", 445: "samba",
-         631: "cups", 873: "rsync", 1883: "mosquitto", 3128: "squid", 3306: "mysql- mariadb mariadb-", 3389: "xrdp",
-         5432: "postgresql-", 6379: "redis", 8404: "haproxy", 11211: "memcached"}
-WEB = {21: "vsftpd", 80: "apache2 php", 8080: "nginx"}
-MORE = {21: "proftpd-dfsg"}
+import see
+from order import older
+
 CODENAMES = {"u22": "jammy", "u24": "noble", "d12": "bookworm", "d13": "trixie"}
+# Port: name of the protocol and the source packages behind it, by role of the computer ("" is all).
+PORTS = {
+    21: ("FTP", {"": "vsftpd", "m": "proftpd-dfsg"}), 2121: ("FTP", {"": "pure-ftpd"}), 22: ("SSH", {"": "openssh"}), 2222: ("SSH", {"": "dropbear"}),
+    23: ("Telnet", {"": "inetutils"}), 25: ("SMTP", {"m": "postfix", "r": "exim4"}), 53: ("DNS", {"": "bind9", "r": "dnsmasq"}),
+    5301: ("DNS", {"": "unbound"}), 5302: ("DNS", {"": "pdns"}), 80: ("HTTP", {"": "apache2 php*", "r": "lighttpd"}), 8080: ("HTTP", {"": "nginx", "r": "tomcat*"}),
+    88: ("Kerberos", {"": "krb5"}), 110: ("POP3", {"": "dovecot"}), 143: ("IMAP", {"": "dovecot"}), 111: ("RPC", {"": "rpcbind"}), 119: ("NNTP", {"": "inn2"}),
+    389: ("LDAP", {"": "openldap"}), 445: ("SMB", {"": "samba"}), 631: ("IPP", {"": "cups"}), 783: ("spamd", {"": "spamassassin"}), 873: ("rsync", {"": "rsync"}),
+    1883: ("MQTT", {"": "mosquitto"}), 2181: ("ZooKeeper", {"": "zookeeper"}), 2379: ("etcd", {"": "etcd"}), 3050: ("Firebird", {"": "firebird3.0"}),
+    3128: ("Proxy", {"": "squid"}), 3260: ("iSCSI", {"": "tgt"}), 3306: ("MySQL", {"": "mysql-* mariadb mariadb-*"}), 3389: ("RDP", {"": "xrdp"}),
+    3493: ("NUT", {"": "nut"}), 3551: ("apcupsd", {"": "apcupsd"}), 3632: ("distcc", {"": "distcc"}), 3690: ("SVN", {"": "subversion"}), 4222: ("NATS", {"": "nats-server"}),
+    4730: ("Gearman", {"": "gearmand"}), 4949: ("Munin", {"": "munin"}), 5000: ("Registry", {"": "docker-registry"}), 5070: ("SIP", {"": "kamailio"}), 5060: ("SIP", {"": "asterisk"}),
+    5222: ("XMPP", {"": "prosody"}), 5432: ("PostgreSQL", {"": "postgresql-*"}), 5666: ("NRPE", {"": "nagios-nrpe"}), 5672: ("AMQP", {"": "rabbitmq-server"}),
+    5901: ("VNC", {"": "tigervnc"}), 6081: ("HTTP", {"": "varnish"}), 6379: ("Redis", {"": "redis valkey"}), 6432: ("PgBouncer", {"": "pgbouncer"}), 6600: ("MPD", {"": "mpd"}),
+    6667: ("IRC", {"": "ngircd"}), 8000: ("Icecast", {"": "icecast2"}), 8086: ("InfluxDB", {"": "influxdb"}), 8118: ("Proxy", {"": "privoxy"}), 8200: ("DLNA", {"": "minidlna"}),
+    8404: ("HTTP", {"": "haproxy"}), 8888: ("Proxy", {"": "tinyproxy"}), 9090: ("Prometheus", {"": "prometheus"}), 9092: ("Transmission", {"": "transmission"}),
+    9095: ("Cockpit", {"": "cockpit"}), 9100: ("node_exporter", {"": "prometheus-node-exporter"}), 9102: ("Bacula", {"": "bacula"}), 9418: ("Git", {"": "git"}),
+    10050: ("Zabbix", {"": "zabbix"}), 11211: ("Memcached", {"": "memcached"}), 11300: ("Beanstalk", {"": "beanstalkd"}), 64738: ("Mumble", {"": "mumble"}),
+    161: ("SNMP", {"": "net-snmp"}), 123: ("NTP", {"": "ntpsec"}), 69: ("TFTP", {"": "tftp-hpa"}), 1812: ("RADIUS", {"": "freeradius"}), 3478: ("STUN", {"": "coturn"}), 3310: ("ClamAV", {"": "clamav"}),
+}
 
 
-def parts(text):
-    """Splits a version the way dpkg does: texts and numbers in turn."""
-    return [(a, int(n or 0)) for a, n in re.findall(r"([^0-9]*)([0-9]*)", text)]
+def fits(source, wanted):
+    return any(re.fullmatch(re.escape(w).replace(r"\*", r"[\d.]+"), source) for w in wanted.split())
 
 
-def order(char):
-    return -1 if char == "~" else ord(char) if char.isalpha() else ord(char) + 256
-
-
-def compare_part(a, b):
-    a, b = parts(a), parts(b)
-    for i in range(max(len(a), len(b))):
-        (ta, na), (tb, nb) = (a[i] if i < len(a) else ("", 0)), (b[i] if i < len(b) else ("", 0))
-        for j in range(max(len(ta), len(tb))):
-            x, y = (order(ta[j]) if j < len(ta) else 0), (order(tb[j]) if j < len(tb) else 0)
-            if x != y:
-                return -1 if x < y else 1
-        if na != nb:
-            return -1 if na < nb else 1
-    return 0
-
-
-@functools.lru_cache(None)
-def older(a, b):
-    def split(v):
-        epoch, _, rest = v.partition(":") if ":" in v else ("0", "", v)
-        upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "0")
-        return int(epoch), upstream, revision
-    a, b = split(a), split(b)
-    if a[0] != b[0]:
-        return a[0] < b[0]
-    return (compare_part(a[1], b[1]) or compare_part(a[2], b[2])) < 0
-
-
-def ubuntu_fixes(data, number, codename):
-    """{source: {CVE: version that fixes it}}, once from the CVE data and once from the notices."""
-    osv, usn = collections.defaultdict(dict), collections.defaultdict(dict)
-    with zipfile.ZipFile(os.path.join(data, "osv%s.zip" % number)) as archive:
-        for name in archive.namelist():
-            if not name.startswith("UBUNTU-CVE"):
-                continue
-            entry = json.loads(archive.read(name))
-            for one in entry.get("affected", []):
-                if one["package"]["ecosystem"] != "Ubuntu:%s.04:LTS" % number:
-                    continue
-                for span in one.get("ranges", []):
-                    for event in span["events"]:
-                        if "fixed" in event:
-                            osv[one["package"]["name"]][entry["id"][7:]] = event["fixed"]
-    for notice in json.loads(bz2.open(os.path.join(data, "usn.bz2")).read()).values():
-        for source, about in notice["releases"].get(codename, {}).get("sources", {}).items():
-            for cve in notice["cves"]:
-                old = usn[source].get(cve)
-                if cve.startswith("CVE-") and (old is None or older(about["version"], old)):
-                    usn[source][cve] = about["version"]
-    return osv, usn
-
-
-def truths(work, data):
-    """{(host, port): (open CVEs, CVEs that the sources disagree on, installed versions)}"""
-    debian = json.load(open(os.path.join(data, "deb.json")))
-    ubuntu = {c: ubuntu_fixes(data, c[1:], CODENAMES[c]) for c in ("u22", "u24")}
+def truths(work, patches):
+    """{(host, port): {source: (version, missing, unclear, all CVEs with a fix or without)}} for each open port"""
     out = {}
-    for name in sorted(os.listdir(os.path.join(work, "truth"))):
-        system = name[:3]
-        if system not in CODENAMES:
+    for line in open(os.path.join(work, "hosts")):
+        name = line.split()[1]
+        system = CODENAMES.get(name[:3])
+        if system is None:
             continue
-        installed = {}
-        for line in open(os.path.join(work, "truth", name)):
-            _, source, version = line.split()
-            installed[source] = version
-        ports = dict(PORTS, **(MORE if name[3] == "m" else WEB))
-        for port, wanted in ports.items():
-            sure, unclear, versions = set(), set(), []
+        rows = [x.split() for x in open(os.path.join(work, "truth", name)) if len(x.split()) == 3]
+        installed = {source: version for _, source, version in rows}
+        listening = open(os.path.join(work, "listening-" + name)).read() if os.path.exists(os.path.join(work, "listening-" + name)) else ""
+        role = name[3] if name[3] != "-" else ""
+        for port, (_, wanted) in PORTS.items():
+            if not re.search(r"^(tcp +LISTEN|udp +UNCONN)\s+\d+\s+\d+\s+(?!127\.|\[::1\])\S*:%d\s" % port, listening, re.M):
+                continue
             for source, version in installed.items():
-                stem = re.sub(r"\d[\d.]*$", "", source)
-                if source not in wanted.split() and not (stem != source and (stem in wanted.split() or (stem == "php" and "php" in wanted))):
+                if not fits(source, wanted.get(role, wanted.get("", ""))):
                     continue
-                versions.append("%s %s" % (source, version))
-                if system[0] == "d":
-                    for cve, about in debian.get(source, {}).items():
-                        at = about["releases"].get(CODENAMES[system], {})
-                        if at.get("status") == "resolved" and at.get("fixed_version", "0") != "0" and older(version, at["fixed_version"]):
-                            sure.add(cve)
-                else:
-                    a, b = ({c for c, v in fixes[source].items() if "esm" not in v and older(version, v)} for fixes in ubuntu[system])
-                    sure |= a & b
-                    unclear |= a ^ b
-            if versions:
-                out[name, port] = (sure, unclear - sure, versions)
+                about = patches[system].get(source, {"fixed": {}, "notices": {}, "open": []})
+                first = {c for c, v in about["fixed"].items() if older(version, v)}
+                second = {c for c, v in about["notices"].items() if "esm" not in v and older(version, v)} if system in ("jammy", "noble") else first
+                # A notice is only a second opinion where it speaks about the CVE at all.
+                unclear = {c for c in first ^ second if c in about["notices"] and c in about["fixed"]} | (second - set(about["fixed"]))
+                out.setdefault((name, port), {})[source] = (version, first - unclear, unclear, set(about["open"]))
     return out
 
 
-def answers(work):
+def answers(work, patches):
     """{scanner: {(host, port): {CVE: "open", "maybe" or "fixed"}}}"""
     names = dict(line.split() for line in open(os.path.join(work, "hosts")))
-    out = {"vulners": {}, "ragnar": {}, "babylon": {}}
+    out = collections.defaultdict(lambda: collections.defaultdict(dict))
     path = os.path.join(work, "nmap.xml")
     if os.path.exists(path):
         for host in ET.parse(path).getroot().iter("host"):
@@ -130,26 +81,76 @@ def answers(work):
                 text = "".join(s.get("output") for s in port.iter("script") if s.get("id") == "vulners")
                 out["vulners"][names[ip], int(port.get("portid"))] = {c: "open" for c in re.findall(r"CVE-\d+-\d+", text)}
     path = os.path.join(work, "ragnar.json")
-    if os.path.exists(path):
+    if os.path.exists(path) and os.path.getsize(path):
         kinds = {"distro-open": "open", "distro-deferred": "nofix", "distro-fixed": "fixed", "distro-not-affected": "fixed"}
         for one in json.load(open(path)):
-            out["ragnar"][names[one["ip"]], one["port"]] = {
-                t["cve"]: kinds.get(t["status"], "maybe") for t in one["tags"].values() if t.get("cve")}
+            out["ragnar"][names[one["ip"]], one["port"]] = {t["cve"]: kinds.get(t["status"], "maybe") for t in one["tags"].values() if t.get("cve")}
+    path = os.path.join(work, "babylon.json")
+    if os.path.exists(path):
+        report = json.load(open(path))
+        for host in report.get("hosts") or []:
+            for service in host.get("services") or []:
+                out["babylon"][names[host["address"]], service["port"]] = {}
+        for one in report.get("findings") or []:
+            if one["host"] in names:
+                said = out["babylon"][names[one["host"]], one.get("port", 0)]
+                for cve in one.get("cve_ids") or []:
+                    kind = "maybe" if one["confidence"] == "tentative" else "open"
+                    said[cve] = "open" if "open" in (kind, said.get(cve)) else "maybe"
+    path = os.path.join(work, "raw.json")
+    if os.path.exists(path):
+        for (ip, port, _), said in see.read(json.load(open(path)), patches).items():
+            out["raw"][names[ip], port].update({c: "maybe" for c in said["maybe"]})
+            out["raw"][names[ip], port].update({c: "open" for c in said["open"]})
     return out
 
 
+def main():
+    patches = json.load(open(sys.argv[1]))
+    table, kinds = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
+    for work in sys.argv[2:]:
+        truth, found = truths(work, patches), answers(work, patches)
+        names = dict(line.split() for line in open(os.path.join(work, "hosts")))
+        told = collections.defaultdict(dict)
+        if os.path.exists(os.path.join(work, "raw.json")):
+            for (ip, port, source), said in see.read(json.load(open(os.path.join(work, "raw.json"))), patches).items():
+                told[names[ip], port][source] = said
+        for (host, port), sources in sorted(truth.items()):
+            protocol = PORTS[port][0]
+            sure, unclear, nofix = (set().union(*(v[i] for v in sources.values())) for i in (1, 2, 3))
+            for source, (version, missing, _, _) in sources.items():
+                said = told[host, port].get(source) or told[host, port].get(re.sub(r"-[\d.]+$", "", source))
+                kind = said["kind"] if said else "none"
+                if said:
+                    real = see.bare(version)
+                    right = said["version"] == real if kind == "exact" else see.upstream(version).startswith(see.upstream(said["version"] + "-0"))
+                    kind += "" if right else " WRONG"
+                kinds[protocol, re.sub(r"[\d.]+$", "N", source) if source not in ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0") else source][kind] += 1
+                print("%-12s %5d %-12s %-26s %-42s missing %3d  seen: %s %s" % (host, port, protocol, source, version, len(missing), kind, said["version"] if said else ""))
+            for scanner, about in found.items():
+                said = about.get((host, port), {})
+                row = table[scanner, protocol]
+                row["services"] += 1
+                row["missing"] += len(sure)
+                for kind in ("open", "maybe"):
+                    cves = {c for c, k in said.items() if k == kind}
+                    row[kind + " right"] += len(cves & sure)
+                    row[kind + " no fix"] += len((cves & nofix) - sure - unclear)
+                    row[kind + " unclear"] += len(cves & unclear)
+                    row[kind + " wrong"] += len(cves - sure - unclear - nofix)
+                row["not named"] += len(sure - {c for c, k in said.items() if k in ("open", "maybe")})
+    print("\nWhat a service shows without a login (number of computers)")
+    for (protocol, source), count in sorted(kinds.items()):
+        print("  %-14s %-26s %s" % (protocol, source, ", ".join("%s %d" % x for x in count.items())))
+    columns = ["services", "missing", "open right", "open wrong", "open no fix", "maybe right", "maybe wrong", "maybe no fix", "not named"]
+    print("\n%-9s %-13s " % ("", "") + " ".join("%12s" % c for c in columns))
+    total = collections.defaultdict(collections.Counter)
+    for (scanner, protocol), row in sorted(table.items()):
+        total[scanner].update(row)
+        print("%-9s %-13s " % (scanner, protocol) + " ".join("%12d" % row[c] for c in columns))
+    for scanner, row in total.items():
+        print("%-9s %-13s " % (scanner, "ALL") + " ".join("%12d" % row[c] for c in columns))
+
+
 if __name__ == "__main__":
-    truth = truths(*sys.argv[1:3])
-    found = answers(sys.argv[1])
-    for (host, port), (sure, unclear, versions) in truth.items():
-        print("%-13s %5d  open %3d (sources disagree on %d)  %s" % (host, port, len(sure), len(unclear), ", ".join(versions)))
-        for scanner, about in found.items():
-            if (host, port) not in about:
-                continue
-            said = about[host, port]
-            for kind in ("open", "maybe"):
-                cves = {c for c, k in said.items() if k == kind}
-                if cves:
-                    print("      %-8s %-5s %3d right, %3d wrong, %3d unclear" % (
-                        scanner, kind, len(cves & sure), len(cves - sure - unclear), len(cves & unclear)))
-            print("      %-8s missed %d" % (scanner, len(sure - {c for c, k in said.items() if k != "fixed"})))
+    main()

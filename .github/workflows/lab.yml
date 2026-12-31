@@ -77,6 +77,11 @@ jobs:
           time ~/babylon/babylon scan $(cat work/ips) --ports "$(cat lab/ports)" --timing fast-lan < /dev/null 2>&1 | tail -60
           ~/babylon/babylon scans list
           ~/babylon/babylon scans export 1 --format json -o work/babylon.json
+      - name: What one question leaves in the logs
+        if: always()
+        run: |
+          for host in $(grep -E ' (u22|u24|d12|d13)[mr]?-now' work/hosts | cut -d' ' -f2); do bash lab/noise.sh $host > work/noise-$host & done
+          wait; cat work/noise-*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
