@@ -440,7 +440,11 @@ with open(os.path.join(FOLDER, "moved.json"), "w") as file:
     json.dump([kept(22, b"SSH-2.0-OpenSSH_10.0p2 Debian-7~bpo12+1\r\n")], file)
 torn, moved = run("--recheck", os.path.join(FOLDER, "torn.json")), run("--recheck", os.path.join(FOLDER, "moved.json"))
 with open(os.path.join(FOLDER, "left.json"), "w") as file:
-    json.dump([dict(a, ip="192.0.2.%d" % i) for i, more in enumerate([[kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo12+1\r\n\r\n", "http /")], [kept(22, b"SSH-2.0-OpenSSH_9.9\r\n"), kept(8080, php + b"\r\n\r\n", "http /")]], 1) for a in more], file)
+    json.dump([dict(a, ip="192.0.2.%d" % i) for i, more in enumerate([[kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo12+1\r\n\r\n", "http /")], [kept(22, b"SSH-2.0-OpenSSH_9.9\r\n"), kept(8080, php + b"\r\n\r\n", "http /")],
+               [kept(22, b"SSH-2.0-OpenSSH_9.9\r\n"), kept(2222, ssh + b"\r\n")], [kept(22, b"SSH-2.0-OpenSSH_8.2p1 Ubuntu-4ubuntu0.5\r\n"), kept(8080, php + b"\r\n\r\n", "http /")]], 1) for a in more], file)
+with open(os.path.join(FOLDER, "counted.json"), "w") as file:
+    json.dump([kept(22, ssh + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo22.04.1\r\n\r\n", "http /")], file)
+counted = run("--recheck", os.path.join(FOLDER, "counted.json"))
 left = run("--recheck", os.path.join(FOLDER, "left.json"))
 names, older = run("--recheck", os.path.join(FOLDER, "names.json")), run("--recheck", os.path.join(FOLDER, "older.json"))
 forwarded = run("--recheck", os.path.join(FOLDER, "forwarded.json"))
@@ -521,7 +525,8 @@ tests = {
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "is none of Ubuntu" not in two["text"],
     "an older release with a part of a known one": host(torn)["system"] is None and host(torn)["mixed"] and "different systems" in torn["text"],
     "a package made for an older release tells that release": host(moved)["system"] == "Debian 12" and not host(moved)["mixed"] and "there is no data for" in moved["text"] and "Not judged: " in moved["text"],
-    "one left package or an SSH server built at home tell no release": all(h["system"] is None and not h["mixed"] for h in left["json"]["hosts"]) and len(left["json"]["hosts"]) == 2 and "not clear" in left["text"] and "different systems" not in left["text"],
+    "one left package or an SSH server built at home tell no release": [(h["system"], h["mixed"]) for h in sorted(left["json"]["hosts"], key=lambda h: h["host"])] == [(None, False)] * 3 + [(None, True)] and left["text"].count("not clear") == 3,
+    "services that could not be judged are counted": "1 service could not be judged (-v lists them)" in counted["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"} == {f["cve"] for f in done["halves"]["json"]["findings"] if f["certainty"] == "certain"} != set(),

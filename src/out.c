@@ -198,6 +198,7 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	size_t maybe = 0, places = 0, fixed = 0;
 	char from[16], end[16];
 	bool any = false, open = false, judged = false;
+	size_t unjudged = 0;
 
 	if (!said)
 		die("out of memory");
@@ -271,23 +272,27 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	if (fixed && verbose)
 		fprintf(to, "  %zu more CVEs are probably fixed, if it was updated as a whole\n", fixed);
 	if (!any)
-		fputs(v->system >= 0 && !judged ? "  Nothing could be judged: there is no data for the packages that it shows\n" : v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its services belong to different systems, for example to containers\n" : "  Nothing could be judged: its release is not shown or not clear, or is none of Ubuntu 22.04 and 24.04, Debian 12 and 13\n", to);
+		fputs(v->system >= 0 && !judged ? "  Nothing could be judged: there is no data for the versions that it shows\n" : v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its services belong to different systems, for example to containers\n" : "  Nothing could be judged: its release is not shown or not clear, or is none of Ubuntu 22.04 and 24.04, Debian 12 and 13\n", to);
 	if (v->apart)
 		fputs("  A part of it belongs to another release, for example in a container, so less of it can be judged\n", to);
-	for (size_t i = 0, n = 0; (verbose || !any) && i < v->n; i++)
-		if (!is_judged(said[i]) && *said[i]->source != '?') {
-			char port[16];
+	for (size_t i = 0; i < v->n; i++) {
+		char port[16];
 
-			port_name(port, sizeof(port), said[i]);
-			fprintf(to, "%s%s ", n++ ? ", " : "  Not judged: ", port);
-			print_safe(to, said[i]->source);
-			fputc(' ', to);
-			print_safe(to, said[i]->version);
-			if (i + 1 == v->n)
-				fputc('\n', to);
-		} else if (n && i + 1 == v->n) {
-			fputc('\n', to);
-		}
+		if (is_judged(said[i]) || *said[i]->source == '?')
+			continue;
+		unjudged++;
+		if (!verbose && (any || unjudged > 20))
+			continue;
+		port_name(port, sizeof(port), said[i]);
+		fprintf(to, "%s%s ", unjudged > 1 ? ", " : "  Not judged: ", port);
+		print_safe(to, said[i]->source);
+		fputc(' ', to);
+		print_safe(to, said[i]->version);
+	}
+	if (unjudged && !verbose && any)
+		fprintf(to, "  %zu service%s could not be judged (-v lists them)\n", unjudged, unjudged > 1 ? "s" : "");
+	else if (unjudged)
+		fputs(unjudged > 20 && !verbose ? " and more (-v)\n" : "\n", to);
 	for (size_t i = 0, n = 0; i < host->n_open; i++)
 		if (!is_known(v, host->open[i])) {
 			fprintf(to, "%s%d", n++ ? ", " : "  Open, but the program is not known: ", host->open[i]);

@@ -1358,7 +1358,7 @@ static bool confirm(struct state *s, const struct votes *votes)
 {
 	bool fitting[3] = {false}, other[3] = {false};
 	int system = s->v.system;
-	bool elsewhere = false; /* an SSH server names another release */
+	bool elsewhere = false; /* an SSH server names a package that this release never had */
 
 	if (system < 0)
 		return false;
@@ -1379,12 +1379,7 @@ static bool confirm(struct state *s, const struct votes *votes)
 			fits = strstr(mine, backports[system]) != NULL;
 			for (size_t v = 0; about && v < about->n_versions; v++)
 				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
-			for (int release = 0; is_package && !fits && release < SYSTEMS; release++) {
-				about = source_of(s->data, release, "openssh");
-				for (size_t v = 0; about && v < about->n_versions; v++)
-					elsewhere = elsewhere || same_words(stem(s->pool, about->versions[v].name), form);
-			}
-			elsewhere = elsewhere || (is_package && !fits && !strstr(mine, repairs[system]) && has("~bpo\\d|[+~]deb\\d+u\\d", bytes(mine)));
+			elsewhere = elsewhere || (is_package && !fits);
 			weight = s->seen[i].answer->port == 22 ? 2 : is_package;
 			fitting[weight] = fitting[weight] || fits;
 			other[weight] = other[weight] || !fits;
@@ -1392,8 +1387,8 @@ static bool confirm(struct state *s, const struct votes *votes)
 	for (int weight = 2; weight >= 0; weight--) {
 		if (other[weight]) {
 			s->v.system = -1;
-			/* An exact package of one release, and an SSH server of another */
-			s->v.torn = fitting[0] || fitting[1] || fitting[2] || (elsewhere && votes->proof[system]);
+			/* Two exact packages that do not belong together. A server built at home names none. */
+			s->v.torn = elsewhere && (fitting[1] || fitting[2] || votes->proof[system]);
 			return false;
 		}
 		if (fitting[weight])
