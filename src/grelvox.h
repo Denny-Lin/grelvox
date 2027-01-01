@@ -59,7 +59,7 @@ char *group(struct pool *pool, struct bytes in, const struct match *match, int n
 
 extern const char *remove_if_dying; /* a file that is not ready yet */
 void clean(char *words); /* takes out signs that change the screen */
-size_t letter(const char *from, unsigned *code); /* the length of a whole letter of UTF-8, or 0 */
+size_t letter(const char *from, unsigned *code); /* the length of a whole letter of UTF-8, or 0 and the byte */
 void die(const char *format, ...) __attribute__((format(printf, 1, 2), noreturn));
 bool starts_with(const char *words, const char *begin);
 double now(void); /* seconds of a clock that nobody can set */

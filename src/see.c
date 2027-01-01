@@ -1339,7 +1339,10 @@ static int which_release(struct state *s, struct votes *votes)
 	for (int system = 0; tie && system < SYSTEMS; system++)
 		tied += votes->of[system] == votes->of[best] && votes->proof[system];
 	s->v.torn = tied > 1;
-	s->v.tied = tie && votes->of[best]; /* two releases can share the date of a file */
+	tied = 0;
+	for (int system = 0; tie && !foreign && system < SYSTEMS; system++)
+		tied += votes->of[system] == votes->of[best] && (votes->proof[system] || votes->dates[system]);
+	s->v.tied = tied > 1; /* two releases can share the date of a file */
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 
@@ -1389,10 +1392,15 @@ static bool confirm(struct state *s)
 static bool is_mixed(struct state *s)
 {
 	/* Only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)". */
-	static const char *const other[] = {"(?:\\nServer: [^\\r\\n]*|Dovecot |Postfix )\\(Debian(?:/GNU)?\\)|Exim [\\d.]+ Debian", "(?:\\nServer: [^\\r\\n]*|Dovecot |Postfix )\\(Ubuntu(?:/GNU)?\\)|Exim [\\d.]+ Ubuntu"};
+#define NAMED(name) "(?:\\n(?i:Server): *[^\\r\\n]*|Dovecot |Postfix )\\(" name "(?:/GNU)?\\)|Exim [\\d.]+ " name "|\\nServer: " name " DLNADOC"
+#define NAMED_INSIDE(name, wide) "Apache Tomcat/[\\d.]+ \\(" name "\\)|Samba [^ ]{0,40}-" name "|\\0-\\0" wide
+	static const char *const other[] = {NAMED("Debian"), NAMED("Ubuntu")};
+	static const char *const inside[] = {NAMED_INSIDE("Debian", "D\\0e\\0b\\0i\\0a\\0n"), NAMED_INSIDE("Ubuntu", "U\\0b\\0u\\0n\\0t\\0u")};
+	static const char *const repairs[SYSTEMS] = {".22.04", ".24.04", "deb12u", "deb13u"}; /* in the versions of repairs */
+	bool debian = s->v.system >= 0 && same_words(system_kin[s->v.system], "debian");
 
 	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++) {
-		if (has(other[same_words(system_kin[s->v.system], "debian")], s->seen[i].head))
+		if (has(other[debian], s->seen[i].head) || has(inside[debian], s->seen[i].text))
 			return true;
 		for (size_t k = 0; k < s->seen[i].n_shown; k++) {
 			const char *source = s->seen[i].shown[k].source, *version = package(s->pool, s->seen[i].shown[k].version), *short_form;
@@ -1411,6 +1419,8 @@ static bool is_mixed(struct state *s)
 					here = here || same_words(about->past[v].plain, short_form);
 				*(system == s->v.system ? &mine : &theirs) |= here;
 			}
+			if (!mine && !strstr(version, repairs[s->v.system]) && has("[+~]deb\\d+u\\d|ubuntu\\d+\\.\\d\\d\\.\\d\\d(?!\\d)", bytes(version)))
+				return true;
 			if (!mine && (theirs || (same_words(source, "openssh") && !has(OTHERS, s->seen[i].text))))
 				return true;
 		}

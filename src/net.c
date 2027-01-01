@@ -26,7 +26,7 @@
 #define AT_ONCE 64 /* on level 2 and above */
 #define THREADS 24 /* ports of one computer that are asked at the same time */
 #define ANSWER_LIMIT 1000000
-#define PAGE_ENOUGH 65536 /* of a page, no more is looked at */
+#define PAGE_ENOUGH 65536 /* of a page, no more is looked at, but for a list of metrics */
 #define HOST_LIMIT 30000000 /* bytes of all answers of one computer */
 #define KEPT 32 /* open connections of one computer that wait for their first question */
 #define FRESH 4 /* seconds: a connection that waited longer may be closed by the other side soon */
@@ -358,7 +358,7 @@ static struct bytes listen_to(struct pool *pool, struct line *line, double secon
 /* A service that is full or blocks us says so. */
 static bool refuses(struct bytes answer)
 {
-	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|(?:been|are|is) (?:temporarily )?(?:banned|blocked))", (struct bytes){answer.p, answer.n < 20000 ? answer.n : 20000}) || has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |-DENIED |-ERR max number of clients)|is blocked because of many connection errors|(?i:too many (?:open )?connections|too many security failures|max connections \\(\\d+\\) reached)", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
+	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|(?:been|are|is) (?:temporarily )?(?:banned|blocked))", (struct bytes){answer.p, answer.n < 20000 ? answer.n : 20000}) || has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |-DENIED |-ERR max number of clients)|is blocked because of many connection errors|is not allowed to connect to this |(?i:too many (?:open )?connections|too many security failures|max connections \\(\\d+\\) reached)", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
 }
 
 /* Programs at these ports say nothing to somebody who only connects: rpcbind, distcc, apcupsd and others. Printers listen at 9100. */
@@ -430,7 +430,7 @@ static const char *fault_of(int port, const struct question *question, size_t i,
 	if (stop_all)
 		return NULL;
 	if ((got.n >= ANSWER_LIMIT || (half && flows)) && got.n && starts_with(got.p, "HTTP/") && find("\\r?\\n\\r?\\n", got, 0, &match))
-		return got.n > PAGE_ENOUGH ? NULL : TOO_LONG;
+		return got.n > PAGE_ENOUGH && strcmp(question->name, "http /metrics") && (i + 1 == question->n || question->steps[i + 1].kind == AGAIN) ? NULL : TOO_LONG;
 	if (got.n >= ANSWER_LIMIT)
 		return "sends too much";
 	if (half)
@@ -501,7 +501,7 @@ static const char *ask(struct pool *pool, const char *ip, int port, const struct
 		ever = ever || got->n;
 		if (half && !refuses(*got))
 			*got = before_break(*got, greets);
-		if (half || trouble)
+		if (trouble || (half && !(i + 1 < question->n && question->steps[i + 1].kind == AGAIN)))
 			break;
 		if (greets && !got->n && port != 6667) /* IRC waits for the visitor */
 			break; /* who speaks before the greeting looks like a sender of spam */

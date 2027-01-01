@@ -34,7 +34,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["host", "name", "answered", "system", "updated_after", "updated_before", "finished", "not_finished_because", "silent_ports", "silent_udp_ports", "untried_ports", "open_ports", "unknown_ports", "services"],
+        "required": ["host", "name", "answered", "system", "updated_after", "updated_before", "mixed", "finished", "not_finished_because", "silent_ports", "silent_udp_ports", "untried_ports", "open_ports", "unknown_ports", "services"],
         "properties": {
           "host": {"type": "string"},
           "name": {"type": ["string", "null"]},
@@ -42,6 +42,7 @@
           "system": {"type": ["string", "null"]},
           "updated_after": {"type": ["string", "null"], "format": "date-time"},
           "updated_before": {"type": ["string", "null"], "format": "date-time"},
+          "mixed": {"type": "boolean"},
           "finished": {"type": ["boolean", "null"]},
           "not_finished_because": {"type": ["string", "null"]},
           "silent_ports": {"type": "integer", "minimum": 0},

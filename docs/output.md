@@ -16,7 +16,7 @@ A small example:
 {"id": "192.0.2.10/22/tcp/openssh/CVE-2024-6387", "host": "192.0.2.10", "port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "cve": "CVE-2024-6387", "certainty": "certain", "probably_fixed": false, "fixed_in": "1:8.9p1-3ubuntu0.10", "link": "https://ubuntu.com/security/CVE-2024-6387"}
 ],
 "hosts": [
-{"host": "192.0.2.10", "name": null, "answered": true, "system": "Ubuntu 22.04", "updated_after": "2024-02-10T00:00:00Z", "updated_before": "2024-04-15T00:00:00Z", "finished": true, "not_finished_because": null, "silent_ports": 0, "silent_udp_ports": 0, "untried_ports": 0, "open_ports": [22], "unknown_ports": [], "services": [{"port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "judged": true, "maybe_behind": false}]}
+{"host": "192.0.2.10", "name": null, "answered": true, "system": "Ubuntu 22.04", "updated_after": "2024-02-10T00:00:00Z", "updated_before": "2024-04-15T00:00:00Z", "mixed": false, "finished": true, "not_finished_because": null, "silent_ports": 0, "silent_udp_ports": 0, "untried_ports": 0, "open_ports": [22], "unknown_ports": [], "services": [{"port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "judged": true, "maybe_behind": false}]}
 ],
 "complete": true
 }
@@ -54,7 +54,7 @@ A small example:
 | `certain` | The exact package is known, and it misses the repair. |
 | `likely` | The exact package is not known, but each package that fits the answers misses the repair. The SSH server at port 22 decides the release. Wrong if the service runs in a container with another release, or on a computer behind this one, and nothing shows it. |
 | `inferred` | Other services show when the computer was last updated, and the repair came later. This is wrong if a program was installed alone, is held back, runs in a container or on a computer behind this one. |
-| `maybe` | Some packages that fit have the repair, some do not. |
+| `maybe` | Some packages that fit have the repair, some do not, or a part of the computer belongs to another release. |
 
 ## A host
 
@@ -64,6 +64,7 @@ A small example:
 | `answered` | `false`: nothing at this address answered. Maybe there is no computer, maybe a firewall drops everything. |
 | `system` | For example `Ubuntu 22.04`; `null` if it is not known. Then nothing can be judged. |
 | `updated_after`, `updated_before` | Between these times the computer was probably updated for the last time; `null` if it is not known |
+| `mixed` | `true`: a part of it belongs to another release, for example a service in a container. Which services do is not known, so much is only `maybe`. |
 | `finished` | `false`: a service said nothing, stopped answering, refused, broke off or sent too much, or ports were left out (`not_finished_because` tells which). **This does not mean that the computer is safe.** `null`: kept answers from a file that does not say it |
 | `not_finished_because` | The reason, for people |
 | `silent_ports` | How many ports with TCP gave no answer at all, as behind a firewall that drops. What is there stays unknown. A few of them alone do not set `finished` to `false`. |

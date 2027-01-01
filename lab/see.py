@@ -89,7 +89,9 @@ PAGES = {
 # Names of systems that this data does not cover. A version alone never tells the system.
 OTHERS = rb"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\b|\.el\d|Amazon|Oracle Linux|Gentoo|Raspbian|Arch Linux|(?:Free|Open|Net)BSD|\((?:Unix|Win\d\d|Darwin)\)"
 NAMES = ((rb"Ubuntu", "ubuntu"), (rb"Debian", "debian"))
-NAMED = rb"(?:\nServer: [^\r\n]*|Dovecot |Postfix )\(%s(?:/GNU)?\)|Exim [\d.]+ %s"
+NAMED = rb"(?:\n(?i:Server): *[^\r\n]*|Dovecot |Postfix )\(%b(?:/GNU)?\)|Exim [\d.]+ %b|\nServer: %b DLNADOC"
+NAMED_INSIDE = rb"Apache Tomcat/[\d.]+ \(%b\)|Samba [^ ]{0,40}-%b|\0-%b"
+REPAIRS = {"jammy": ".22.04", "noble": ".24.04", "bookworm": "deb12u", "trixie": "deb13u"}  # in the versions of repairs
 
 
 # Only programs that count with a clock that nobody can set. Redis and beanstalkd subtract two times of the day.
@@ -333,10 +335,11 @@ def read(raw, patches):
                     homes = {s for s, about in have.items() if plain(version) in {plain(v) for v in [*about.get("versions", []), *about.get("past", [])]}}
                     if source == "openssh" and stem(version) in {stem(v) for v in have[system].get("versions", [])}:
                         homes.add(system)
-                    apart = apart or system not in homes and bool(homes or source == "openssh" and not re.search(OTHERS, text))
-        for answer, _, _ in answers:  # only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)"
+                    repair = REPAIRS[system] not in version and re.search(r"[+~]deb\d+u\d|ubuntu\d+\.\d\d\.\d\d(?!\d)", version)
+                    apart = apart or system not in homes and bool(homes or repair or source == "openssh" and not re.search(OTHERS, text))
+        for answer, _, text in answers:  # only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)"
             for word, kin in NAMES:
-                if system and SYSTEMS[system] != kin and re.search(NAMED % (word, word), b"\n" + spoken(answer)):
+                if system and SYSTEMS[system] != kin and (re.search(NAMED % (word, word, word), b"\n" + spoken(answer)) or re.search(NAMED_INSIDE % (word, word, b"".join(b"\0%c" % x for x in word)), text)):
                     apart = True
         if confirmed:
             proof.update({system} & dates)

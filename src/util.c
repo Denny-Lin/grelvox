@@ -21,10 +21,13 @@ size_t letter(const char *from, unsigned *code)
 	*code = n < 2 ? p[0] : p[0] & (0x7f >> n);
 	for (size_t i = 1; i < n; i++) {
 		if ((p[i] & 0xc0) != 0x80)
-			return 0;
+			n = 0;
 		*code = *code << 6 | (p[i] & 0x3f);
 	}
-	return n && *code >= least[n] && *code < 0x110000 && !(*code >= 0xd800 && *code < 0xe000) ? n : 0;
+	if (n && *code >= least[n] && *code < 0x110000 && !(*code >= 0xd800 && *code < 0xe000))
+		return n;
+	*code = p[0];
+	return 0;
 }
 
 /* Signs that steer the screen, or turn the direction of the text or are not seen */
@@ -34,7 +37,7 @@ void clean(char *from)
 		unsigned c;
 		size_t n = letter(from, &c);
 
-		if (!n || c < 32 || (c >= 127 && c < 160) || c == 0xad || c == 0x61c || (c >= 0x200b && c < 0x2010) || (c >= 0x2028 && c < 0x202f) || (c >= 0x2060 && c < 0x2070) || c == 0xfeff)
+		if (!n || c < 32 || (c >= 127 && c < 160) || c == 0xad || c == 0x61c || c == 0x180e || c == 0x200b || c == 0x200e || c == 0x200f || (c >= 0x2028 && c < 0x202f) || (c >= 0x2060 && c < 0x2070) || c == 0xfeff || (c >= 0xe0000 && c < 0xe1000))
 			memset(from, '?', n ? n : 1);
 		from += n ? n : 1;
 	}

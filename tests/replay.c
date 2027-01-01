@@ -7,7 +7,7 @@
 /* These did, and the lab knows it. */
 static bool is_known(const struct answer *answer, struct bytes got)
 {
-	return answer->port == 119 && (starts_with(got.p, "502 ") || starts_with(got.p, "400 load at ")); /* INN, on a computer with too much to do */
+	return answer->port == 119 && (starts_with(got.p, "502 ") || starts_with(got.p, "400 load at ")); /* INN turns strangers away, and everybody while the computer has too much to do */
 }
 
 static size_t look(struct pool *pool, const struct answer *answer, const struct question *question, size_t *parts)
@@ -108,6 +108,16 @@ static size_t look_at_made_up(void)
 			puts("WRONG a long page is a fault");
 			bad++;
 		}
+		for (size_t q = 0; q < web.n; q++)
+			if (!strcmp(web.in[q].name, "http /")) {
+				struct question metrics = web.in[q];
+
+				metrics.name = "http /metrics";
+				if (fault_of(80, &web.in[q], 0, (struct bytes){page.p, 70000}, true, true, false) || !fault_of(80, &web.in[q], 0, (struct bytes){page.p, 60000}, true, true, false) || !fault_of(80, &metrics, 0, (struct bytes){page.p, 70000}, true, true, false)) {
+					puts("WRONG how much of a slow page is enough");
+					bad++;
+				}
+			}
 		if (!fault_of(21, &talk.in[0], 0, (struct bytes){flood.p, flood.n}, true, false, false)) {
 			puts("WRONG a greeting without an end is no fault");
 			bad++;

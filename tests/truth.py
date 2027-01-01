@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import score  # noqa: E402
 import see  # noqa: E402
 
-# The news server turns visitors away while the computer has too much to do, as here, and the program has to say so.
+# The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
 BUSY = "port 119 refuses at the moment"
 
 
@@ -65,7 +65,7 @@ for work in sys.argv[3:]:
             print("WRONG", label, "ends with", open(code).read())
             total["wrong end"] += 1
         silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]] + sorted(set(names) - {h["host"] for h in result["hosts"]})
-        total["silent or not finished"] += result["complete"] != all(h["finished"] for h in result["hosts"])
+        total["silent or not finished"] += not result["complete"]
         total["silent or not finished"] += len(unfinished) + len(silent)
         print(os.path.basename(work), label, dict(count) if count is not total else "", "unfinished:", unfinished, "no answer:", silent)
 print(sys.argv[2], dict(total))

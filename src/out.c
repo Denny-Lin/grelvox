@@ -404,6 +404,7 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 		write_time(hosts, v->to);
 	else
 		fputs("null", hosts);
+	fprintf(hosts, ", \"mixed\": %s", v->apart || v->torn ? "true" : "false");
 	fprintf(hosts, ", \"finished\": %s, \"not_finished_because\": ", host->unfinished ? "false" : host->unsure ? "null" : "true");
 	write_words(hosts, host->unfinished);
 	fprintf(hosts, ", \"silent_ports\": %zu, \"silent_udp_ports\": %zu, \"untried_ports\": %zu, \"open_ports\": [", host->silent, host->silent_udp, host->untried);

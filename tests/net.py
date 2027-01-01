@@ -132,6 +132,17 @@ def endless(peer, state):
         time.sleep(0.2)
 
 
+def large(peer, state):
+    """A page that is long and slow, then short answers"""
+    asked = peer.recv(65536)
+    state["got"] += asked
+    if asked.startswith((b"GET / ", b"GET http://lab.invalid")):
+        peer.sendall(b"HTTP/1.1 200 OK\r\nVia: 1.1 varnish (Varnish/7.1)\r\nContent-Length: 90000\r\n\r\n" + b"healthy\n" * 9000)
+        time.sleep(8)
+    else:
+        peer.sendall(b"HTTP/1.1 404 Not Found\r\nVia: 1.1 varnish (Varnish/7.1)\r\nContent-Length: 0\r\n\r\n")
+
+
 def behind_tls(peer, state):
     """A good web server until it gets told to be silent"""
     while True:
@@ -311,6 +322,7 @@ serve(2222, lines(ssh + b"\r\n", {}))
 serve(8080, lines(b"", {b"GET": web, b"OPTIONS": web, b"HEAD": web}, ends=True))
 serve(11211, lines(b"", {b"version": b"VERSION 1.6.14\r\n", b"stats": b"STAT pid 1\r\nEND\r\n"}))
 serve(8443, behind_tls, TLS)
+serve(6081, large)
 serve(6001, lines([ssh, b"3\r\n"], {}))  # 0.13, and the 3 comes late
 serve(6002, lines([ssh, b"3"], {}))  # never ends
 serve(6003, lines(b"what is this\r\n", {}))
@@ -361,7 +373,7 @@ except OSError:
 with concurrent.futures.ThreadPoolExecutor() as pool:
     jobs = {"good": ("-p", "2222,8080,8443,11211"), "bad": ("-p", "6379,3306,5432,4222,3493"), "none": ("-p", "9,10,11"), "coded": ("-p", "2222", "--exit-code", "7"), "split": ("-p", "6001"), "endless": ("-p", "6002"),
             "strange": ("-p", "6003"), "once": ("-p", "8000"), "udp": ("-p", "3478"), "paced": ("-p", "20001-20021", "--rate", "5"),
-            "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "stream": ("-p", "3128", "--level", "2"), "healthy": ("-p", "6034,6667"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
+            "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "large": ("-p", "6081"), "stream": ("-p", "3128", "--level", "2"), "healthy": ("-p", "6034,6667"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
             **{"changes %d" % port: ("-p", str(port)) for port in CHANGES}}
     done = {name: pool.submit(run, *options, HERE) for name, options in jobs.items()}
     done["name"] = pool.submit(run, "-p", "9", "münchen.invalid", HERE)
@@ -408,6 +420,14 @@ with open(os.path.join(FOLDER, "forwarded.json"), "w") as file:  # Debian 12, an
 with open(os.path.join(FOLDER, "name.json"), "w") as file:
     json.dump(done["name"]["raw"], file)
 named = run("--recheck", os.path.join(FOLDER, "name.json"))
+NAMES = [(8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.57 (Debian)\r\n\r\n", "http /"), (8081, b"HTTP/1.1 200 OK\r\nserver: Apache/2.4.57 (Debian)\r\n\r\n", "http /"), (25, b"220 a ESMTP Postfix (Debian/GNU)\r\n", "banner"),
+         (8080, b"HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.6 (Debian)</h3>", "http /lab-not-there"), (8200, b"HTTP/1.1 200 OK\r\nServer: Debian DLNADOC/1.50 UPnP/1.0 MiniDLNA/1.3.0\r\n\r\n", "http /"),
+         (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/7.4.33-1+deb11u5\r\n\r\n", "http /"), (8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n", "http /")]
+with open(os.path.join(FOLDER, "names.json"), "w") as file:  # Ubuntu 22.04 with a program of somebody else; the last one is its own
+    json.dump([dict(a, ip="192.0.2.%d" % (i + 1)) for i, x in enumerate(NAMES) for a in (kept(22, ssh + b"\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /"), kept(x[0], x[1], x[2]))], file)
+with open(os.path.join(FOLDER, "older.json"), "w") as file:
+    json.dump([kept(22, b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n")], file)
+names, older = run("--recheck", os.path.join(FOLDER, "names.json")), run("--recheck", os.path.join(FOLDER, "older.json"))
 forwarded = run("--recheck", os.path.join(FOLDER, "forwarded.json"))
 inner, two = run("--recheck", os.path.join(FOLDER, "container.json")), run("--recheck", os.path.join(FOLDER, "two.json"))
 everything = subprocess.run([sys.argv[1], "--dry-run", "-p", "-", "192.0.2.1"], stdout=subprocess.PIPE).stdout
@@ -478,7 +498,11 @@ tests = {
     "a page without an end does not hide the others": why(done["stream"]) == "port 3128 sends a page that is too long" and OPEN[3128]["visits"] > 1 and ports_of(done["stream"]) == {3128},
     "the SSH at port 22 tells the system, not a container": host(inner)["system"] == "Ubuntu 24.04" and any(f["port"] == 22 and f["certainty"] == "certain" for f in inner["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] in ("certain", "likely") for f in inner["json"]["findings"]),
     "where port 22 leads to a container, the rest is not judged by it": any(f["port"] == 22 and f["certainty"] == "certain" for f in forwarded["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] != "maybe" for f in forwarded["json"]["findings"]),
-    "silence behind TLS": "port 8443 says nothing" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
+    "a program that names the other system": all((h["host"], h["mixed"], any(f["host"] == h["host"] and f["port"] == 3128 and f["certainty"] == "likely" for f in names["json"]["findings"])) == ("192.0.2.%d" % (i + 1), i + 1 < len(NAMES), i + 1 == len(NAMES))
+                                                 for i, h in enumerate(sorted(names["json"]["hosts"], key=lambda h: h["host"]))) and names["text"].count("A part of it belongs to another release") == len(NAMES) - 1,
+    "an older release is not known": "only Ubuntu 22.04" in older["text"] and not older["json"]["findings"] and not host(older)["mixed"],
+    "a long page does not hide the next question": host(done["large"])["finished"] and OPEN[6081]["visits"] > 2 and any(a["question"] == "no host" and len(a["answers"]) > 1 for a in done["large"]["raw"]),
+    "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "only Ubuntu" not in two["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
