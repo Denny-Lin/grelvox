@@ -5,7 +5,7 @@ set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq -y install openssl dns-root-data > /dev/null  # Unbound does not start without the second
 for p in openssh-server exim4-daemon-light lighttpd tomcat10 tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
-    influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc \
+    influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc krb5-admin-server \
     freeradius nagios-nrpe-server munin-node git subversion distcc minidlna unbound pdns-server pdns-backend-bind \
     dnsmasq beanstalkd gearman-job-server tgt docker-registry cockpit-ws varnish tinyproxy privoxy firebird3.0-server \
     dropbear-bin prometheus-node-exporter prometheus-node-exporter-collectors prometheus zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd \
@@ -40,6 +40,7 @@ edit /etc/kamailio/kamailio.cfg 's/^#\?listen=.*//'
 edit /etc/default/kamailio 's/^#\?RUN_KAMAILIO=.*/RUN_KAMAILIO=yes/'
 printf '#:LABEL: internal\ntelnet stream tcp nowait root /usr/sbin/telnetd telnetd\n' >> /etc/inetd.conf
 printf '[libdefaults]\ndefault_realm = LAB.TEST\n[realms]\nLAB.TEST = {\n kdc = localhost\n}\n' > /etc/krb5.conf
+[ -d /etc/krb5kdc ] && touch /etc/krb5kdc/kadm5.acl  # the administration does not start without it
 command -v kdb5_util > /dev/null && kdb5_util create -s -r LAB.TEST -P labpassword > /dev/null 2>&1
 edit /etc/nagios/nrpe.cfg 's/^allowed_hosts=.*/allowed_hosts=172.30.0.0\/24/'
 echo 'cidr_allow 172.30.0.0/24' >> /etc/munin/munin-node.conf
@@ -80,7 +81,7 @@ edit /etc/default/apcupsd 's/^ISCONFIGURED=.*/ISCONFIGURED=yes/'
 unit vnc "/usr/bin/Xtigervnc :1 -SecurityTypes VncAuth -PasswordFile /etc/lab-vnc -localhost=0"
 printf 'labpass\n' | tigervncpasswd -f > /etc/lab-vnc 2> /dev/null || printf 'labpass\n' | vncpasswd -f > /etc/lab-vnc 2> /dev/null
 for s in exim4 lighttpd tomcat10 tomcat9 rabbitmq-server zookeeper nats-server etcd influxdb asterisk kamailio prosody \
-    ngircd inetd krb5-kdc freeradius nagios-nrpe-server munin-node inn2 distcc minidlna unbound pdns dnsmasq beanstalkd \
+    ngircd inetd krb5-kdc krb5-admin-server freeradius nagios-nrpe-server munin-node inn2 distcc minidlna unbound pdns dnsmasq beanstalkd \
     gearman-job-server tgt docker-registry varnish tinyproxy privoxy firebird3.0 prometheus-node-exporter prometheus \
     zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd mumble-server clamav-daemon spamd spamassassin \
     nut-server coturn pgbouncer transmission-daemon bacula-fd valkey-server apcupsd ssh; do

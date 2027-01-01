@@ -178,6 +178,38 @@ d12r-q1     debian:bookworm-20230904 20250409 no  seventh-rest
 d12r-q2     debian:bookworm-20230904 20240405 yes seventh-rest
 d13r-q1     debian:trixie-20250811   20251124 no  seventh-rest
 d13r-q2     debian:trixie-20250811   20260716 yes seventh-rest
+u22-p1      ubuntu:jammy-20220428    20250717 no  eighth
+u22-p2      ubuntu:jammy-20220428    20241229 yes eighth
+u24-p1      ubuntu:noble-20240423    20260824 no  eighth
+u24-p2      ubuntu:noble-20240423    20241222 yes eighth
+d12-p1      debian:bookworm-20230904 20231226 no  eighth
+d12-p2      debian:bookworm-20230904 20241226 yes eighth
+d13-p1      debian:trixie-20250811   20260315 no  eighth
+d13-p2      debian:trixie-20250811   20251205 yes eighth
+u22m-p1     ubuntu:jammy-20220428    20250921 no  eighth-more
+u22m-p2     ubuntu:jammy-20220428    20260914 no  eighth-more
+u24m-p1     ubuntu:noble-20240423    20251010 no  eighth-more
+u24m-p2     ubuntu:noble-20240423    20260414 no  eighth-more
+d12m-p1     debian:bookworm-20230904 20240723 no  eighth-more
+d12m-p2     debian:bookworm-20230904 20251011 no  eighth-more
+d13m-p1     debian:trixie-20250811   20260920 no  eighth-more
+d13m-p2     debian:trixie-20250811   20261015 no  eighth-more
+u22r-p1     ubuntu:jammy-20220428    20231202 no  eighth-rest
+u22r-p2     ubuntu:jammy-20220428    20251220 yes eighth-rest
+u24r-p1     ubuntu:noble-20240423    20260627 no  eighth-rest
+u24r-p2     ubuntu:noble-20240423    20241212 yes eighth-rest
+d12r-p1     debian:bookworm-20230904 20260506 no  eighth-rest
+d12r-p2     debian:bookworm-20230904 20240914 yes eighth-rest
+d13r-p1     debian:trixie-20250811   20260311 no  eighth-rest
+d13r-p2     debian:trixie-20250811   20260822 yes eighth-rest
+u22r-e1     ubuntu:jammy-20220428    20260510 no  edge-rest
+u22r-e2     ubuntu:jammy-20220428    20260610 no  edge-rest
+u22r-e3     ubuntu:jammy-20220428    20261120 no  edge-rest
+u22r-e4     ubuntu:jammy-20220428    20261205 no  edge-rest
+u24r-e1     ubuntu:noble-20240423    20261120 no  edge-rest
+u24r-e2     ubuntu:noble-20240423    20261205 no  edge-rest
+d13r-e1     debian:trixie-20250811   20261115 no  edge-rest
+d13r-e2     debian:trixie-20250811   20261205 no  edge-rest
 d11-x1      debian:bullseye-20230904 20250801 no  other
 u20-x1      ubuntu:focal             now      no  other
 d11m-x1     debian:bullseye-20230904 20250801 no  other-more
@@ -189,6 +221,8 @@ d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 # "fifth" has other random days, for the rules after the faults that "fourth" and a review showed.
 # "sixth" has new random days, for the questions that show PHP and Kerberos.
 # "seventh" has new random days, for the question that makes rsync name its version.
+# "eighth" has new random days, for the time of the last update and for the questions to Unbound and Kerberos.
+# "edge" has days just before and after the fixes that Unbound and the administration of Kerberos are asked for.
 # "other" has releases that are not in the patch data: no CVE may be sure or likely there.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
@@ -196,7 +230,7 @@ mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|seventh|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|seventh|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|edge|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|edge|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "$1" >> ../work/not-built; echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"
