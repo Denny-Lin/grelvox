@@ -7,6 +7,7 @@ import datetime
 import email.utils
 import io
 import json
+import lzma
 import re
 import socket
 import struct
@@ -24,6 +25,7 @@ from ask import CROWD, FLAVOUR, HEADS, PADDING, RULE, SHARES, SLOW, TCP, needed,
 HTTP = b"HTTP/1.1 200 OK\r\n"
 UBUNTU, DEBIAN12, DEBIAN13 = (b"SSH-2.0-OpenSSH_%s\r\n" % v for v in (b"8.9p1 Ubuntu-3ubuntu0.1", b"9.2p1 Debian-2+deb12u3", b"10.0p2 Debian-7"))
 # The start of the answer of Samba 4.15.5: the version 6.1 (build 0, revision 15) and then the names
+PACKED = lzma.compress(bytes(range(256)) * 400)
 SAMBA = b"NTLMSSP\0\2\0\0\0" + bytes(36) + b"\6\1\0\0\0\0\0\x0f" + b"\2\0\2\0A\0\4\0\2\0\0\0\3\0\2\0a\0"
 
 
@@ -335,7 +337,7 @@ def times(patches):
         finally:
             setattr(data, name, given)
 
-    def fetched(*pages):
+    def fetched(*pages, check=json.loads):
         """What load() gives if the site answers with these pages, one after another"""
         pages = list(pages)
 
@@ -344,7 +346,7 @@ def times(patches):
             if isinstance(page, int):
                 raise urllib.error.HTTPError(url, page, "x", {}, None)
             return io.BytesIO(page)
-        return stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: stubbed("fetch", site, lambda: data.load("x", json.loads)))
+        return stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: stubbed("fetch", site, lambda: data.load("x", check)))
 
     def ubuntu(entries, total, more=None):
         page = {"entries": [{"pocket": p, "date_published": "1970-01-%02dT00:00:00+00:00" % d, "source_package_version": v} for v, p, d in entries], "total_size": total, **({"next_collection_link": more} if more else {})}
@@ -407,6 +409,9 @@ def times(patches):
         "a border within the line of the kernel": ("a", 0, "linux") in ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel.replace(b"node_uname", b"x 1\n" * 2000 + b"node_uname").replace(b"sysname", b"\r\n1f0a\r\nsysname"))),
         "a long line of a long list": len(see.shorter({"question": "http /metrics", "answers": [base64.b64encode(b"x\nnode_uname_info{a=\"1\"}" + b"node_exporter_build_info{" * 9000).decode()]})["answers"][0]) < 20000,
         "a page that another server brought": [(bool(re.search(see.PASSED, b"\n" + line + b": x")), bool(re.search(see.OWN, b"\nHTTP/1.1 200 \r\n" + line + b": x\r\n\r\n", re.S))) for line in (b"Date", b"Server", b"Via", b"X-Cache-Status", b"CF-Cache-Status")] == [(False, True)] + [(True, False)] * 4,
+        "every download tries again": [sum(word in line for line in open(data.__file__)) for word in ("fetch(", "urlopen(")] == [2, 1],  # fetch() itself and load()
+        "a packed file that broke off": fetched(b"<html>", b"", PACKED[:-9], PACKED, check=data.packed) == PACKED and fetched(*[PACKED[:-9]] * 4, check=data.packed) == SystemExit,
+        "a list that is too short": fetched(b"{}", b'{"error": {}}', json.dumps(dict.fromkeys(range(1000))).encode(), check=lambda page: len(data.many(json.loads(page)))) == 1000,
         "a changelog or a page with an excuse": [stubbed("fetch", lambda url: io.BytesIO(page), lambda: stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: data.changelog("x"))) for page in (b"a (1) b\n\n -- c  d\n", b"<html>\n")] == ["a (1) b\n\n -- c  d\n", SystemExit],
         "a page of Launchpad without the number": ubuntu([("1", "Release", 2)], None) == TypeError,
         "a cache behind a long head": ("a", 9100, "apache2") in ask(patches, (22, "banner", spring), (9100, "http /metrics", HTTP + b"Server: Apache\r\n" + june + b"X-Long: " + b"a" * 2500 + b"\r\nVia: 1.1 a\r\n\r\n" + b"a" * 5000)) and ask(patches, (22, "banner", spring), (9100, "http /metrics", HTTP + b"Server: Apache\r\n" + june + b"X-Long: " + b"a" * 2500 + b"\r\nVia: 1.1 a\r\n\r\n" + b"a" * 5000))["a", 9100, "apache2"]["kind"] != "exact",

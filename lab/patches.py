@@ -100,6 +100,24 @@ def whole(words, sign):
     return words
 
 
+def packed(data):
+    """The same file, if all of it can be unpacked"""
+    try:
+        with lzma.open(io.BytesIO(data)) as file:
+            while file.read(1 << 24):
+                pass
+    except (lzma.LZMAError, EOFError) as error:
+        raise ValueError("broken off, or another page: %s" % error)
+    return data
+
+
+def many(found):
+    """The data of a whole distribution names thousands, so a short list is an excuse."""
+    if len(found) < 1000:
+        raise ValueError("only %d entries" % len(found))
+    return found
+
+
 def text(url, sign):
     """The text, in which "sign" must stand, or nothing if there is none"""
     return load(url, lambda data: whole(data.decode("utf-8", "replace"), sign)) or ""
@@ -108,7 +126,7 @@ def text(url, sign):
 def changelog(url):
     if not url.endswith(".tar.xz"):
         return text(url, "\n -- ")
-    data = load(url)
+    data = load(url, packed)
     if data is None:
         return ""
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as archive:
@@ -209,7 +227,7 @@ def released(system, wanted):
     """{source: version} at the release"""
     out = {}
     for url in RELEASED[system]:
-        for block in lzma.decompress(load(url)).decode("utf-8", "replace").split("\n\n"):
+        for block in lzma.decompress(load(url, packed)).decode("utf-8", "replace").split("\n\n"):
             name, version = (re.search(r"^%s: (.*)$" % key, block, re.M) for key in ("Package", "Version"))
             if name and version and name.group(1) in wanted:
                 out[name.group(1)] = version.group(1)
@@ -240,7 +258,7 @@ def main():
     wanted = {line.split()[-2] for line in sys.stdin if len(line.split()) == 3}
     out = {c: collections.defaultdict(empty) for c in ("jammy", "noble", "bookworm", "trixie")}
     newest = ""
-    with tarfile.open(fileobj=fetch(OSV), mode="r|xz") as archive:
+    with tarfile.open(fileobj=io.BytesIO(load(OSV, packed)), mode="r|xz") as archive:
         for member in archive:
             name = member.name.rsplit("/", 1)[-1]
             if not (member.isfile() and name.startswith("UBUNTU-CVE-") and name.endswith(".json")):
@@ -262,7 +280,7 @@ def main():
                 else:
                     about["open"].append(cve)
     print("Ubuntu CVE data, newest entry", newest)
-    notices = json.loads(bz2.decompress(fetch(USN).read()))
+    notices = load(USN, lambda data: many(json.loads(bz2.decompress(data))))
     print("Ubuntu notices", len(notices), "newest", max(n["timestamp"] for n in notices.values()))
     for notice in sorted(notices.values(), key=lambda n: n["timestamp"], reverse=True):  # the oldest fix wins
         for system in ("jammy", "noble"):
@@ -272,7 +290,7 @@ def main():
                     for cve in notice["cves"]:
                         if cve.startswith("CVE-"):
                             out[system][source]["notices"][cve] = about["version"]
-    for source, cves in json.load(fetch(DEBIAN)).items():
+    for source, cves in load(DEBIAN, lambda data: many(json.loads(data))).items():
         if source not in wanted:
             continue
         for cve, about in cves.items():
