@@ -7,7 +7,10 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <time.h>
+
+const char *remove_if_dying;
 
 void die(const char *format, ...)
 {
@@ -18,7 +21,9 @@ void die(const char *format, ...)
 	vfprintf(stderr, format, args);
 	fputc('\n', stderr);
 	va_end(args);
-	exit(2);
+	if (remove_if_dying)
+		unlink(remove_if_dying);
+	exit(remove_if_dying ? 3 : 2);
 }
 
 struct block {

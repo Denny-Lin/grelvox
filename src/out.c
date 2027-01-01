@@ -1,6 +1,7 @@
 /* What people read, and the JSON file for other programs (docs/output.md) */
 #include "grelvox.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,14 +72,34 @@ static bool is_twin(const struct said *a, const struct said *b)
 		&& !memcmp(a->guess, b->guess, a->about->n_fixes);
 }
 
+/* An address of a network where nobody answers. Most of them belong to no computer, so this is no fault. */
+static bool is_empty(const struct host *host)
+{
+	return !host->alive && !host->single && (!host->unfinished || starts_with(host->unfinished, "no answer"));
+}
+
+/* Whether anything is known about the program behind an open port */
+static bool is_known(const struct verdict *v, int port)
+{
+	port = port == 15672 ? 5672 : port == 749 ? 88 : port; /* other doors of RabbitMQ and Kerberos */
+	for (size_t i = 0; i < v->n; i++)
+		if (!v->said[i].udp && *v->said[i].source != '?' && v->said[i].port && plain_port(v->said[i].port) == plain_port(port))
+			return true;
+	return false;
+}
+
 /* Each missing fix of a package counts once for each computer, with the surest word. */
 void count_result(const struct result *result, struct totals *totals)
 {
 	const struct verdict *v = &result->verdict;
 
 	totals->alive += result->host->alive;
-	totals->silent += !result->host->alive && !result->host->unfinished;
-	totals->unfinished += result->host->unfinished != NULL;
+	if (is_empty(result->host)) {
+		totals->silent++;
+		totals->cut += result->host->untried > 0;
+	} else {
+		totals->unfinished += result->host->unfinished != NULL;
+	}
 	totals->unknown += result->host->alive && v->system < 0;
 	for (size_t i = 0; i < v->n; i++) {
 		const struct source *about = v->said[i].about;
@@ -144,11 +165,11 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	const struct said **said = calloc(v->n + 1, sizeof(*said));
 	size_t maybe = 0, places = 0, fixed = 0;
 	char from[16], end[16];
-	bool any = false;
+	bool any = false, open = false;
 
 	if (!said)
 		die("out of memory");
-	if (!host->alive && !verbose) {
+	if (is_empty(host) && !verbose) {
 		free(said);
 		return;
 	}
@@ -162,7 +183,10 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 		fputc(')', to);
 	}
 	if (!host->alive) {
-		fputs("  no answer\n", to);
+		if (host->unfinished && !starts_with(host->unfinished, "no answer"))
+			fprintf(to, "\n  %sNOT FINISHED%s  %s\n", color ? "\033[1;35m" : "", color ? "\033[0m" : "", host->unfinished);
+		else
+			fprintf(to, "  %s\n", host->unfinished ? host->unfinished : "no answer");
 		free(said);
 		return;
 	}
@@ -225,6 +249,21 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 		} else if (n && i + 1 == v->n) {
 			fputc('\n', to);
 		}
+	for (size_t i = 0, n = 0; i < host->n_open; i++)
+		if (!is_known(v, host->open[i])) {
+			fprintf(to, "%s%d", n++ ? ", " : "  Open, but the program is not known: ", host->open[i]);
+			if (n == 20 && !verbose) {
+				fputs(" and more (-v)", to);
+				i = host->n_open;
+			}
+			open = true;
+		}
+	if (open)
+		fputc('\n', to);
+	if (host->silent)
+		fprintf(to, "  No answer at %zu port%s: a firewall drops what comes there\n", host->silent, host->silent == 1 ? "" : "s");
+	if (host->unsure)
+		fputs("  This file does not say whether everything was asked\n", to);
 	if (host->unfinished)
 		fprintf(to, "  %sNOT FINISHED%s  %s\n", color ? "\033[1;35m" : "", color ? "\033[0m" : "", host->unfinished);
 	free(said);
@@ -235,7 +274,7 @@ void print_totals(FILE *to, const struct totals *t)
 	fprintf(to, "\n%zu certain, %zu likely, %zu inferred, %zu maybe", t->certain, t->likely, t->inferred, t->maybe);
 	fprintf(to, " on %zu computer%s", t->alive, t->alive == 1 ? "" : "s");
 	if (t->silent)
-		fprintf(to, " (%zu gave no answer)", t->silent);
+		fprintf(to, " (%zu address%s gave no answer%s)", t->silent, t->silent == 1 ? "" : "es", t->cut ? ", only the most common ports were tried there" : "");
 	if (t->unknown)
 		fprintf(to, ", %zu with an unknown system", t->unknown);
 	if (t->unfinished)
@@ -322,8 +361,16 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 		write_time(hosts, v->to);
 	else
 		fputs("null", hosts);
-	fprintf(hosts, ", \"finished\": %s, \"not_finished_because\": ", host->unfinished ? "false" : "true");
+	fprintf(hosts, ", \"finished\": %s, \"not_finished_because\": ", host->unfinished ? "false" : host->unsure ? "null" : "true");
 	write_words(hosts, host->unfinished);
+	fprintf(hosts, ", \"silent_ports\": %zu, \"untried_ports\": %zu, \"open_ports\": [", host->silent, host->untried);
+	for (size_t i = 0; i < host->n_open; i++)
+		fprintf(hosts, "%s%d", i ? ", " : "", host->open[i]);
+	fputs("], \"unknown_ports\": [", hosts);
+	for (size_t i = 0, k = 0; i < host->n_open; i++)
+		if (!is_known(v, host->open[i]))
+			fprintf(hosts, "%s%d", k++ ? ", " : "", host->open[i]);
+	fputs("]", hosts);
 	fputs(", \"services\": [", hosts);
 	for (size_t i = 0; i < v->n; i++) {
 		const struct said *said = &v->said[i];
@@ -343,8 +390,11 @@ void write_json_end(FILE *to, FILE *hosts, bool complete)
 	size_t n;
 
 	fputs("\n],\n\"hosts\": [", to);
-	rewind(hosts);
+	if (fflush(hosts) || ferror(hosts) || fseek(hosts, 0, SEEK_SET))
+		die("cannot write the temporary file: %s", strerror(errno)); /* then the result would lack computers */
 	while ((n = fread(piece, 1, sizeof(piece), hosts)) > 0)
 		fwrite(piece, 1, n, to);
+	if (ferror(hosts))
+		die("cannot read the temporary file: %s", strerror(errno));
 	fprintf(to, "\n],\n\"complete\": %s\n}\n", complete ? "true" : "false");
 }

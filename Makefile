@@ -11,7 +11,7 @@ CFLAGS = -O2 -g
 WARN = -Wall -Wextra -Wshadow -Wconversion -Wstrict-prototypes -Wformat=2
 HARD = -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE
 ifdef SAFE
-CFLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-format-truncation
+CFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Wno-format-truncation
 HARD =
 LDFLAGS = -fsanitize=address,undefined
 endif

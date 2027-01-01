@@ -19,6 +19,10 @@ struct answer *read_answers_file(struct pool *pool, const char *path, size_t *n)
 		const char *kind = words_at(from, "kind"), *ip = words_at(from, "ip"), *question = words_at(from, "question");
 		struct answer *to = &out[*n];
 
+		if (ip && kind && !strcmp(kind, "host")) {
+			out[(*n)++] = (struct answer){.ip = ip, .question = "", .closed = -1, .host = from};
+			continue;
+		}
 		if (!ip || !kind || !question || !port || port->kind != NUMBER || port->number < 1 || port->number > 65535)
 			die("%s: entry %zu is not an answer", path, i + 1);
 		*to = (struct answer){.ip = ip, .port = (int)port->number, .udp = !strcmp(kind, "udp"), .question = question, .error = words_at(from, "error"), .closed = -1};
@@ -61,4 +65,46 @@ void write_answer(FILE *to, const struct answer *answer, bool first)
 	}
 	fputs("}", to);
 	drop(&pool);
+}
+
+/* One entry of another kind for each computer, so that --recheck still knows what was not asked */
+void write_host(FILE *to, const struct host *host, int level, bool first)
+{
+	fputs(first ? "[\n{\"ip\": " : ",\n{\"ip\": ", to);
+	write_words(to, host->ip);
+	fputs(", \"port\": 0, \"kind\": \"host\", \"question\": \"\", \"answers\": [], \"name\": ", to);
+	write_words(to, host->name);
+	fprintf(to, ", \"level\": %d, \"answered\": %s, \"single\": %s, \"silent\": %zu, \"untried\": %zu, \"unfinished\": ", level, host->alive ? "true" : "false", host->single ? "true" : "false", host->silent, host->untried);
+	write_words(to, host->unfinished);
+	fputs(", \"open\": [", to);
+	for (size_t i = 0; i < host->n_open; i++)
+		fprintf(to, "%s%d", i ? ", " : "", host->open[i]);
+	fputs("]}", to);
+}
+
+static size_t count_at(const struct json *from, const char *name)
+{
+	const struct json *number = at(from, name);
+
+	return number && number->kind == NUMBER && number->number > 0 && number->number < 1e6 ? (size_t)number->number : 0;
+}
+
+void read_host(struct host *host, const struct json *from)
+{
+	const struct json *answered = at(from, "answered"), *single = at(from, "single"), *open = at(from, "open");
+
+	host->name = words_at(from, "name");
+	host->unfinished = words_at(from, "unfinished");
+	host->alive = host->alive || (answered && answered->kind == BOOLEAN && answered->number != 0);
+	host->single = single && single->kind == BOOLEAN && single->number != 0;
+	host->silent = count_at(from, "silent");
+	host->untried = count_at(from, "untried");
+	host->unsure = false;
+	if (!open || open->kind != LIST)
+		return;
+	host->open = take(&host->pool, open->n * sizeof(*host->open));
+	host->n_open = 0;
+	for (size_t i = 0; i < open->n; i++)
+		if (open->in[i].kind == NUMBER && open->in[i].number >= 1 && open->in[i].number <= 65535)
+			host->open[host->n_open++] = (int)open->in[i].number;
 }

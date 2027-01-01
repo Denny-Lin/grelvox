@@ -28,6 +28,7 @@ V = r"(\d[\w.+~:-]*)"
 RULES = [
     ({22, 2222}, rb"SSH-2.0-OpenSSH_([\w.]+ (?:Ubuntu|Debian)-[\w.+~]+)", "openssh"), ({22, 2222}, rb"SSH-2.0-OpenSSH_([\w.]+)", "openssh"),
     ({22, 2222}, rb"SSH-2.0-dropbear_([\w.]+)", "dropbear"),
+    (None, rb"^\nSSH-2.0-OpenSSH_([\w.]+ (?:Ubuntu|Debian)-[\w.+~]+)", "openssh"), (None, rb"^\nSSH-2.0-OpenSSH_([\w.]+)", "openssh"),  # at any other port it speaks first
     ({3306}, rb"5\.5\.5-([\d.]+-MariaDB-[\w.+~:]+)", "mariadb"), ({3306}, rb"\n([\d.]+-MariaDB-[\w.+~:]+)", "mariadb"),
     ({3306}, rb"\n(\d+\.\d+\.\d+(?:-[\w.+~]+)?)\0", "mysql-{0}.{1}"),
     ({53, 853, 5301, 5302}, rb"unbound ([\d.]+)", "unbound"), ({53, 5301, 5302}, rb"PowerDNS Authoritative Server ([\d.]+)", "pdns"),

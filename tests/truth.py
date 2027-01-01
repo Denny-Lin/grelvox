@@ -3,7 +3,8 @@
   python3 tests/truth.py PATCHES LEVEL WORK...
 
 LEVEL is the folder below each WORK with the results. Ends with 1 if an update counts as certainly or likely missing
-that is not missing.
+that is not missing, if more than one of a hundred inferred ones is wrong, if it finds less than half of what is missing,
+or if a computer is silent or not finished.
 """
 import collections
 import json
@@ -50,9 +51,16 @@ for work in sys.argv[3:]:
                 count.update(mine.get(c, "not named") for c in missing)
         unfinished = [names[h["host"]] + ": " + h["not_finished_because"] for h in result["hosts"] if not h["finished"]]
         silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]]
+        total["silent or not finished"] += len(unfinished) + len(silent)
         print(os.path.basename(work), label, dict(count) if count is not total else "", "unfinished:", unfinished, "no answer:", silent)
 print(sys.argv[2], dict(total))
 if total["missing"]:
     sure = total["certain"] + total["likely"]
     print("%s: sure %.1f %%, with inferred %.1f %%" % (sys.argv[2], 100 * sure / total["missing"], 100 * (sure + total["inferred"]) / total["missing"]))
-sys.exit(bool(total["wrong certain"] + total["wrong likely"] + total["no file"]))
+found = total["certain"] + total["likely"] + total["inferred"]
+faults = {"a wrong certain or likely one": total["wrong certain"] + total["wrong likely"], "too many wrong inferred ones": total["wrong inferred"] * 100 > found, "no result": total["no file"], "nothing to compare": not total["missing"],
+          "finds too little": found * 2 < total["missing"], "silent or not finished": total["silent or not finished"]}
+for name, there in faults.items():
+    if there:
+        print("WRONG:", name)
+sys.exit(any(faults.values()))

@@ -25,6 +25,9 @@
 #define AT_ONCE 64 /* on level 2 and above */
 #define THREADS 24 /* ports of one computer that are asked at the same time */
 #define ANSWER_LIMIT 1000000
+#define KEPT 32 /* open connections of one computer that wait for their first question */
+#define FRESH 4 /* seconds: a connection that waited longer may be closed by the other side soon */
+#define DEAD 1000 /* silent ports of a computer that never answered, after which it is left alone on every level */
 
 volatile bool stop_all;
 
@@ -125,11 +128,11 @@ static bool ready(int fd, short events, double end)
 
 	for (;;) {
 		double left = end - now();
-		int n = poll(&one, 1, left > 0 ? (int)(left * 1000) + 1 : 0);
+		int n = poll(&one, 1, left > 0.2 ? 200 : left > 0 ? (int)(left * 1000) + 1 : 0); /* looks now and then whether the user wants to stop */
 
 		if (n > 0)
 			return true;
-		if (n == 0 || errno != EINTR || stop_all)
+		if (stop_all || (n < 0 && errno != EINTR) || now() >= end)
 			return false;
 	}
 }
@@ -143,12 +146,18 @@ static int finish_connect(int fd)
 	return getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) ? errno : error;
 }
 
+static bool no_room(int error)
+{
+	return error == EMFILE || error == ENFILE || error == ENOBUFS || error == ENOMEM;
+}
+
 static int dial(const char *ip, int port, const struct options *options, int *error)
 {
 	int fd;
 
 	pace(options->rate);
-	fd = begin(ip, port, SOCK_STREAM);
+	for (double end = now() + 30; (fd = begin(ip, port, SOCK_STREAM)) < 0 && no_room(errno) && now() < end && !stop_all;)
+		rest(0.2);
 	if (fd < 0) {
 		*error = errno;
 		return -1;
@@ -228,24 +237,52 @@ static bool send_all(struct line *line, struct bytes data)
 	return true;
 }
 
-/* What comes until the other side is quiet for a moment */
-static struct bytes listen_to(struct pool *pool, struct line *line, double seconds)
+/* Whether the last line of a server that speaks in lines has no end yet. A version can go on there. */
+static bool in_a_line(struct bytes got)
+{
+	return got.n && got.p[got.n - 1] != '\n' && has("\\A(?:SSH-|\\d{3}[ -]|\\* |\\+OK|@RSYNCD|RFB |VERSION |INFO )", got);
+}
+
+/* Whether a web answer is not whole yet. The answer to HEAD tells a length and has nothing behind the head. */
+static bool in_a_page(struct pool *pool, struct bytes got, bool only_head)
+{
+	struct match match;
+
+	if (got.n < 5 || memcmp(got.p, "HTTP/", 5))
+		return false;
+	if (!find("\\r?\\n\\r?\\n", got, 0, &match))
+		return true;
+	if (only_head)
+		return false;
+	{
+		struct bytes head = {got.p, match.from[0]}, body = {got.p + match.to[0], got.n - match.to[0]};
+
+		if (find("(?i)\\nContent-Length: *(\\d{1,9})", head, 0, &match))
+			return body.n < strtoul(group(pool, head, &match, 1), NULL, 10);
+		return has("(?i)\\nTransfer-Encoding: *chunked", head) && !has("(?:\\A|\\n)0\\r\\n", body);
+	}
+}
+
+/* What comes until the other side is quiet for a moment. Where an answer is clearly not whole, it waits longer. */
+static struct bytes listen_to(struct pool *pool, struct line *line, double seconds, bool only_head)
 {
 	struct text out = {.pool = pool};
-	double end = now() + seconds;
+	double last = now() + seconds, end = last;
 	char piece[8192];
+	bool closed = false;
 
 	while (now() < end && out.n < ANSWER_LIMIT && !stop_all) {
 		ssize_t n;
-		double quiet;
+		struct bytes got;
 
 		if (line->ssl) {
 			ERR_clear_error();
 			n = SSL_read(line->ssl, piece, sizeof(piece));
 			if (n <= 0) {
-				if (!wait_for(line, (int)n, end))
-					break;
-				continue;
+				if (wait_for(line, (int)n, end))
+					continue;
+				closed = now() < end;
+				break;
 			}
 		} else {
 			if (!ready(line->fd, POLLIN, end))
@@ -253,24 +290,59 @@ static struct bytes listen_to(struct pool *pool, struct line *line, double secon
 			n = recv(line->fd, piece, sizeof(piece), 0);
 			if (n < 0 && (errno == EAGAIN || errno == EINTR))
 				continue;
-			if (n <= 0)
+			closed = n <= 0;
+			if (closed)
 				break;
 		}
 		put(&out, piece, (size_t)n);
-		quiet = now() + 0.7;
-		end = quiet < end ? quiet : end;
+		got = (struct bytes){out.p, out.n};
+		end = now() + 0.7;
+		if (end > last || (out.n < 65536 && (in_a_line(got) || in_a_page(pool, got, only_head))))
+			end = last;
 	}
+	/* Half a version is a wrong version. */
+	if (!closed && out.n < ANSWER_LIMIT && in_a_line((struct bytes){out.p, out.n}))
+		while (out.n && out.p[out.n - 1] != '\n')
+			out.n--;
 	return done(&out);
 }
 
 /* ---- one question ---- */
 
-/* "fd" is a connection that is ready, or -1. False if the port does not answer any more. */
-static bool ask(struct pool *pool, const char *ip, int port, const struct question *question, int fd, const struct options *options, struct answer *out)
+/* A service that is full or blocks us says so. */
+static bool refuses(struct bytes answer)
+{
+	return has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 )|is blocked because of many connection errors|Too many connections", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
+}
+
+/* Programs at these ports say nothing to somebody who only connects: rpcbind, distcc, apcupsd and others. Printers listen at 9100. */
+static bool may_be_silent(int port)
+{
+	static const int quiet[] = {111, 3050, 3260, 3551, 3632, 9100, 9102};
+	bool usual = false;
+
+	for (size_t i = 0; i < sizeof(quiet) / sizeof(*quiet); i++)
+		if (quiet[i] == port)
+			return true;
+	for (size_t i = 0; i < n_usual_ports; i++)
+		usual = usual || usual_ports[i] == port;
+	return !usual; /* nobody knows what is there */
+}
+
+static bool says_nothing(const struct answer *answer)
+{
+	for (size_t i = 0; i < answer->n; i++)
+		if (answer->parts[i].n && !has("\\Ano TLS: ", answer->parts[i]))
+			return false;
+	return true;
+}
+
+/* "fd" is a connection that is ready, or -1. NULL, or why the port gets no more questions. */
+static const char *ask(struct pool *pool, const char *ip, int port, const struct question *question, int fd, const struct options *options, struct answer *out)
 {
 	struct line line = {fd, NULL};
 	int error = 0;
-	bool good = true;
+	const char *trouble = NULL;
 
 	*out = (struct answer){.ip = ip, .port = port, .question = question->name, .time = time(NULL), .parts = take(pool, (question->n + 1) * sizeof(*out->parts)), .has_closed = true};
 	if (line.fd < 0)
@@ -278,7 +350,7 @@ static bool ask(struct pool *pool, const char *ip, int port, const struct questi
 	if (line.fd < 0) {
 		out->error = words(pool, "%s", strerror(error));
 		out->has_closed = false;
-		return false;
+		return "stopped answering";
 	}
 	for (size_t i = 0; i < question->n && !stop_all; i++) {
 		const struct step *step = &question->steps[i];
@@ -288,7 +360,7 @@ static bool ask(struct pool *pool, const char *ip, int port, const struct questi
 			line.fd = dial(ip, port, options, &error);
 			if (line.fd < 0) { /* the first answers still count */
 				out->closed = -1;
-				good = false;
+				trouble = "stopped answering";
 				break;
 			}
 			continue;
@@ -301,18 +373,25 @@ static bool ask(struct pool *pool, const char *ip, int port, const struct questi
 				break;
 			continue;
 		}
+		bool only_head = false;
+
 		if (step->kind != WAIT) {
 			struct bytes data = step->kind == BUILD ? step->build(pool, ip, out->parts, out->n) : step->data;
 
 			if (!data.p)
 				break;
+			only_head = data.n > 5 && !memcmp(data.p, "HEAD ", 5);
 			if (!send_all(&line, data)) {
 				if (!out->n)
-					out->error = "the connection broke off";
+					trouble = out->error = "broke the connection off";
 				break;
 			}
 		}
-		out->parts[out->n++] = listen_to(pool, &line, 6);
+		out->parts[out->n] = listen_to(pool, &line, 6, only_head);
+		if (refuses(out->parts[out->n++])) {
+			trouble = "refuses at the moment";
+			break;
+		}
 	}
 	if (line.ssl)
 		out->closed = -1; /* nobody looked */
@@ -322,13 +401,14 @@ static bool ask(struct pool *pool, const char *ip, int port, const struct questi
 		out->closed = ready(line.fd, POLLIN, now() + 0.1) && !recv(line.fd, &one, 1, 0);
 	}
 	hang_up(&line);
-	return good;
+	return trouble;
 }
 
 /* ---- one computer ---- */
 
 struct door {
-	int port, fd; /* fd: the connection that showed that it is open, for the first question */
+	int port, fd; /* fd: the connection that showed that it is open, for the first question, or -1 */
+	double since;
 	int after; /* this port of the same server comes first, or 0 */
 };
 
@@ -336,11 +416,11 @@ struct round {
 	struct host *host;
 	const struct options *options;
 	struct door *doors;
-	size_t n, next, troubles;
+	size_t n, next, refusals; /* refusals: ports that stopped answering */
 	struct answer **answers; /* for each door */
 	size_t *n_answers;
 	struct pool *pools;
-	const char *trouble;
+	struct text troubles;
 	pthread_mutex_t lock;
 };
 
@@ -354,23 +434,31 @@ static void ask_door(struct round *r, size_t d, const struct answer *before, siz
 
 	if (n_before)
 		memcpy(out, before, n_before * sizeof(*out));
+	if (door->fd >= 0 && now() - door->since > FRESH) {
+		close(door->fd);
+		door->fd = -1;
+	}
 	for (size_t i = 0; i < all.n && !stop_all; i++) {
-		bool stop, good;
+		const char *trouble;
+		bool stop;
 
 		if ((r->options->level < 2 && is_careful(door->port, all.in[i].name)) || !is_needed(door->port, all.in[i].name, out, n))
 			continue;
 		pthread_mutex_lock(&r->lock);
-		stop = r->troubles > 1;
+		stop = r->refusals > 1;
 		pthread_mutex_unlock(&r->lock);
 		if (stop)
 			break;
-		good = ask(pool, r->host->ip, door->port, &all.in[i], door->fd, r->options, &out[n]);
+		trouble = ask(pool, r->host->ip, door->port, &all.in[i], door->fd, r->options, &out[n]);
 		door->fd = -1;
 		n++;
-		if (!good) {
+		if (!trouble && n == n_before + 1 && !may_be_silent(door->port) && says_nothing(&out[n - 1]) && !stop_all)
+			trouble = "says nothing";
+		if (trouble) {
 			pthread_mutex_lock(&r->lock);
-			r->troubles++;
-			r->trouble = words(&r->host->pool, "port %d stopped answering", door->port);
+			r->refusals += strcmp(trouble, "says nothing") != 0;
+			put_words(&r->troubles, r->troubles.n ? ", port " : "port ");
+			put_words(&r->troubles, words(&r->host->pool, "%d %s", door->port, trouble));
 			pthread_mutex_unlock(&r->lock);
 			break;
 		}
@@ -403,31 +491,48 @@ static void *ask_doors(void *from)
 	}
 }
 
-/* Which ports are open? Puts them into "doors" and tells how many were not tried. */
-static size_t find_doors(struct host *host, const int *ports, size_t n, const struct options *options, struct door *doors, size_t *n_doors, size_t *silent)
+/* Errors of this computer: they say nothing about the other one. */
+static bool is_ours(int error)
 {
-	size_t limit = options->level < 2 ? SILENT_LIMIT : AT_ONCE, next = 0, open = 0;
+	return error == ENETUNREACH || error == ENETDOWN || error == EADDRNOTAVAIL || error == EACCES || error == EPERM || error == EAFNOSUPPORT || error == EINVAL;
+}
+
+/* Which ports are open? Puts them into "doors". */
+static void find_doors(struct host *host, const int *ports, size_t n, const struct options *options, struct door *doors, size_t *n_doors)
+{
+	size_t limit = options->level < 2 ? SILENT_LIMIT : AT_ONCE, next = 0, open = 0, kept = 0, *silent = &host->silent;
+	int ours = 0;
 	struct {
 		int port;
 		double end;
 	} waits[AT_ONCE];
 	struct pollfd polls[AT_ONCE];
 
-	*silent = *n_doors = 0;
-	while ((next < n || open) && !stop_all) {
+	while ((next < n || open) && !stop_all && !ours) {
 		double first = now() + 1;
 
-		while (next < n && open + (options->level < 2 ? *silent : 0) < limit) {
+		while (next < n && open + (options->level < 2 ? *silent : 0) < limit && (host->alive || open + *silent < DEAD)) {
 			int fd;
 
 			pace(options->rate);
 			fd = begin(host->ip, ports[next], SOCK_STREAM);
-			if (fd < 0 && (errno == EMFILE || errno == ENFILE || errno == EAGAIN || errno == ENOBUFS)) {
-				if (!open)
+			if (fd < 0 && no_room(errno)) {
+				if (!open) { /* then the waiting connections have to go, or nothing would ever move */
+					for (size_t i = 0; i < *n_doors; i++)
+						if (doors[i].fd >= 0) {
+							close(doors[i].fd);
+							doors[i].fd = -1;
+						}
+					kept = 0;
 					rest(0.2);
-				break; /* too many connections at the moment */
+				}
+				break;
 			}
 			if (fd < 0) {
+				if (is_ours(errno)) {
+					ours = errno;
+					break;
+				}
 				if (errno == ECONNREFUSED)
 					host->alive = true;
 				else
@@ -440,7 +545,7 @@ static size_t find_doors(struct host *host, const int *ports, size_t n, const st
 			waits[open++].end = now() + options->timeout;
 		}
 		if (!open) {
-			if (next < n && options->level < 2 && *silent >= limit)
+			if (next < n && ((options->level < 2 && *silent >= limit) || (!host->alive && *silent >= DEAD)))
 				break;
 			continue;
 		}
@@ -456,12 +561,20 @@ static size_t find_doors(struct host *host, const int *ports, size_t n, const st
 				continue;
 			error = polls[i].revents ? finish_connect(polls[i].fd) : ETIMEDOUT;
 			if (!error) {
-				doors[(*n_doors)++] = (struct door){waits[i].port, polls[i].fd, 0};
+				if (kept < KEPT) {
+					kept++;
+				} else {
+					close(polls[i].fd);
+					polls[i].fd = -1;
+				}
+				doors[(*n_doors)++] = (struct door){.port = waits[i].port, .fd = polls[i].fd, .since = now()};
 				host->alive = true;
 			} else {
 				close(polls[i].fd);
 				if (error == ECONNREFUSED || error == ECONNRESET)
 					host->alive = true;
+				else if (is_ours(error))
+					ours = error;
 				else
 					(*silent)++;
 			}
@@ -473,11 +586,14 @@ static size_t find_doors(struct host *host, const int *ports, size_t n, const st
 	}
 	while (open)
 		close(polls[--open].fd);
-	return n - next;
+	host->untried = n - next;
+	if (ours)
+		host->unfinished = words(&host->pool, "this computer cannot reach it: %s", strerror(ours));
 }
 
 /* Every question has only one packet, so all go out together. */
-static void ask_udp(struct host *host, const int *ports, size_t n, size_t room, const struct round *r, const struct options *options)
+/* Tells how many were left out. */
+static size_t ask_udp(struct host *host, const int *ports, size_t n, size_t room, const struct round *r, const struct options *options)
 {
 	struct {
 		int fd, port;
@@ -485,7 +601,7 @@ static void ask_udp(struct host *host, const int *ports, size_t n, size_t room, 
 		struct text text;
 		double end;
 	} *all = take(&host->pool, n * sizeof(*all));
-	size_t sent = 0;
+	size_t sent = 0, left = 0;
 	double last = 0;
 
 	for (size_t i = 0; i < n && !stop_all; i++) {
@@ -497,8 +613,10 @@ static void ask_udp(struct host *host, const int *ports, size_t n, size_t room, 
 			continue;
 		for (size_t d = 0; d < r->n; d++)
 			open = open || r->doors[d].port == ports[i];
-		if (!open && !room)
+		if (!open && !room) {
+			left++;
 			continue;
+		}
 		room -= !open;
 		pace(options->rate);
 		fd = begin(host->ip, ports[i], SOCK_DGRAM);
@@ -561,6 +679,7 @@ static void ask_udp(struct host *host, const int *ports, size_t n, size_t room, 
 		host->answers[host->n] = (struct answer){.ip = host->ip, .port = all[i].port, .udp = true, .question = all[i].name, .time = time(NULL), .closed = -1, .parts = take(&host->pool, sizeof(struct bytes)), .n = 1};
 		host->answers[host->n++].parts[0] = done(&all[i].text);
 	}
+	return left;
 }
 
 static int by_port(const void *a, const void *b)
@@ -568,21 +687,31 @@ static int by_port(const void *a, const void *b)
 	return ((const struct door *)a)->port - ((const struct door *)b)->port;
 }
 
+static void add_reason(struct text *why, const char *reason)
+{
+	if (why->n)
+		put_words(why, "; ");
+	put_words(why, reason);
+}
+
 void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports, size_t n_udp, const struct options *options)
 {
-	struct round r = {.host = host, .options = options};
 	struct pool *pool = &host->pool;
+	struct round r = {.host = host, .options = options, .troubles = {.pool = pool}};
 	pthread_t threads[THREADS];
-	size_t silent, left, total = 0, started = 0;
+	size_t total = 0, started = 0, left_udp = 0, room;
 	struct text why = {.pool = pool};
 
 	r.doors = take(pool, n * sizeof(*r.doors));
-	left = find_doors(host, ports, n, options, r.doors, &r.n, &silent);
+	find_doors(host, ports, n, options, r.doors, &r.n);
 	qsort(r.doors, r.n, sizeof(*r.doors), by_port);
-	for (size_t i = 0; i < r.n; i++)
+	host->open = take(pool, r.n * sizeof(*host->open));
+	for (size_t i = 0; i < r.n; i++) {
+		host->open[host->n_open++] = r.doors[i].port;
 		for (size_t k = 0; k < r.n; k++)
 			if (same_server(r.doors[i].port) == r.doors[k].port)
 				r.doors[i].after = r.doors[k].port;
+	}
 	r.answers = take(pool, r.n * sizeof(*r.answers));
 	r.n_answers = take(pool, r.n * sizeof(*r.n_answers));
 	r.pools = take(pool, r.n * sizeof(*r.pools));
@@ -612,21 +741,29 @@ void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports
 		host->n += r.n_answers[i];
 		hand_over(&r.pools[i], pool);
 	}
-	if (host->alive && r.troubles < 2)
-		ask_udp(host, udp_ports, n_udp, options->level < 2 ? SILENT_LIMIT - (silent < SILENT_LIMIT ? silent : SILENT_LIMIT) : n_udp, &r, options);
-	if (stop_all)
+	/* Ports that the firewall drops count together, with TCP and UDP. */
+	room = options->level > 1 ? n_udp : host->silent < SILENT_LIMIT ? SILENT_LIMIT - host->silent : 0;
+	if (!host->unfinished && r.refusals < 2 && !stop_all && (host->alive || room))
+		left_udp = ask_udp(host, udp_ports, n_udp, room, &r, options);
+	if (host->unfinished)
+		put_words(&why, host->unfinished);
+	else if (stop_all)
 		put_words(&why, "stopped by the user");
-	else if (host->alive && left)
-		put_words(&why, words(pool, "a firewall drops the questions, so %zu of %zu ports were not tried", left, n));
-	if (r.trouble)
-		put_words(&why, words(pool, "%s%s", why.n ? "; " : "", r.troubles > 1 ? "several ports stopped answering, maybe it blocks this computer" : r.trouble));
+	if (host->untried && !why.n)
+		put_words(&why, words(pool, host->alive ? "a firewall drops the questions, so %zu of %zu ports were not tried" : "no answer at the first ports, so %zu of %zu were not tried", host->untried, n));
+	if (!host->alive && host->single && !why.n)
+		put_words(&why, "no answer");
+	if (left_udp && host->alive && !host->untried)
+		add_reason(&why, words(pool, "a firewall drops the questions, so %zu questions with UDP were left out", left_udp));
+	if (r.troubles.n)
+		add_reason(&why, done(&r.troubles).p);
+	if (r.refusals > 1)
+		add_reason(&why, "so nothing more was asked");
 	host->unfinished = why.n ? done(&why).p : NULL;
-	host->looked = !stop_all;
 }
 
 void start_net(void)
 {
-	signal(SIGPIPE, SIG_IGN); /* OpenSSL writes without a flag against it */
 	tls = SSL_CTX_new(TLS_client_method());
 	anonymous_tls = SSL_CTX_new(TLS_client_method());
 	if (!tls || !anonymous_tls)

@@ -20,10 +20,10 @@ It needs no login and no root, tries no passwords and changes nothing. It knows 
 Use it only on computers that you own or are allowed to test.
 .SH TARGETS
 A target is an address (192.0.2.10 or 2001:db8::10), a network with IPv4 of at most /16 (192.0.2.0/24), a range (192.0.2.10\-20)
-or a name.
+or a name. The first and the last address of a network are left out, for they belong to no computer. Of a name, all addresses are looked at.
 .TP
 .BI \-p " PORTS"
-Look at these ports:
+Look at these ports with TCP, and with UDP where it knows a question:
 .BR 22,80 ", " 1\-1000 " or " \-
 for all. Without it, the ports of common services.
 .TP
@@ -37,7 +37,7 @@ begins a remark and
 is the standard input.
 .TP
 .BI \-\-exclude " LIST"
-Never touch these addresses and networks, separated by commas.
+Never touch these addresses and networks, separated by commas. A name that leads to one of them is left out with all its addresses.
 .TP
 .BI \-\-excludefile " FILE"
 The same, from a file.
@@ -45,9 +45,10 @@ The same, from a file.
 .TP
 .BI \-\-level " 1|2"
 .B 1
-(default) only asks what the usual settings of fail2ban and CrowdSec do not count, and stops at a firewall after 14 ports without an answer.
+(default) only asks what the usual settings of fail2ban and CrowdSec do not count, and stops at a computer after 14 ports without an answer, TCP and UDP together. This counts for each computer alone: a guard that watches a whole network can see more.
+A firewall that refuses and writes that down sees every port.
 .B 2
-also asks what a service can write down as a failed attempt and what can end in a block. It sees more.
+also asks what a service can write down as a failed attempt and what can end in a block. It sees more, for example PHP, and which repairs rsync has.
 .TP
 .BI \-\-rate " N"
 At most
@@ -84,7 +85,9 @@ if at least one update is certainly or likely missing.
 Get the newest patch data. Without a target, that is all.
 .TP
 .BI \-\-data " FILE"
-Use this patch data.
+Use this patch data. With
+.B \-\-update
+the new data goes into this file.
 .TP
 .BI \-\-save " FILE"
 Keep the raw answers. They can hold names that the services show.
@@ -111,17 +114,17 @@ alone, is held back, runs in a container or on a computer behind this one.
 Some packages that fit have the repair, some do not. Look on the computer itself.
 .TP
 .B NOT FINISHED
-Some questions were not asked, for example because a firewall drops them. This does not mean that the computer is safe.
+Some questions were not asked or got no answer, for example because a firewall drops them or a service refuses. This does not mean that the computer is safe.
 .SH EXIT STATUS
 .TP
 .B 0
 Done.
 .TP
 .B 2
-Wrong use, or a file that cannot be read or is broken.
+Wrong use, or a file that cannot be read or written or is broken.
 .TP
 .B 3
-At least one computer was not finished, or the patch data could not be downloaded.
+At least one computer was not finished, a target that was named alone gave no answer, or the patch data could not be downloaded. Silent addresses of a network do not count.
 .TP
 .I N
 See

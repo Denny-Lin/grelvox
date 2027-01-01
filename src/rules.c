@@ -7,6 +7,9 @@ const struct rule rules[] = {
 	{{22, 2222}, "SSH-2.0-OpenSSH_([\\w.]+ (?:Ubuntu|Debian)-[\\w.+~]+)", "openssh"},
 	{{22, 2222}, "SSH-2.0-OpenSSH_([\\w.]+)", "openssh"},
 	{{22, 2222}, "SSH-2.0-dropbear_([\\w.]+)", "dropbear"},
+	/* At any other port it speaks first. */
+	{{0}, "^\\nSSH-2.0-OpenSSH_([\\w.]+ (?:Ubuntu|Debian)-[\\w.+~]+)", "openssh"},
+	{{0}, "^\\nSSH-2.0-OpenSSH_([\\w.]+)", "openssh"},
 	{{3306}, "5\\.5\\.5-([\\d.]+-MariaDB-[\\w.+~:]+)", "mariadb"},
 	{{3306}, "\\n([\\d.]+-MariaDB-[\\w.+~:]+)", "mariadb"},
 	{{3306}, "\\n(\\d+\\.\\d+\\.\\d+(?:-[\\w.+~]+)?)\\0", "mysql-{0}.{1}"},

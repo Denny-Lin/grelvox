@@ -74,7 +74,7 @@ static void add(struct pool *pool, struct list *list, const char *word)
 	list->in[list->n++] = word;
 }
 
-static int plain_port(int port)
+int plain_port(int port)
 {
 	int other = same_server(port);
 

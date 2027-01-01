@@ -1,10 +1,10 @@
 # Builds the program on each system that it is made for, tests it, and lets it look at the computers of the lab.
-# A failure only shows in the run and sends no mail.
+# A failure only shows at its job in the run and sends no mail.
 name: Program
 
 on:
   push:
-    paths: ["src/**", "tests/**", Makefile, .github/workflows/program.yml]
+    paths: ["src/**", "tests/**", "docs/**", Makefile, .github/workflows/program.yml]
   workflow_dispatch:
 
 permissions:
@@ -57,10 +57,11 @@ jobs:
           path: data
       - name: Build and test
         run: |
-          apt-get -qq update && apt-get -qq -y install --no-install-recommends gcc make pkg-config libpcre2-dev libssl-dev libcurl4-openssl-dev zlib1g-dev python3 > /dev/null
+          apt-get -qq update && apt-get -qq -y install --no-install-recommends gcc make pkg-config libpcre2-dev libssl-dev libcurl4-openssl-dev zlib1g-dev python3 openssl > /dev/null
           gunzip -k data/patches.json.gz
           make -j4 CFLAGS="-O2 -g -Werror" grelvox tests/dump tests/questions && ldd grelvox | wc -l && ls -la grelvox
           make check CFLAGS="-O2 -g -Werror" DATA=data/patches.json ANSWERS="$(echo data/answers-*.json)"
+          make install PREFIX=/usr && grelvox -V && python3 -c 'import json; json.load(open("docs/output.schema.json"))'
       - name: The same with checks of every memory access
         if: always()
         run: |
@@ -99,19 +100,20 @@ jobs:
         if: always()
         run: |
           flush() { for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done; }
-          gunzip -k data/patches.json.gz
+          gunzip -k data/patches.json.gz; bad=0
           for level in 1 2; do
             to=work/level$level; mkdir -p $to
             for try in "" -lab; do
               flush; sleep 20  # OpenSSH counts visits
               ports=(); [ -z "$try" ] || ports=(-p "$(cat lab/ports),$(cat lab/ports-udp)")
-              code=0; time ./grelvox --data data/patches.json.gz --level $level --save $to/raw$try.json -o $to/result$try.json "${ports[@]}" -iL work/ips > $to/text$try.txt || code=$?
+              code=0; time ./grelvox -q --data data/patches.json.gz --level $level --save $to/raw$try.json -o $to/result$try.json "${ports[@]}" -iL work/ips > $to/text$try.txt || code=$?
               echo "level $level$try ends with $code"; tail -1 $to/text$try.txt
+              [ $code = 0 ] || { echo "WRONG: ends with $code"; bad=1; }
             done
-            python3 tests/truth.py data/patches.json level$level work || echo "WRONG or missing results on level $level"
-            python3 tests/same.py tests/dump data/patches.json $to/raw.json $to/raw-lab.json || echo "WRONG: differs from the lab on level $level"
+            python3 tests/truth.py data/patches.json level$level work || bad=1
+            python3 tests/same.py tests/dump data/patches.json $to/raw.json $to/raw-lab.json || { echo "WRONG: differs from the lab on level $level"; bad=1; }
           done
-          cat work/level1/text.txt
+          cat work/level1/text.txt; exit $bad
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

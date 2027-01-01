@@ -56,6 +56,7 @@ bool find(const char *pattern, struct bytes in, size_t at, struct match *match);
 bool has(const char *pattern, struct bytes in);
 char *group(struct pool *pool, struct bytes in, const struct match *match, int number);
 
+extern const char *remove_if_dying; /* a file that is not ready yet */
 void die(const char *format, ...) __attribute__((format(printf, 1, 2), noreturn));
 bool starts_with(const char *words, const char *begin);
 double now(void); /* seconds of a clock that nobody can set */
@@ -148,6 +149,7 @@ struct answer {
 	bool has_closed;
 	struct bytes *parts;
 	size_t n;
+	const struct json *host; /* not an answer, but what is known about the whole computer: see write_host() */
 };
 
 struct answer *read_answers_file(struct pool *pool, const char *path, size_t *n);
@@ -188,6 +190,7 @@ struct verdict {
 	double from, to; /* when the last update probably was; infinite at an open end */
 };
 
+int plain_port(int port); /* the port without TLS of the same service */
 struct verdict see(struct pool *pool, const struct data *data, struct answer *answers, size_t n);
 void check_rules(void);
 
@@ -234,15 +237,21 @@ struct host {
 	const char *ip, *name; /* name: as the user wrote it */
 	struct answer *answers;
 	size_t n;
-	bool alive, looked;
+	bool alive, single; /* single: the user named it, and not only its network */
+	bool unsure; /* only for kept answers: nobody wrote down whether everything was asked */
+	int *open; /* the open TCP ports */
+	size_t n_open, silent, untried; /* silent: ports without an answer; untried: ports that were left out after them */
 	const char *unfinished; /* NULL: everything was asked */
 };
 
-extern volatile bool stop_all; /* somebody pressed Ctrl-C */
+extern volatile bool stop_all; /* somebody pressed Ctrl-C, or the results cannot be written */
 void start_net(void);
 void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports, size_t n_udp, const struct options *options);
 
 /* ---- out.c ---- */
+
+void write_host(FILE *to, const struct host *host, int level, bool first);
+void read_host(struct host *host, const struct json *from);
 
 struct result {
 	struct host *host;
@@ -250,7 +259,7 @@ struct result {
 };
 
 struct totals {
-	size_t certain, likely, inferred, maybe, fixed, alive, silent, unfinished, unknown;
+	size_t certain, likely, inferred, maybe, fixed, alive, silent, unfinished, unknown, cut; /* silent: no answer; cut: silent, and not every port was tried */
 };
 
 void count_result(const struct result *result, struct totals *totals);

@@ -308,10 +308,22 @@ bool update_data(const char *url, const char *path)
 		drop(&pool);
 		return false;
 	}
+	remove_if_dying = part;
 	load_data(&data, part); /* ends the program if it cannot be read */
+	for (int i = 0; i < SYSTEMS; i++) {
+		size_t fixes = 0;
+
+		for (size_t k = 0; k < data.n_sources[i]; k++)
+			fixes += data.sources[i][k].n_fixes;
+		if (fixes < 1000) /* each release has several thousand */
+			die("%s: almost no repairs for %s, so the old data stays", url, system_name[i]);
+	}
+	if (!data.date)
+		die("%s: it does not say how old it is, so the old data stays", url);
 	drop(&data.pool);
 	if (rename(part, path))
 		die("%s: %s", path, strerror(errno));
+	remove_if_dying = NULL;
 	drop(&pool);
 	return true;
 }
