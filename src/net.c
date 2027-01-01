@@ -424,9 +424,9 @@ static const char *fault_of(int port, const struct question *question, size_t i,
 	struct match match;
 
 	if (refuses(got) || (question->steps[i].kind == WAIT && has("\\A(?:[45]\\d\\d[ -]|\\* BYE|-ERR)|\\n(?:421|554)[ -]", got)))
-		return "refuses at the moment";
+		return "turns us away";
 	if (port == 6667 && i + 1 < question->n && has("(?:\\A|\\n)ERROR ", got))
-		return "refuses at the moment";
+		return "turns us away";
 	if (stop_all)
 		return NULL;
 	if ((got.n >= ANSWER_LIMIT || (half && flows)) && got.n && starts_with(got.p, "HTTP/") && find("\\r?\\n\\r?\\n", got, 0, &match))
@@ -582,12 +582,12 @@ static bool ask_door(struct round *r, size_t d, const struct answer *before, siz
 				trouble = "no longer answers";
 		}
 		if (!trouble && spoke && !overloaded && is_overloaded(&out[n - 1]))
-			trouble = "refuses at the moment";
+			trouble = "turns us away";
 		overloaded = overloaded || is_overloaded(&out[n - 1]);
 		spoke = spoke || !says_nothing(&all.in[i], &out[n - 1]);
 		if (trouble && !strcmp(trouble, TOO_LONG)) { /* it does want to answer */
 			if (slow)
-				continue;
+				break; /* one that only takes time */
 			slow = true;
 		}
 		if (trouble) {

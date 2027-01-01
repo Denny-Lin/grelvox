@@ -17,7 +17,7 @@ import score  # noqa: E402
 import see  # noqa: E402
 
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
-BUSY = "port 119 refuses at the moment"
+BUSY = "port 119 turns us away"
 
 
 def is_busy(raw, ip):

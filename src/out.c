@@ -270,7 +270,7 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	if (fixed && verbose)
 		fprintf(to, "  %zu more CVEs are probably fixed, if it was updated as a whole\n", fixed);
 	if (!any)
-		fputs(v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its services belong to different systems, for example to containers\n" : v->tied ? "  Nothing could be judged: what it shows fits more than one release\n" : "  Nothing could be judged: only Ubuntu 22.04 and 24.04, Debian 12 and 13 are known\n", to);
+		fputs(v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its services belong to different systems, for example to containers\n" : "  Nothing could be judged: it does not show which release it is. Only Ubuntu 22.04 and 24.04, Debian 12 and 13 are known\n", to);
 	if (v->apart)
 		fputs("  A part of it belongs to another release, for example in a container, so less of it can be judged\n", to);
 	for (size_t i = 0, n = 0; verbose && i < v->n; i++)

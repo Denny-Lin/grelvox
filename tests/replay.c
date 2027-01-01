@@ -54,12 +54,13 @@ static size_t look_at_made_up(void)
 		bool flows, spoke;
 	} tries[] = {
 #define OK "HTTP/1.1 200 OK\r\n"
-#define REFUSES "refuses at the moment"
+#define REFUSES "turns us away"
 #define HALF "stopped in the middle of an answer"
 		{6379, "info", 0, "-ERR max number of clients reached\r\n", REFUSES, false, false},
 		{6379, "info", 0, "-DENIED Redis is running in protected mode\r\n", REFUSES, false, false},
 		{6379, "info", 0, "-NOAUTH Authentication required.\r\n", NULL, false, false},
 		{11211, "version", 0, "ERROR Too many open connections\r\n", REFUSES, false, false},
+		{3306, NULL, 0, "xHost '192.0.2.9' is not allowed to connect to this MySQL server", REFUSES, false, false},
 		{11211, "version", 0, "ERROR too many connections\r\n", REFUSES, false, false},
 		{6667, NULL, 0, "ERROR :Connection refused, too many connections from your IP address!\r\n", REFUSES, false, false},
 		{6667, NULL, 0, "ERROR :Your host is trying to (re)connect too fast -- throttled\r\n", REFUSES, false, false},

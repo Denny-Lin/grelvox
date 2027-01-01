@@ -421,9 +421,15 @@ with open(os.path.join(FOLDER, "name.json"), "w") as file:
     json.dump(done["name"]["raw"], file)
 named = run("--recheck", os.path.join(FOLDER, "name.json"))
 NAMES = [(8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.57 (Debian)\r\n\r\n", "http /"), (8081, b"HTTP/1.1 200 OK\r\nserver: Apache/2.4.57 (Debian)\r\n\r\n", "http /"), (25, b"220 a ESMTP Postfix (Debian/GNU)\r\n", "banner"),
-         (8080, b"HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.6 (Debian)</h3>", "http /lab-not-there"), (8200, b"HTTP/1.1 200 OK\r\nServer: Debian DLNADOC/1.50 UPnP/1.0 MiniDLNA/1.3.0\r\n\r\n", "http /"),
-         (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/7.4.33-1+deb11u5\r\n\r\n", "http /"), (8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n", "http /")]
-with open(os.path.join(FOLDER, "names.json"), "w") as file:  # Ubuntu 22.04 with a program of somebody else; the last one is its own
+         (8080, b"HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.6 (Debian)</h3></body></html>", "http /lab-not-there"), (8200, b"HTTP/1.1 200 OK\r\nServer: Debian DLNADOC/1.50 UPnP/1.0 MiniDLNA/1.3.0\r\n\r\n", "http /"),
+         (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/7.4.33-1+deb11u5\r\n\r\n", "http /"), (445, b"\0" + "Samba 4.17.12-Debian".encode("utf-16-le") + b"\0\0", "smb"),
+         # and with nothing foreign: its own name, a page about another system, a computer with such a name, packages made for this release
+         (8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n", "http /"),
+         (8081, b"HTTP/1.1 200 OK\r\n\r\nWe moved from Apache Tomcat/10.1.6 (Debian) and Samba 4.17.12-Debian to this. Server: Apache/2.4.57 (Debian)", "http /"),
+         (445, b"\0" + "vm-Debian".encode("utf-16-le") + b"\0\0", "smb"),
+         (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.2.7-1+deb12u1~bpo22.04.1\r\n\r\n", "http /")]
+FOREIGN = len(NAMES) - 4
+with open(os.path.join(FOLDER, "names.json"), "w") as file:  # Ubuntu 22.04 with a program of somebody else
     json.dump([dict(a, ip="192.0.2.%d" % (i + 1)) for i, x in enumerate(NAMES) for a in (kept(22, ssh + b"\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /"), kept(x[0], x[1], x[2]))], file)
 with open(os.path.join(FOLDER, "older.json"), "w") as file:
     json.dump([kept(22, b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n")], file)
@@ -494,13 +500,13 @@ tests = {
     "it asks once more where nothing came": host(done["loses"])["finished"] and OPEN[4730]["visits"] == 2 and done["loses"]["code"] == 0,
     "healthy servers with odd manners are finished": host(done["healthy"])["finished"] and done["healthy"]["code"] == 0 and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"]),
     "a server that stops in the middle of the talk": "no longer answers" in why(talks["mute"][0]) and talks["mute"][1] == b"SYST\r\n" and talks["mute"][0]["code"] == 3,
-    "a refusal instead of a greeting": all("refuses" in why(talks[n][0]) and not talks[n][1] and talks[n][0]["code"] == 3 for n in ("refusal", "bye", "later", "load")),
+    "a refusal instead of a greeting": all("turns us away" in why(talks[n][0]) and not talks[n][1] and talks[n][0]["code"] == 3 for n in ("refusal", "bye", "later", "load")),
     "a page without an end does not hide the others": why(done["stream"]) == "port 3128 sends a page that is too long" and OPEN[3128]["visits"] > 1 and ports_of(done["stream"]) == {3128},
     "the SSH at port 22 tells the system, not a container": host(inner)["system"] == "Ubuntu 24.04" and any(f["port"] == 22 and f["certainty"] == "certain" for f in inner["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] in ("certain", "likely") for f in inner["json"]["findings"]),
     "where port 22 leads to a container, the rest is not judged by it": any(f["port"] == 22 and f["certainty"] == "certain" for f in forwarded["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] != "maybe" for f in forwarded["json"]["findings"]),
-    "a program that names the other system": all((h["host"], h["mixed"], any(f["host"] == h["host"] and f["port"] == 3128 and f["certainty"] == "likely" for f in names["json"]["findings"])) == ("192.0.2.%d" % (i + 1), i + 1 < len(NAMES), i + 1 == len(NAMES))
-                                                 for i, h in enumerate(sorted(names["json"]["hosts"], key=lambda h: h["host"]))) and names["text"].count("A part of it belongs to another release") == len(NAMES) - 1,
-    "an older release is not known": "only Ubuntu 22.04" in older["text"] and not older["json"]["findings"] and not host(older)["mixed"],
+    "a program that names the other system": all((h["host"], h["mixed"], any(f["host"] == h["host"] and f["port"] == 3128 and f["certainty"] == "likely" for f in names["json"]["findings"])) == ("192.0.2.%d" % (i + 1), i < FOREIGN, i >= FOREIGN)
+                                                 for i, h in enumerate(sorted(names["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3])))) and names["text"].count("A part of it belongs to another release") == FOREIGN,
+    "an older release is not known": "Only Ubuntu 22.04" in older["text"] and not older["json"]["findings"] and not host(older)["mixed"],
     "a long page does not hide the next question": host(done["large"])["finished"] and OPEN[6081]["visits"] > 2 and any(a["question"] == "no host" and len(a["answers"]) > 1 for a in done["large"]["raw"]),
     "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "only Ubuntu" not in two["text"],

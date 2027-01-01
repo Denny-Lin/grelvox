@@ -191,7 +191,7 @@ struct verdict {
 	int system; /* -1: not known */
 	struct said *said;
 	size_t n;
-	bool torn, tied; /* its SSH servers belong to different systems; what it shows fits several */
+	bool torn; /* its services show exact packages of different systems */
 	bool apart; /* something in it belongs to another release, as in a container */
 	bool has_span, mixed; /* mixed: its packages are from different times */
 	double from, to; /* when the last update probably was; infinite at an open end */

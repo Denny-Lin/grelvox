@@ -1287,7 +1287,7 @@ static int which_release(struct state *s, struct votes *votes)
 {
 	struct pool *pool = s->pool;
 	bool foreign = false;
-	int best = -1, tied = 0;
+	int best = -1, exact = 0;
 	bool tie = false;
 
 	for (size_t i = 0; i < s->n_seen; i++) {
@@ -1337,12 +1337,8 @@ static int which_release(struct state *s, struct votes *votes)
 			best = system;
 	}
 	for (int system = 0; tie && system < SYSTEMS; system++)
-		tied += votes->of[system] == votes->of[best] && votes->proof[system];
-	s->v.torn = tied > 1;
-	tied = 0;
-	for (int system = 0; tie && !foreign && system < SYSTEMS; system++)
-		tied += votes->of[system] == votes->of[best] && (votes->proof[system] || votes->dates[system]);
-	s->v.tied = tied > 1; /* two releases can share the date of a file */
+		exact += votes->of[system] == votes->of[best] && votes->proof[system];
+	s->v.torn = exact > 1;
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 
@@ -1388,19 +1384,23 @@ static bool confirm(struct state *s)
 }
 
 /* Whether something here comes from another release: an exact package that only that one has, an SSH server with a
- * package that the chosen one never had, or a program that names the other system. Then a part of it is a container or another computer, and nobody knows which. */
+ * package that the chosen one never had, or a program that names the other system. Then a part of it is a container or
+ * another computer, and nobody knows which. */
 static bool is_mixed(struct state *s)
 {
 	/* Only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)". */
-#define NAMED(name) "(?:\\n(?i:Server): *[^\\r\\n]*|Dovecot |Postfix )\\(" name "(?:/GNU)?\\)|Exim [\\d.]+ " name "|\\nServer: " name " DLNADOC"
-#define NAMED_INSIDE(name, wide) "Apache Tomcat/[\\d.]+ \\(" name "\\)|Samba [^ ]{0,40}-" name "|\\0-\\0" wide
+#define NAMED(name) "(?:\\n(?i:Server):[^\\r\\n]*|Dovecot |Postfix )\\(" name "(?:/GNU)?\\)|Exim [\\d.]+ " name "|\\nServer: " name " DLNADOC"
+#define TOMCAT(name) "<h3>Apache Tomcat/[\\d.]+ \\(" name "\\)</h3></body>"
+#define SAMBA(wide) "S\\0a\\0m\\0b\\0a\\0(?: \\0(?:[\\d.]\\0){1,20}-|,\\0 )\\0" wide "\\0"
 	static const char *const other[] = {NAMED("Debian"), NAMED("Ubuntu")};
-	static const char *const inside[] = {NAMED_INSIDE("Debian", "D\\0e\\0b\\0i\\0a\\0n"), NAMED_INSIDE("Ubuntu", "U\\0b\\0u\\0n\\0t\\0u")};
+	static const char *const tomcat[] = {TOMCAT("Debian"), TOMCAT("Ubuntu")};
+	static const char *const samba[] = {SAMBA("D\\0e\\0b\\0i\\0a\\0n"), SAMBA("U\\0b\\0u\\0n\\0t\\0u")};
 	static const char *const repairs[SYSTEMS] = {".22.04", ".24.04", "deb12u", "deb13u"}; /* in the versions of repairs */
+	static const char *const backports[SYSTEMS] = {"~bpo22.04", "~bpo24.04", "~bpo12+", "~bpo13+"}; /* newer ones, made for this release */
 	bool debian = s->v.system >= 0 && same_words(system_kin[s->v.system], "debian");
 
 	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++) {
-		if (has(other[debian], s->seen[i].head) || has(inside[debian], s->seen[i].text))
+		if (has(other[debian], s->seen[i].head) || has(tomcat[debian], s->seen[i].text) || (s->seen[i].answer->port == 445 && has(samba[debian], s->seen[i].text)))
 			return true;
 		for (size_t k = 0; k < s->seen[i].n_shown; k++) {
 			const char *source = s->seen[i].shown[k].source, *version = package(s->pool, s->seen[i].shown[k].version), *short_form;
@@ -1419,6 +1419,8 @@ static bool is_mixed(struct state *s)
 					here = here || same_words(about->past[v].plain, short_form);
 				*(system == s->v.system ? &mine : &theirs) |= here;
 			}
+			if (strstr(version, backports[s->v.system]))
+				continue;
 			if (!mine && !strstr(version, repairs[s->v.system]) && has("[+~]deb\\d+u\\d|ubuntu\\d+\\.\\d\\d\\.\\d\\d(?!\\d)", bytes(version)))
 				return true;
 			if (!mine && (theirs || (same_words(source, "openssh") && !has(OTHERS, s->seen[i].text))))
