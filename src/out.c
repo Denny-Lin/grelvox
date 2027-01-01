@@ -76,8 +76,8 @@ void count_result(const struct result *result, struct totals *totals)
 {
 	const struct verdict *v = &result->verdict;
 
-	totals->hosts++;
 	totals->alive += result->host->alive;
+	totals->silent += !result->host->alive && !result->host->unfinished;
 	totals->unfinished += result->host->unfinished != NULL;
 	totals->unknown += result->host->alive && v->system < 0;
 	for (size_t i = 0; i < v->n; i++) {
@@ -234,8 +234,8 @@ void print_totals(FILE *to, const struct totals *t)
 {
 	fprintf(to, "\n%zu certain, %zu likely, %zu inferred, %zu maybe", t->certain, t->likely, t->inferred, t->maybe);
 	fprintf(to, " on %zu computer%s", t->alive, t->alive == 1 ? "" : "s");
-	if (t->hosts > t->alive)
-		fprintf(to, " (%zu gave no answer)", t->hosts - t->alive);
+	if (t->silent)
+		fprintf(to, " (%zu gave no answer)", t->silent);
 	if (t->unknown)
 		fprintf(to, ", %zu with an unknown system", t->unknown);
 	if (t->unfinished)

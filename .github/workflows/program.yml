@@ -30,7 +30,7 @@ jobs:
             gh run download $run -n patches -D data && echo "data of run $run" && break
           done
           mkdir -p all && gh run download $run -p 'answers-*' -D all
-          for d in all/answers-*; do cp $d/raw.json data/$(basename $d).json; done
+          for d in all/answers-*; do [ ! -s $d/raw.json ] || cp $d/raw.json data/$(basename $d).json; done
           rm -f data/ragnar-*; gzip data/patches.json; ls -la data
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

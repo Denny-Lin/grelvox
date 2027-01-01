@@ -37,10 +37,13 @@ static double next_turn;
 
 static void rest(double seconds)
 {
-	struct timespec time = {(time_t)seconds, (long)((seconds - (double)(time_t)seconds) * 1e9)};
+	double end = now() + seconds, left;
 
-	while (nanosleep(&time, &time) && errno == EINTR && !stop_all)
-		;
+	while (!stop_all && (left = end - now()) > 0) {
+		struct timespec time = {0, left < 0.1 ? (long)(left * 1e9) : 100000000};
+
+		nanosleep(&time, NULL);
+	}
 }
 
 /* Waits until this connection has its turn */

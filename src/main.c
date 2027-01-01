@@ -50,7 +50,7 @@ static const char help[] =
 	"Other\n"
 	"  -h, -V               this help, the version\n"
 	"\n"
-	"Ends with 0 when done, 2 for a wrong use, 3 if a computer was not finished.\n";
+	"Ends with 0 when done, 2 for a wrong use or a broken file, 3 if a computer was not finished.\n";
 
 struct network {
 	int family, bits;

@@ -250,7 +250,7 @@ struct result {
 };
 
 struct totals {
-	size_t certain, likely, inferred, maybe, fixed, hosts, alive, unfinished, unknown;
+	size_t certain, likely, inferred, maybe, fixed, alive, silent, unfinished, unknown;
 };
 
 void count_result(const struct result *result, struct totals *totals);

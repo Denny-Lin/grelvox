@@ -1,0 +1,149 @@
+.TH GRELVOX 1 2027-01-02 "grelvox 0.1" "User Commands"
+.SH NAME
+grelvox \- see from the network which security updates are missing
+.SH SYNOPSIS
+.B grelvox
+.RI [ options ] " TARGET" ...
+.br
+.B grelvox \-\-update
+.br
+.B grelvox \-\-recheck
+.I FILE
+.SH DESCRIPTION
+.B grelvox
+connects to the services of a computer, asks each a few harmless questions and puts the answers together. It finds out
+which release of Ubuntu or Debian runs there and which packages the services come from, and compares them with the patch
+data of the distribution. For each CVE that an update repairs it tells how sure it is that the repair is missing.
+.PP
+It needs no login and no root, tries no passwords and changes nothing. It knows Ubuntu 22.04 and 24.04 and Debian 12 and 13.
+.PP
+Use it only on computers that you own or are allowed to test.
+.SH TARGETS
+A target is an address (192.0.2.10 or 2001:db8::10), a network with IPv4 of at most /16 (192.0.2.0/24), a range (192.0.2.10\-20)
+or a name.
+.TP
+.BI \-p " PORTS"
+Look at these ports:
+.BR 22,80 ", " 1\-1000 " or " \-
+for all. Without it, the ports of common services.
+.TP
+.BI \-iL " FILE"
+Read targets from
+.IR FILE ,
+separated by spaces or lines;
+.B #
+begins a remark and
+.B \-
+is the standard input.
+.TP
+.BI \-\-exclude " LIST"
+Never touch these addresses and networks, separated by commas.
+.TP
+.BI \-\-excludefile " FILE"
+The same, from a file.
+.SH QUESTIONS
+.TP
+.BI \-\-level " 1|2"
+.B 1
+(default) only asks what the usual settings of fail2ban and CrowdSec do not count, and stops at a firewall after 14 ports without an answer.
+.B 2
+also asks what a service can write down as a failed attempt and what can end in a block. It sees more.
+.TP
+.BI \-\-rate " N"
+At most
+.I N
+new connections in a second, of all computers together (200).
+.TP
+.BI \-\-timeout " SECONDS"
+How long to wait until a port without an answer counts as silent (2.5).
+.TP
+.B \-\-dry\-run
+Only show what would be asked; with
+.B \-v
+also what would be sent.
+.SH RESULTS
+.TP
+.BR \-v ", " \-\-verbose
+List each CVE with its link, what is only possible, and the services that could not be judged.
+.TP
+.BR \-q ", " \-\-quiet
+No progress and no hints.
+.TP
+.BR \-o ", " \-\-output " \fIFILE\fR"
+Also write everything as JSON;
+.B \-
+is the standard output and replaces the table.
+.TP
+.BI \-\-exit\-code " N"
+End with
+.I N
+if at least one update is certainly or likely missing.
+.SH DATA
+.TP
+.B \-\-update
+Get the newest patch data. Without a target, that is all.
+.TP
+.BI \-\-data " FILE"
+Use this patch data.
+.TP
+.BI \-\-save " FILE"
+Keep the raw answers. They can hold names that the services show.
+.TP
+.BI \-\-recheck " FILE"
+Judge kept answers again, without asking anybody.
+.SH OTHER
+.TP
+.BR \-h ", " \-\-help ", " \-V ", " \-\-version
+Show a short help, or the version.
+.SH WORDS IN THE RESULT
+.TP
+.B CERTAIN
+The exact package is known, and it misses the repair.
+.TP
+.B LIKELY
+The exact package is not known, but each package that fits the answers misses the repair.
+.TP
+.B INFERRED
+Other services show when the computer was last updated, and the repair came later. This is wrong if a program was installed
+alone, is held back, runs in a container or on a computer behind this one.
+.TP
+.B MAYBE
+Some packages that fit have the repair, some do not. Look on the computer itself.
+.TP
+.B NOT FINISHED
+Some questions were not asked, for example because a firewall drops them. This does not mean that the computer is safe.
+.SH EXIT STATUS
+.TP
+.B 0
+Done.
+.TP
+.B 2
+Wrong use, or a file that cannot be read or is broken.
+.TP
+.B 3
+At least one computer was not finished, or the patch data could not be downloaded.
+.TP
+.I N
+See
+.BR \-\-exit\-code ;
+it comes before 3.
+.SH FILES
+.I ~/.local/share/grelvox/patches.json.gz
+(or below
+.BR XDG_DATA_HOME )
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+No colors.
+.TP
+.B GRELVOX_DATA_URL
+Get the patch data from here.
+.SH EXAMPLES
+.nf
+grelvox 192.0.2.10
+grelvox 192.0.2.0/24 \-o result.json
+grelvox \-iL computers.txt \-\-exclude 192.0.2.1 \-\-exit\-code 1 \-q
+grelvox \-\-dry\-run \-v \-p 22,443 192.0.2.10
+.fi
+.SH NOTES
+A service keeps running with the old program until it restarts, also after an update.

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Result of grelvox, format 1",
+  "type": "object",
+  "required": ["format", "program", "started", "data_date", "level", "findings", "hosts", "complete"],
+  "properties": {
+    "format": {"const": 1},
+    "program": {"type": "string"},
+    "started": {"type": "string", "format": "date-time"},
+    "data_date": {"type": ["string", "null"], "format": "date"},
+    "level": {"enum": [1, 2, null]},
+    "complete": {"type": "boolean"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "host", "port", "protocol", "source_package", "version", "cve", "certainty", "probably_fixed", "fixed_in", "link"],
+        "properties": {
+          "id": {"type": "string"},
+          "host": {"type": "string"},
+          "port": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535},
+          "protocol": {"enum": ["tcp", "udp", null]},
+          "source_package": {"type": "string"},
+          "version": {"type": ["string", "null"]},
+          "cve": {"type": "string"},
+          "certainty": {"enum": ["certain", "likely", "inferred", "maybe"]},
+          "probably_fixed": {"type": "boolean"},
+          "fixed_in": {"type": "string"},
+          "link": {"type": "string", "format": "uri"}
+        }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["host", "name", "answered", "system", "updated_after", "updated_before", "finished", "not_finished_because", "services"],
+        "properties": {
+          "host": {"type": "string"},
+          "name": {"type": ["string", "null"]},
+          "answered": {"type": "boolean"},
+          "system": {"type": ["string", "null"]},
+          "updated_after": {"type": ["string", "null"], "format": "date-time"},
+          "updated_before": {"type": ["string", "null"], "format": "date-time"},
+          "finished": {"type": "boolean"},
+          "not_finished_because": {"type": ["string", "null"]},
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["port", "protocol", "source_package", "version", "judged", "maybe_behind"],
+              "properties": {
+                "port": {"type": ["integer", "null"]},
+                "protocol": {"enum": ["tcp", "udp", null]},
+                "source_package": {"type": "string"},
+                "version": {"type": ["string", "null"]},
+                "judged": {"type": "boolean"},
+                "maybe_behind": {"type": "boolean"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
