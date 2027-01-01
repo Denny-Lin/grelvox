@@ -123,7 +123,7 @@ static bool read_value(struct reader *r, struct json *out)
 	skip(r);
 	if (r->p >= r->end)
 		return fail(r, "the text ends too early");
-	if (++r->values > 10000000)
+	if (++r->values > 5000000)
 		return fail(r, "too many values for one file");
 	open = *r->p;
 	if (open == '"') {

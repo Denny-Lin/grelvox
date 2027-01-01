@@ -93,4 +93,4 @@ The texts in `version` and `name` come from the network. Treat them as untrusted
 `--save FILE` keeps the raw answers, and `--recheck FILE` judges them again, for example with newer patch data. It is a
 list with one entry for each question: `ip`, `port`, `kind` (`tcp` or `udp`), `question`, `time`, `answers` (Base64) and
 `closed` (whether the service hung up), or `error`. One more entry for each computer, with `"kind": "host"`, says what was not asked. This file can hold names of computers, people and folders that the services show.
-Share it with care.
+Share it with care. A file can have at most 5 million values, which is enough for about 10,000 computers.
