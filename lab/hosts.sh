@@ -154,6 +154,30 @@ d12r-z1     debian:bookworm-20230904 20240102 no  sixth-rest
 d12r-z2     debian:bookworm-20230904 20240802 yes sixth-rest
 d13r-z1     debian:trixie-20250811   20260611 no  sixth-rest
 d13r-z2     debian:trixie-20250811   20260828 yes sixth-rest
+u22-q1      ubuntu:jammy-20220428    20230523 no  seventh
+u22-q2      ubuntu:jammy-20220428    20240828 yes seventh
+u24-q1      ubuntu:noble-20240423    20260510 no  seventh
+u24-q2      ubuntu:noble-20240423    20250606 yes seventh
+d12-q1      debian:bookworm-20230904 20240605 no  seventh
+d12-q2      debian:bookworm-20230904 20260520 yes seventh
+d13-q1      debian:trixie-20250811   20251102 no  seventh
+d13-q2      debian:trixie-20250811   20260907 yes seventh
+u22m-q1     ubuntu:jammy-20220428    20240725 no  seventh-more
+u22m-q2     ubuntu:jammy-20220428    20250203 no  seventh-more
+u24m-q1     ubuntu:noble-20240423    20251202 no  seventh-more
+u24m-q2     ubuntu:noble-20240423    20260131 no  seventh-more
+d12m-q1     debian:bookworm-20230904 20260118 no  seventh-more
+d12m-q2     debian:bookworm-20230904 20250628 no  seventh-more
+d13m-q1     debian:trixie-20250811   20251207 no  seventh-more
+d13m-q2     debian:trixie-20250811   20260701 no  seventh-more
+u22r-q1     ubuntu:jammy-20220428    20230518 no  seventh-rest
+u22r-q2     ubuntu:jammy-20220428    20241013 yes seventh-rest
+u24r-q1     ubuntu:noble-20240423    20251214 no  seventh-rest
+u24r-q2     ubuntu:noble-20240423    20250823 yes seventh-rest
+d12r-q1     debian:bookworm-20230904 20250409 no  seventh-rest
+d12r-q2     debian:bookworm-20230904 20240405 yes seventh-rest
+d13r-q1     debian:trixie-20250811   20251124 no  seventh-rest
+d13r-q2     debian:trixie-20250811   20260716 yes seventh-rest
 d11-x1      debian:bullseye-20230904 20250801 no  other
 u20-x1      ubuntu:focal             now      no  other
 d11m-x1     debian:bullseye-20230904 20250801 no  other-more
@@ -164,6 +188,7 @@ d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 # "fourth" has new random days, for everything that came after that.
 # "fifth" has other random days, for the rules after the faults that "fourth" and a review showed.
 # "sixth" has new random days, for the questions that show PHP and Kerberos.
+# "seventh" has new random days, for the question that makes rsync name its version.
 # "other" has releases that are not in the patch data: no CVE may be sure or likely there.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
@@ -171,7 +196,7 @@ mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|seventh|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|seventh|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "$1" >> ../work/not-built; echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"

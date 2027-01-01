@@ -4,11 +4,13 @@
 """
 import base64
 import json
+import socket
 import sys
+import threading
 from email.utils import formatdate
 
 import see
-from ask import TCP, needed
+from ask import RULE, SHARES, SLOW, TCP, needed, open_new, read_here, tcp, write_here
 
 HTTP = b"HTTP/1.1 200 OK\r\n"
 UBUNTU, DEBIAN12, DEBIAN13 = (b"SSH-2.0-OpenSSH_%s\r\n" % v for v in (b"8.9p1 Ubuntu-3ubuntu0.1", b"9.2p1 Debian-2+deb12u3", b"10.0p2 Debian-7"))
@@ -23,6 +25,35 @@ def http(server, more=b""):
 def ask(patches, *answers, time=0):
     """Answers as (port, question, text)"""
     return see.read([{"ip": "a", "port": p, "kind": "tcp", "question": q, "time": time, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in answers], patches)
+
+
+GOT = []
+
+
+def ask_rsync(answer, question="rule"):
+    """(number of lines that rsync got for the folder, whether the words of the request were among them)"""
+    got, server = GOT, socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        for _ in range(2):
+            with server.accept()[0] as sock:
+                sock.sendall(b"@RSYNCD: 31.0 md5\n")
+                lines = sock.makefile("rb")
+                got[:] = [lines.readline(), lines.readline()]
+                if got[1] == b"#list\n":
+                    sock.sendall(b"files          \tx\n@RSYNCD: EXIT\n")
+                    continue
+                sock.sendall(b"@RSYNCD: " + answer + b"\n")
+                sock.settimeout(8)
+                while more := sock.recv(999):
+                    got.append(more)
+                    sock.sendall(b"x")
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    tcp("127.0.0.1", server.getsockname()[1], question, dict(TCP[873])[question])
+    thread.join(9)
+    server.close()
+    return len(got), any(b"--server" in x for x in got)
 
 
 def special(patches):
@@ -108,7 +139,14 @@ def marks(patches):
     ftp = lambda control, last: group("jammy", "proftpd-dfsg", 21, "quoted", b"220 ProFTPD Server (Debian) [a]\r\n", control, last, more=[(21, "banner", b"220 ProFTPD 1.3.7c Server\r\n")])  # noqa: E731
     proxy = lambda system, question, *parts: group(system, "squid", 3128, question, *parts, more=[(3128, "http /", web(b"400", b"squid/%s" % (b"6.13" if system == "trixie" else b"5.7"), b"X-Squid-Error: ERR_INVALID_URL 0\r\n"))])  # noqa: E731
     asked = lambda end: web(b"501", b"squid/6.13", b"X-Squid-Error: ERR_UNSUP_REQ 0\r\n").replace(b"body", b"<pre>GET / HTTP/1.1" + end)  # noqa: E731
-    copy = lambda line: group("jammy", "rsync", 873, "refusal", b"@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n", b"@ERROR: x\nrsync error: syntax or usage error (code 1) at main.c(%s) [Receiver=3.2.7]\n" % line)  # noqa: E731
+    copy = lambda line: group("jammy", "rsync", 873, "refusal", HELLO, LIST, HELLO, b"@RSYNCD: OK\n", b"\xa1\x8f6k\x1b\0\0\x08ERROR: module is read only\nM\0\0\x08rsync error: syntax or usage error (code 1) at main.c(%s) [Receiver=3.2.7]\n" % line)  # noqa: E731
+    HELLO, LIST = b"@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n", b"files\tx\n@RSYNCD: EXIT\n"
+    greet = lambda system, greeting: b"@RSYNCD: %s sha512 sha256 sha1 md5 md4\n" % (greeting or (b"31.0" if system in ("jammy", "noble") else b"32.0"))  # noqa: E731
+    rule = lambda system, line, version, greeting=None: group(system, "rsync", 873, "rule", greet(system, greeting), LIST, greet(system, greeting), b"@RSYNCD: OK\n", b"\x81\xfe", b"$\x8f6k \0\0\x0aUnknown filter rule: `lab rule'\nN\0\0\x0arsync error: syntax or usage error (code 1) at exclude.c(%s) [sender=%s]\n\4\0\0]\1\0\0\0" % (line, version))  # noqa: E731
+    lies = [b"@RSYNCD: OK\nrsync error: x (code 1) at %s [%s=3.2.7]\n" % x for x in ((b"main.c(1150)", b"Receiver"), (b"exclude.c(1212)", b"sender"))]
+    OWNER = [x + b"rsync error: syntax or usage error (code 1) at %s [%s]\n" % y for x, y in ((b"\x1b\0\0\x08ERROR: module is read only\nM\0\0\x08", (b"main.c(1150)", b"Receiver=3.2.7")), (b" \0\0\x0aUnknown filter rule: `lab rule'\nN\0\0\x0a", (b"exclude.c(1212)", b"sender=3.2.7")),
+                                                                                               (b" \0\0\x0aUnknown filter rule: `lab rule'\nN\0\0\x0a", (b"exclude.c(1213)", b"sender=3.4.1")))]
+    lied = lambda question, lie, last: group("jammy", "rsync", 873, question, HELLO, lie + LIST, HELLO, lie + last)  # noqa: E731
     share = lambda kind: group("bookworm", "samba", 445, "signing", b"\x08\0\x04\0\0\0\0\0\x01\0" + kind, more=[(445, "ntlm", b"NTLMSSP\0\2\0\0\0" + b"\0" * 36 + b"\x06\1\0\0\0\0\0\x0f")])  # noqa: E731
     allow = lambda code, names, server: b"HTTP/1.1 %s\r\nServer: %s\r\nAllow: %s\r\n\r\n" % (code, server, names)  # noqa: E731
     php = lambda first, second, last=b"GET,HEAD", control=b"GET,HEAD", server=b"Apache/2.4.72 (Debian)": bool(group("trixie", "php8.4", 80, "allowed", allow(first, control, server), allow(second, last, server)))  # noqa: E731
@@ -124,6 +162,17 @@ def marks(patches):
         "Varnish behind another server": is_(varnish(cache(b"404 x"), cache(b"404 x"), port=80), {"mark": False}), "Varnish with a broken control": is_(varnish(b"HTTP/1.1 400 Bad Request\r\n\r\n", cache(b"404 x")), {"mark": False}),
         "ProFTPD before": is_(ftp(b"200 NOOP command successful\r\n", b"200 NOOP command successful\r\n"), {"mark": True}), "ProFTPD with a broken control": is_(ftp(b"500 no\r\n", b"500 no\r\n"), {"mark": False}),
         "rsync and its lines": [is_(copy(n), {"mark": True}) and copy(n)["likely"] for n in (b"1150", b"1159", b"1168")] == sorted({copy(n)["likely"] for n in (b"1150", b"1159", b"1168")}, reverse=True),
+        "rsync and a rule": rule("jammy", b"1212", b"3.2.7")["likely"] > rule("jammy", b"1213", b"3.2.7")["likely"] > rule("jammy", b"136", b"3.2.8")["likely"] == 0 and rule("bookworm", b"1212", b"3.2.7")["likely"] > rule("bookworm", b"1213", b"3.2.7")["likely"] > rule("bookworm", b"136", b"3.5.0")["likely"] == 0,
+        "rsync and a rule on Debian 13": rule("trixie", b"1213", b"3.4.1")["likely"] == sum(v >= "3.5" for v in patches["trixie"]["rsync"]["fixed"].values()) > 0 and is_(rule("trixie", b"1213", b"3.4.1"), {"mark": True}), "rsync of another system": is_(rule("bookworm", b"1212", b"3.2.7", b"31.0"), {"mark": False}) and is_(rule("jammy", b"1212", b"3.2.7", b"32.0"), {"mark": False}),
+        "rsync and a text that the owner wrote": all(is_(lied(q, lie, last), {"mark": False, "likely": 0}) for q in ("rule", "refusal") for lie in lies for last in (b"@RSYNCD: AUTHREQD abc\n", b"@ERROR: Unknown module 'x'\n", b"")),
+        "rsync and a program of the owner": all(is_(group(system, "rsync", 873, q, greet(system, None), LIST, greet(system, None), b"@RSYNCD: OK\n", *[b"\x81\xfe"] * (q == "rule"), before + lie + after), {"mark": False, "likely": 0})
+                                                for system in ("jammy", "noble", "bookworm", "trixie") for q in ("rule", "refusal") for lie in OWNER for before, after in ((b"", b"\x2a\0\0\x08@ERROR: pre-xfer exec returned failure (256)\n"), (b"\x2a\0\0\x08@ERROR: pre-xfer exec returned failure (256)\n", b""))),
+        "rsync on Ubuntu 24.04": rule("noble", b"1213", b"3.2.7")["likely"] == sum(v >= "3.2.8" for v in patches["noble"]["rsync"]["fixed"].values()) > 0,
+        "rsync only with --slow": {(873, "rule"), (873, "refusal")} <= SLOW,
+        "rsync is asked in the way of each question": ask_rsync(b"AUTHREQD abc", "refusal") == (2, False) and ask_rsync(b"OK", "refusal") == (3, True) and GOT[0] == b"@RSYNCD: 29\n" and ask_rsync(b"OK") == (4, True) and GOT[0] == b"@RSYNCD: 31.0 md5\n",
+        "rsync 3.4.1 that does not greet like Debian": not (rule("trixie", b"1213", b"3.4.1", b"33.0") or {}).get("mark"), "the frame of the rule": RULE[:4] == b"\x03md5" and int.from_bytes(RULE[4:8], "little") == 7 << 24 | len(RULE) - 8,
+        "the steps of Samba": dict(TCP[445])["comment"][-len(SHARES):] == SHARES and not {open_new, read_here, write_here} & set(filter(callable, dict(TCP[445])["comment"])),
+        "rsync with a password": ask_rsync(b"AUTHREQD abc") == (2, False) and ask_rsync(b"OK") == (4, True),
         "Samba that signs in the new way": share(b"\x02\0")["likely"] > share(b"\x01\0")["likely"],
         "Squid and the ends of lines with a broken control": is_(proxy("trixie", "transfer", asked(b"\n").replace(b"501", b"400"), b""), {"mark": False}), "Squid and the ends of lines": proxy("trixie", "transfer", asked(b"\n"), b"")["likely"] > proxy("trixie", "transfer", asked(b"\r\n"), b"")["likely"], "Squid and another kind of address": is_(proxy("bookworm", "gopher", invalid, web(b"403", b"squid/5.7", b"X-Squid-Error: ERR_ACCESS_DENIED 0\r\n")), {"mark": True}),
         "Apache named only in a page": not php(b"200 OK", b"404 Not Found", server=b"nginx\r\n\r\nServer: Apache"),

@@ -24,7 +24,7 @@ NTLM = b"NTLMSSP\0" + struct.pack("<II", 1, 0xE2088297) + bytes(16) + bytes([10,
 # Not for everybody: guards write down the first two; SNMP needs the word "public", which works like a password that
 # everybody knows; a printer may print what comes to port 9100; the filter for spam may learn from the mail;
 # a forbidden page looks like a failed login to fail2ban; rsync names a line of its source code only when it refuses to let us write.
-SLOW = {(22, "key exchange"), (88, "error"), (161, "sysdescr"), (9100, "http /metrics"), (783, "headers"), (873, "refusal"), (80, "http /lab.phps"), (8080, "http /lab.phps"),
+SLOW = {(22, "key exchange"), (88, "error"), (161, "sysdescr"), (9100, "http /metrics"), (783, "headers"), (873, "refusal"), (873, "rule"), (80, "http /lab.phps"), (8080, "http /lab.phps"),
         (80, "heads"), (8080, "heads"), (3128, "transfer"), (3128, "gopher"), (3128, "http /squid-internal-static/icons/SN.png"), (445, "comment")}
 
 
@@ -79,18 +79,47 @@ SIGNING = smb(0, 0, struct.pack("<HHHHI", 36, 1, 1, 0, 0) + b"\x11" * 16 + struc
               + struct.pack("<HHIHHH", 1, 38, 0, 1, 32, 1) + bytes(34) + struct.pack("<HHIHHH", 8, 6, 0, 2, 2, 1))
 
 
-def write_here(ip, got):
-    """Asks to write into the first folder that rsync offers, and sends nothing. By default it refuses.
-    A folder that everybody may write to starts to receive, gets nothing and ends; no file changes. With a greeting
-    text before the list the name is wrong, and the answer is only that there is no such folder."""
+def first_folder(got):
+    """The name of the first folder that rsync offers. A greeting text before the list gives a wrong name, and then
+    the answer is only that there is no such folder."""
     name = base64.b64decode(got[1]).split(b"\n")[0].split(b"\t")[0].strip()
-    return b"@RSYNCD: 29\n" + name + b"\n--server\n.\n" + name + b"/\n\n" if name and not name.startswith(b"@") else b"#list\n"
+    return b"" if name.startswith(b"@") else name
 
 
-LATER = [write_here, lambda ip, got: smb(1, 2, struct.pack("<HBBIIHHQ", 25, 0, 1, 0, 0, 88, len(NOBODY), 0) + NOBODY, ids(got)[0]), share,
-         lambda ip, got: smb(5, 4, struct.pack("<HBBIQQIIIIIHHII", 57, 0, 0, 2, 0, 0, 0x12019F, 0, 7, 1, 0, 120, 12, 0, 0) + "srvsvc".encode("utf-16le"), *ids(got)),
-         lambda ip, got: pipe(5, got, rpc(11, 1, struct.pack("<HHIIHH", 4280, 4280, 0, 1, 0, 1) + SRVSVC)),
-         lambda ip, got: pipe(6, got, server_info(ip))]
+def open_old(ip, got):
+    return b"@RSYNCD: 29\n" + first_folder(got) + b"\n" if first_folder(got) else None
+
+
+def open_new(ip, got):
+    return b"@RSYNCD: 31.0 md5\n" + first_folder(got) + b"\n" if first_folder(got) else None
+
+
+def opened(got):
+    """Only a folder that is open to everybody says OK. Where it wants a password, whatever comes next would count as one.
+    To hang up there sends none, but rsync still writes "auth failed" into its log, once."""
+    return (b"\n" + base64.b64decode(got[-1])).endswith(b"\n@RSYNCD: OK\n")
+
+
+def write_here(ip, got):
+    """Asks to write into that folder, and sends nothing. By default it refuses. A folder that everybody may write to
+    starts to receive, gets nothing and ends; no file changes."""
+    return b"--server\n.\n" + first_folder(got) + b"/\n\n" if opened(got) else None
+
+
+def read_here(ip, got):
+    """Asks to read from that folder, without changing anything."""
+    return b"\0".join([b"--server", b"--sender", b"-ne.LsfxCIvu", b".", first_folder(got) + b"/"]) + b"\0\0" if opened(got) else None
+
+
+RULE = struct.pack("<I", 8) + b"lab rule" + bytes(4)  # no version knows it, so the request ends before any file is looked at
+RULE = b"\x03md5" + struct.pack("<I", 7 << 24 | len(RULE)) + RULE
+
+
+SHARES = [lambda ip, got: smb(1, 2, struct.pack("<HBBIIHHQ", 25, 0, 1, 0, 0, 88, len(NOBODY), 0) + NOBODY, ids(got)[0]), share,
+          lambda ip, got: smb(5, 4, struct.pack("<HBBIQQIIIIIHHII", 57, 0, 0, 2, 0, 0, 0x12019F, 0, 7, 1, 0, 120, 12, 0, 0) + "srvsvc".encode("utf-16le"), *ids(got)),
+          lambda ip, got: pipe(5, got, rpc(11, 1, struct.pack("<HHIIHH", 4280, 4280, 0, 1, 0, 1) + SRVSVC)),
+          lambda ip, got: pipe(6, got, server_info(ip))]
+LATER = [open_old, open_new, write_here, read_here, *SHARES]
 
 
 def der(tag, *items):
@@ -223,8 +252,9 @@ TCP = {
     53: [("version", [dns(b"version.bind", True)]), ("authors", [dns(b"authors.bind", True)]), ("class", [dns(b"localhost", True, b"\0\1\0\xfe")]), ("any", [dns(b"localhost", True, b"\0\xff\0\1")]), *ODD], 5301: [("version", [dns(b"version.bind", True)])], 5302: [("version", [dns(b"version.bind", True)])],
     110: [("capa", [None, b"CAPA\r\n", b"QUIT\r\n"])], 143: [("capability", IMAP)],
     119: [("banner", [None, b"CAPABILITIES\r\n", b"QUIT\r\n"])],
-    88: [("service", [service(b"LAB-NOT-THERE")]), ("error", [kerberos(b"LAB-NOT-THERE")])], 389: [("rootdse", [LDAP]), ("monitor", [MONITOR])], 445: [("ntlm", SMB), ("signing", [SIGNING]), ("comment", SMB + LATER[1:])],
-    783: [("ping", [b"PING SPAMC/1.2\r\n\r\n"]), ("headers", [b"HEADERS SPAMC/1.2\r\nContent-length: %d\r\n\r\n%s" % (len(MAIL), MAIL)])], 873: [("greeting", [None]), ("refusal", [None, b"@RSYNCD: 29\n#list\n", "again", None, write_here])],
+    88: [("service", [service(b"LAB-NOT-THERE")]), ("error", [kerberos(b"LAB-NOT-THERE")])], 389: [("rootdse", [LDAP]), ("monitor", [MONITOR])], 445: [("ntlm", SMB), ("signing", [SIGNING]), ("comment", SMB + SHARES)],
+    783: [("ping", [b"PING SPAMC/1.2\r\n\r\n"]), ("headers", [b"HEADERS SPAMC/1.2\r\nContent-length: %d\r\n\r\n%s" % (len(MAIL), MAIL)])], 873: [("greeting", [None]), ("refusal", [None, b"@RSYNCD: 29\n#list\n", "again", None, open_old, write_here]),
+          ("rule", [None, b"@RSYNCD: 29\n#list\n", "again", None, open_new, read_here, RULE])],
     1883: [("version", [MQTT, SYS]), ("uptime", [MQTT, UPTIME]), ("first", [b"\xc0"])], 2181: [("srvr", [b"srvr"]), ("envi", [b"envi"])],
     3306: [("greeting", [None])], 3310: [("version", [b"zVERSION\0"])], 3389: [("ntlm", [RDP, "tls", CREDSSP])],
     3493: [("ver", [b"VER\n", b"LOGOUT\n"])], 3690: [("greeting", [None])],
@@ -291,8 +321,11 @@ def tcp(ip, port, name, steps):
                 got.append(base64.b64encode(sock.getpeercert(True) or b"").decode())
                 continue
             if step is not None:
+                data = step(ip, got) if step in LATER else step(ip) if callable(step) else step
+                if data is None:
+                    break
                 try:
-                    sock.sendall(step(ip, got) if step in LATER else step(ip) if callable(step) else step)
+                    sock.sendall(data)
                 except OSError:
                     if not got:
                         raise

@@ -354,6 +354,9 @@ def hinted(answer, text, sources):
 #  setting, and no program between that swallows something; else it only helps the guess)
 DNS_FINE = rb"^..\x124.[\x00\x05\x10\x15\x20\x25\x80\x85\x90\x95\xa0\xa5]"
 WITHIN = rb"(?:(?!\nHTTP/1\.|(?<!\r)\n<!doctype).)*?"  # not beyond the first answer, which is the control
+RULED = (rb"\A(?:.{4})?[\x1e\x20]\0\0\nUnknown filter rule: `?lab rule'?\n.\0\0\nrsync error: syntax or usage error \(code 1\) at exclude\.c\(%s\) "
+         rb"\[sender=%s\]\n(?:\x04\0\0\]\x01\0\0\0)?\Z")
+REFUSED = rb"\A(?:.{4})?\x1b\0\0\x08ERROR: module is read only\n.\0\0\x08rsync error: syntax or usage error \(code 1\) at main\.c\(%s\) \[Receiver=3\.2\.7\]\n\Z"
 MARKS = [
     ("dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", {"bookworm": ("1:2.3.19.1+dfsg1-2.1+deb12u1", "1:2.3.19.1+dfsg1-2.1+deb12u3"), "trixie": ("1:2.4.1+dfsg1-6+deb13u2", "1:2.4.1+dfsg1-6+deb13u4"),
                                                                      "jammy": ("1:2.3.16+dfsg1-3ubuntu2.6", "1:2.3.16+dfsg1-3ubuntu2.7"), "noble": ("1:2.3.21+dfsg1-2ubuntu6.1", "1:2.3.21+dfsg1-2ubuntu6.3")}, True),
@@ -395,9 +398,17 @@ MARKS = [
     # The fixed one hangs up here, and silence tells nothing.
     ("varnish", "two hosts", 1, rb"^\nHTTP/1\.1 400 Bad Request", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"(?!)", {"bookworm": ("7.1.1-1.1", "7.1.1-2+deb12u1")}, True),
     ("varnish", "no host", 1, rb"^\nHTTP/1\.1 \d" + WITHIN + rb"\nX-Varnish:", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"^HTTP/1\.1 400 Bad Request\r\n\r\n$", {"trixie": ("7.7.0-3+deb13u1", "7.7.0-3+deb13u2")}, True),
-    ("rsync", "refusal", None, rb"", rb"at main\.c\(1150\) \[Receiver=3\.2\.7\]", rb"at main\.c\(11(?:59|68)\) \[Receiver=3\.2\.7\]", {"bookworm": ("3.2.7-1+deb12u4", "3.2.7-1+deb12u5"),
+    # Ubuntu greets with 31.0 and Debian with 32.0, so a copy from the other one does not count.
+    # The last answer exists only behind the real OK, and must be nothing but the words of rsync: a program of the
+    # owner that runs before the transfer can add its own text.
+    ("rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"\d+", rb"3\.2\.7"), RULED % (rb"\d+", rb"3\.2\.8"), {"jammy": ("3.2.7-0ubuntu0.22.04.7", "3.2.8-0ubuntu0.22.04.1"), "noble": ("3.2.7-1ubuntu1.5", "3.2.8-0ubuntu0.24.04.1")}, True),
+    ("rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"\d+", rb"3\.2\.7"), RULED % (rb"\d+", rb"3\.5\.0"), {"bookworm": ("3.2.7-1+deb12u6", "3.5.0+ds1-0+deb12u1")}, True),
+    ("rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"\d+", rb"3\.4\.1"), RULED % (rb"\d+", rb"3\.5\.0"), {"trixie": ("3.4.1+ds1-5+deb13u4", "3.5.0+ds1-0+deb13u1")}, True),
+    ("rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), {"jammy": ("3.2.7-0ubuntu0.22.04.4", "3.2.7-0ubuntu0.22.04.6")}, True),
+    ("rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), {"bookworm": ("3.2.7-1+deb12u4", "3.2.7-1+deb12u5")}, True),
+    ("rsync", "refusal", 4, rb"", REFUSED % rb"1150", REFUSED % rb"11(?:59|68)", {"bookworm": ("3.2.7-1+deb12u4", "3.2.7-1+deb12u5"),
      "jammy": ("3.2.7-0ubuntu0.22.04.4", "3.2.7-0ubuntu0.22.04.6"), "noble": ("3.2.7-1ubuntu1.2", "3.2.7-1ubuntu1.4")}, True),
-    ("rsync", "refusal", None, rb"", rb"at main\.c\(11(?:50|59)\) \[Receiver=3\.2\.7\]", rb"at main\.c\(1168\) \[Receiver=3\.2\.7\]", {"jammy": ("3.2.7-0ubuntu0.22.04.6", "3.2.7-0ubuntu0.22.04.7"), "noble": ("3.2.7-1ubuntu1.4", "3.2.7-1ubuntu1.5")}, True),
+    ("rsync", "refusal", 4, rb"", REFUSED % rb"11(?:50|59)", REFUSED % rb"1168", {"jammy": ("3.2.7-0ubuntu0.22.04.6", "3.2.7-0ubuntu0.22.04.7"), "noble": ("3.2.7-1ubuntu1.4", "3.2.7-1ubuntu1.5")}, True),
 ]
 
 
