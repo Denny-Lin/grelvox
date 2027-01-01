@@ -13,6 +13,7 @@ import os
 import re
 import socket
 import ssl
+import string
 import struct
 import sys
 import time
@@ -25,7 +26,7 @@ NTLM = b"NTLMSSP\0" + struct.pack("<II", 1, 0xE2088297) + bytes(16) + bytes([10,
 # everybody knows; a printer may print what comes to port 9100; the filter for spam may learn from the mail;
 # a forbidden page looks like a failed login to fail2ban; rsync names a line of its source code only when it refuses to let us write.
 SLOW = {(22, "key exchange"), (88, "error"), (161, "sysdescr"), (9100, "http /metrics"), (783, "headers"), (873, "refusal"), (873, "rule"), (80, "http /lab.phps"), (8080, "http /lab.phps"),
-        (80, "heads"), (8080, "heads"), (3128, "transfer"), (3128, "gopher"), (3128, "http /squid-internal-static/icons/SN.png"), (445, "comment")}
+        (3128, "transfer"), (3128, "gopher"), (3128, "http /squid-internal-static/icons/SN.png"), (445, "comment")}
 
 
 def smb(command, number, body, session=0, tree=0):
@@ -200,6 +201,16 @@ def padded(number, before, wish=True):
 PADDING = ("padding", ["tls", dns(b"version.bind", True) + padded(0x1235, 0, False) + padded(0x1236, 99) + padded(0x1237, 100)])
 
 
+def crowded(number, before, broken):
+    """Asks for localhost with many empty options, and with one at the end that only servers send. Unbound refuses that one where it reads it."""
+    options = b"\xfd\xe9\0\0" * before + (b"\0\x0b\0\2\0\0" if broken else b"")
+    data = struct.pack(">HHHHHH", number, 0x100, 1, 0, 0, 1) + b"\x09localhost\0\0\1\0\1" + b"\0\0\x29\x04\xd0\0\0\0\0" + struct.pack(">H", len(options)) + options
+    return struct.pack(">H", len(data)) + data
+
+
+CROWD = ("crowd", [crowded(0x1235, 101, False), "again", crowded(0x1236, 99, True), "again", crowded(0x1237, 100, True)])
+
+
 def nrpe():
     """Asks for the version, which NRPE tells every address that may ask."""
     body = lambda crc: struct.pack(">HHIH", 2, 1, crc, 0) + b"_NRPE_CHECK".ljust(1024, b"\0") + b"\0\0"
@@ -234,15 +245,18 @@ def line(first, *heads):
 # Apache itself answers OPTIONS for any name; PHP inside it says that the file is not there. With Max-Forwards PHP-FPM is not asked.
 # Before 2.4.28 the answer could hold a piece of memory (CVE-2017-9798), so it is asked only where a newer version shows.
 ALLOWED = ("allowed", [line(b"OPTIONS /lab-not-there HTTP/1.1", b"Max-Forwards: 0"), "again", line(b"OPTIONS /lab-not-there.phar HTTP/1.1", b"Max-Forwards: 0")])
-# Two requests of the same size: few long lines, then a thousand short ones. For Squid a name that cannot exist.
-HEADS = ("heads", [line(b"GET / HTTP/1.1", *[b"a: " + b"b" * 995] * 4), "again", line(b"GET / HTTP/1.1", *[b"a:"] * 1000)])
+# A fixed nginx writes one line about a bad request for it, which is far from what a guard blocks.
+# Two requests of the same size: few long lines, then a thousand short ones. Each has its own name, for a program in front
+# can make one line of many with the same name. "TE" has a meaning. For Squid a name that cannot exist.
+NAMES = [a + b for a in string.ascii_lowercase + string.digits for b in string.ascii_lowercase + string.digits if a + b != "te"][:1000]
+HEADS = ("heads", [line(b"GET / HTTP/1.1", *[b"a: " + b"b" * 1745] * 4), "again", line(b"GET / HTTP/1.1", *[n.encode() + b": 1" for n in NAMES])])
 # Three pairs for Tomcat: a body in pieces with HTTP/1.0, HEAD without a version of HTTP, and a part of a page for HEAD.
 TOMCAT = [("chunked", [line(b"GET /lab-not-there HTTP/1.1", b"Transfer-Encoding: chunked") + b"0\r\n\r\n", "again", line(b"GET /lab-not-there HTTP/1.0", b"Transfer-Encoding: chunked") + b"0\r\n\r\n"]),
           ("short", [b"GET /lab-not-there\r\n", "again", b"HEAD /lab-not-there\r\n"]), ("range", [line(b"HEAD / HTTP/1.1"), "again", line(b"HEAD / HTTP/1.1", b"Range: bytes=0-0")])]
 VARNISH = [("two hosts", [b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\nHost: lab.invalid\r\n\r\n", b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\n\r\n"]),
            ("no host", [line(b"GET http://lab.invalid/lab-not-there HTTP/1.1"), "again", line(b"GET http:///lab-not-there HTTP/1.1")])]
 # Asked only when an earlier answer at the same port shows that the program is there. A web server before Tomcat would write these down as bad.
-ONLY = {"padding": rb"unbound \d", "allowed": rb"\AHTTP/1\.1 (?:(?!\r?\n\r?\n).)*?\nServer: Apache/2\.4\.(?:2[89]|[3-9]\d|\d{3})\b", "literal": rb"Exim", "chunk": rb"Postfix", **dict.fromkeys((n for n, _ in TOMCAT), rb"(?is)\A(?!.*\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"), **dict.fromkeys((n for n, _ in VARNISH), rb"\(Varnish/|\nX-Varnish:"),
+ONLY = {"padding": rb"unbound \d", "crowd": rb"unbound 1\.13\.1", "heads": rb"\AHTTP/1\.1 (?:(?!\r?\n\r?\n).)*?\nServer: nginx", "allowed": rb"\AHTTP/1\.1 (?:(?!\r?\n\r?\n).)*?\nServer: Apache/2\.4\.(?:2[89]|[3-9]\d|\d{3})\b", "literal": rb"Exim", "chunk": rb"Postfix", **dict.fromkeys((n for n, _ in TOMCAT), rb"(?is)\A(?!.*\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"), **dict.fromkeys((n for n, _ in VARNISH), rb"\(Varnish/|\nX-Varnish:"),
         "http /js/tmpl/connection.ejs": rb"RabbitMQ", "http /js/tmpl/overview.ejs": rb"RabbitMQ"}
 MORE = {80: [ALLOWED, HEADS, *TOMCAT, *VARNISH], 8080: [ALLOWED, HEADS, *TOMCAT], 6081: VARNISH,
         3128: [("transfer", [line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: lab"), "again", line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: identity")]),
@@ -255,6 +269,8 @@ def http(path):
 
 SAFE_WEB = [("http " + p.decode(), ["tls", http(p)]) for p in (b"/", b"/lab-not-there", b"/icons/README.html", b"/icons/ubuntu-logo.png", b"/icons/openlogo-75.png")]
 IMAP = [None, b"a CAPABILITY\r\n", b"b ID NIL\r\n", b"d NOOP ((a))\r\n", b"e NOOP " + b"(" * 300 + b"\r\n", b"c LOGOUT\r\n"]
+# The administration of Kerberos: a call that does nothing (number 0), in the old way to sign in and with nothing in it. One without the fix writes a line to its log.
+FLAVOUR = bytes.fromhex("80000028 11111111 00000000 00000002 00000840 00000002 00000000 000493e1 00000000 00000000 00000000".replace(" ", ""))
 # port: [(name of the question, what to send in turn; None waits for the other side first)]
 TCP = {
     21: [("banner", [None, b"SYST\r\n", b"FEAT\r\n", b"HELP\r\n", b"QUIT\r\n"]), ("quoted", [None, b"NOOP\r\n", b'"NOOP"\r\n', b"QUIT\r\n"])], 2121: [("banner", [None, b"SYST\r\n", b"FEAT\r\n", b"HELP\r\n", b"QUIT\r\n"])],
@@ -262,7 +278,7 @@ TCP = {
     23: [("banner", [None, b"\xff\xfc\x18\xff\xfc\x20\xff\xfc\x23\xff\xfc\x27\xff\xfc\x1f\xff\xfc\x21\xff\xfc\x22\xff\xfc\x01\xff\xfd\x03"])],
     25: [("ehlo", [None, b"EHLO lab.test\r\n", b"HELP\r\n", b"QUIT\r\n"]), ("literal", [None, b"EHLO [300.1.1.1]\r\n", b"EHLO [010.1.1.1]\r\n", b"QUIT\r\n"]), ("chunk", [None, b"EHLO lab.test\r\n", b"BDAT 0 LAST\r\n", b"BDAT 20000000 LAST\r\n"]),
          *LIBRARY(None, b"EHLO lab.test\r\n", b"STARTTLS\r\n")],
-    53: [("version", [dns(b"version.bind", True)]), ("authors", [dns(b"authors.bind", True)]), ("class", [dns(b"localhost", True, b"\0\1\0\xfe")]), ("any", [dns(b"localhost", True, b"\0\xff\0\1")]), *ODD], 5301: [("version", [dns(b"version.bind", True)])], 5302: [("version", [dns(b"version.bind", True)])],
+    53: [("version", [dns(b"version.bind", True)]), ("authors", [dns(b"authors.bind", True)]), ("class", [dns(b"localhost", True, b"\0\1\0\xfe")]), ("any", [dns(b"localhost", True, b"\0\xff\0\1")]), *ODD, CROWD], 5301: [("version", [dns(b"version.bind", True)]), CROWD], 5302: [("version", [dns(b"version.bind", True)])],
     853: [("version", ["tls", dns(b"version.bind", True)]), PADDING],
     110: [("capa", [None, b"CAPA\r\n", b"QUIT\r\n"])], 143: [("capability", IMAP)],
     119: [("banner", [None, b"CAPABILITIES\r\n", b"QUIT\r\n"])],
@@ -274,7 +290,7 @@ TCP = {
     3493: [("ver", [b"VER\n", b"LOGOUT\n"])], 3690: [("greeting", [None])],
     4222: [("info", [None])], 4730: [("version", [b"version\n"])], 4949: [("version", [None, b"version\n", b"quit\n"])],
     5222: [("stream", [b"<?xml version='1.0'?><stream:stream to='lab.test' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' version='1.0'>"])],
-    5432: [("startup", [POSTGRES])], 5666: [("version", ["anonymous tls", nrpe()])], 3551: [("status", [b"\x00\x06status"])], 9418: [("error", [b"002agit-upload-pack /\0host=lab\0\0version=2\0"])],
+    5432: [("startup", [POSTGRES])], 749: [("flavour", [FLAVOUR])], 5666: [("version", ["anonymous tls", nrpe()])], 3551: [("status", [b"\x00\x06status"])], 9418: [("error", [b"002agit-upload-pack /\0host=lab\0\0version=2\0"])],
     64738: [("version", ["tls", None])], 5672: [("header", [b"AMQP\x00\x00\x09\x01"])], 5901: [("security", [None, b"RFB 003.008\n"])],
     5070: [("options", [b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/TCP lab;branch=z9hG4bK1\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nMax-Forwards: 5\r\nContent-Length: 0\r\n\r\n"])],
     6379: [("info", [b"INFO server\r\n", b"QUIT\r\n"])], 6432: [("startup", [POSTGRES])], 6600: [("banner", [None])],
