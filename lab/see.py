@@ -179,7 +179,7 @@ def judge(patches, system, source, version, *others):
         same = [v for v in about["versions"] if upstream(v) in others or starts(upstream(v), version)]
     if not same:
         return dict(result, unknown=True)
-    result["group"] = sorted(same)
+    result["group"] = sorted({version, *others, *same})  # only to check the answer later
     for cve, fix in about["fixed"].items():
         missing = [older(v, fix) for v in same]
         if all(missing):
