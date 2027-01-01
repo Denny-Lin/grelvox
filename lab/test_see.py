@@ -3,16 +3,23 @@
   python3 lab/test_see.py PATCHES
 """
 import base64
+import datetime
+import email.utils
+import io
 import json
 import re
 import socket
 import struct
 import sys
 import threading
+import time
+import types
+import urllib.error
 from email.utils import formatdate
 
+import patches as data
 import see
-from ask import PADDING, RULE, SHARES, SLOW, TCP, needed, open_new, read_here, tcp, write_here
+from ask import CROWD, FLAVOUR, HEADS, PADDING, RULE, SHARES, SLOW, TCP, needed, open_new, read_here, tcp, write_here
 
 HTTP = b"HTTP/1.1 200 OK\r\n"
 UBUNTU, DEBIAN12, DEBIAN13 = (b"SSH-2.0-OpenSSH_%s\r\n" % v for v in (b"8.9p1 Ubuntu-3ubuntu0.1", b"9.2p1 Debian-2+deb12u3", b"10.0p2 Debian-7"))
@@ -82,8 +89,8 @@ def special(patches):
     ssh = (22, "banner", UBUNTU)
     php = lambda first, second: ("a", 80, "php8.1") in ask(patches, ssh, (80, "http /lab.phps", first), (80, "http /lab-not-there", second))  # noqa: E731
     cache = patches["jammy"]["mosquitto"]
-    newest = max(cache["times"][v] for v in cache["fixed"].values() if v in cache["times"])
-    first = min(cache["times"].values())
+    newest = max(cache["made"][v] for v in cache["fixed"].values() if v in cache["made"])
+    first = min(cache["made"].values())
     running = (b"\x20\2\0\0", b"\x90\3\0\1\0\x30\x31\0\x13$SYS/broker/versionmosquitto version 2.0.11"), (b"\x20\2\0\0", b"\x90\3\0\1\0\x30\x20\0\x12$SYS/broker/uptime100 seconds")
     uptime = lambda now, *more: ask(patches, *more, (1883, "version", *running[0]), (1883, "uptime", *running[1]), time=now)["a", 1883, "mosquitto"]  # noqa: E731
     quoted = b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\n\r\nSTAT uptime 90000000\r\nuptime: 90000000\nLinux a 5.15.0-91-generic #101-Ubuntu SMP\nLinux a 6.1.0-25-amd64 #1 SMP Debian 6.1.106-3 (2024-08-26)\n"
@@ -122,15 +129,19 @@ def marks(patches):
     def group(system, source, port, question, *parts, more=(), closed=None):
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": q, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in ((22, "banner", ssh[system]), *more, (port, question, *parts))]
         raw[-1].update({} if closed is None else {"closed": closed})
-        said = see.read(raw, patches).get(("a", 0 if source == "openssl" else 5672 if port == 15672 else port, source))
-        return said and {"likely": len(said["likely"]), "mark": said.get("how") == "mark", "weak": "weak" in said, "open": len(said["open"]), "group": said.get("group")}
+        said = see.read(raw, patches).get(("a", 0 if source == "openssl" else {15672: 5672, 749: 88}.get(port, port), source))
+        return said and {"likely": len(said["likely"]), "mark": said.get("how") == "mark", "weak": "weak" in said, "only": said.get("weak"), "open": len(said["open"]), "group": said.get("group")}
 
     web = lambda status, server, more=b"": b"HTTP/1.1 %s x\r\nServer: %s\r\n%s\r\nbody" % (status, server, more)  # noqa: E731
     dns = lambda code: b"\0\x0c\x12\x34\x81" + bytes([code])  # noqa: E731
     named = [(53, "authors", b"\0\x30\x12\x34\x85\0\0\1\0\1\0\0\0\0\7authors\4bind\0\0\x10\0\3\xc0\x0c\0\x10\0\3\0\0\0\0\0\x0a\x09Evan Hunt")]  # hides its version
     exim = lambda first, second: group("jammy", "exim4", 25, "literal", b"220 a ESMTP Exim 4.95 Ubuntu Mon\r\n", first, second, b"221 a\r\n")  # noqa: E731
     nginx = lambda first, second: group("jammy", "nginx", 80, "heads", first, second, more=[(80, "http /", web(b"200", b"nginx/1.18.0 (Ubuntu)"))])  # noqa: E731
+    lines = [x.split(b": ") for x in HEADS[1][2].split(b"\r\n")[4:-2]]
+    kerberos = lambda why, system="noble": group(system, "krb5", 749, "flavour", bytes.fromhex("80000014 11111111 00000001 00000001 00000001 000000".replace(" ", "")) + why, more=[(88, "service", b"\0\0\0q~o0m\xab\r\x1b\x0bPROCESS_TGS")])  # noqa: E731
     fine, bad = web(b"200", b"nginx/1.18.0 (Ubuntu)"), web(b"400", b"nginx/1.18.0 (Ubuntu)")
+    page_400 = (b"HTTP/1.1 400 Bad Request\r\nServer: nginx\r\nDate: Fri, 01 Jan 2027 13:22:56 GMT\r\nContent-Type: text/html\r\nContent-Length: 226\r\nConnection: close\r\n\r\n<html>\r\n"
+                b"<head><title>400 Request Header Or Cookie Too Large</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<center>Request Header Or Cookie Too Large</center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n")
     squid = lambda first, second: group("jammy", "squid", 3128, "transfer", first, second, more=[(3128, "http /", web(b"400", b"squid/5.9", b"X-Squid-Error: ERR_INVALID_URL 0\r\n"))])  # noqa: E731
     refused, denied = (web(c, b"squid/5.9", b"X-Squid-Error: %s 0\r\n" % e) for c, e in ((b"501", b"ERR_UNSUP_REQ"), (b"403", b"ERR_ACCESS_DENIED")))
     postfix = lambda size, last, closed=False: group("trixie", "postfix", 25, "chunk", b"220 a ESMTP Postfix (Debian)\r\n", b"250-a\r\n250-SIZE %s\r\n250 CHUNKING\r\n" % size, b"503 5.5.1 Error: need RCPT command\r\n", last, closed=closed)  # noqa: E731
@@ -147,6 +158,9 @@ def marks(patches):
         struct.pack(">H", number) + flags + bytes.fromhex("0001000100000001096c6f63616c686f73740000010001c00c00010001") + struct.pack(">IH", life, 4) + b"\x7f\0\0\1\0\0\x29" + struct.pack(">HIH", size, 0, len(options)) + options)
     short, even = local, lambda number, **other: local(number, b"\0\x0c\1\x9a" + bytes(410), **other)  # without and with an even length, as in the real answers
     named_ = lambda version: b"\0\x3a\x12\x34\x85\0\0\1\0\1\0\0\0\0\x07version\x04bind\0\0\x10\0\3\xc0\x0c\0\x10\0\3\0\0\0\0\0\x0f\x0eunbound " + version  # noqa: E731
+    unbound_yes = lambda n: bytes.fromhex("003612%02x8580000100010000000109" % n) + b"localhost" + bytes.fromhex("0000010001c00c0001000100002a3000047f00000100002904d0000000000000")  # noqa: E731
+    unbound_no = lambda n: bytes.fromhex("002612%02x8181000100000000000109" % n) + b"localhost" + bytes.fromhex("000001000100002904d0000000000000")  # noqa: E731
+    crowd = lambda last, first=unbound_yes(0x35), second=unbound_no(0x36): group("jammy", "unbound", 53, "crowd", first, second, last, more=[(53, "version", named_(b"1.13.1"))])  # noqa: E731
     unbound = lambda last, system="noble", version=b"1.19.2", none=short(0x1235), first=even(0x1236), now=None, named=None: group(system, "unbound", 853, "padding", b"certificate", (named or named_(now or version)) + none + first + last, more=[(853, "version", b"certificate", named_(version))])  # noqa: E731
     packages = lambda *args: (unbound(*args) or {}).get("group")  # noqa: E731
     noble, trixie = (sorted({*patches[r]["unbound"]["versions"], *patches[r]["unbound"].get("past", [])}) for r in ("noble", "trixie"))
@@ -214,9 +228,14 @@ def marks(patches):
         "questions for SIP": needed(5070, "options", []), "no library question for Dovecot": not any(n.startswith("library") for p in (110, 143, 993, 995) for n, _ in TCP[p]),
         "PHP inside Apache": php(b"200 OK", b"404 Not Found"), "PHP-FPM behind Apache": php(b"200 OK", b"200 OK", b""), "Apache without PHP": not php(b"200 OK", b"200 OK"),
         "Apache that passes all on": not php(b"200 OK", b"200 OK", b"", b""), "Apache that refuses OPTIONS": not php(b"405 No", b"404 Not Found"), "another server and OPTIONS": not php(b"200 OK", b"404 Not Found", server=b"nginx"),
+        "the lines for nginx": len(lines) == 1000 == len({n.lower() for n, _ in lines}) and b"te" not in dict(lines) and abs(len(HEADS[1][0]) - len(HEADS[1][2])) < 20,
+        "the lines only for nginx": [needed(80, "heads", [{"port": 80, "answers": [base64.b64encode(web(b"200", s)).decode()]}]) for s in (b"nginx", b"nginx/1.18.0 (Ubuntu)", b"Apache\r\n\r\nServer: nginx")] == [True, True, False],
+        "Kerberos before": is_(kerberos(b"\1"), {"mark": True}) and kerberos(b"\1")["likely"] > 15, "Kerberos after": is_(kerberos(b"\2"), {"mark": True}) and kerberos(b"\2")["likely"] == 0, "Kerberos and another refusal": not any(kerberos(x)["mark"] for x in (b"\5", b"", b"\1\0")),
+        "Kerberos of a release without the fix": is_(kerberos(b"\1", "bookworm"), {"mark": False}),
         "Kerberos of MIT": bool(group("trixie", "krb5", 88, "service", b"\0\0\0q~o0m\xab\r\x1b\x0bPROCESS_TGS")), "another Kerberos": group("trixie", "krb5", 88, "service", b"\0\0\0q~o0m\xab\r\x1b\x0bNo PA-DATA") is None,
         "Exim before": is_(exim(no, yes), {"mark": True}) and exim(no, yes)["likely"] > 0, "Exim after": is_(exim(no, no), {"mark": True}), "Exim that takes everything": is_(exim(yes, yes), unsure),
-        "nginx before": is_(nginx(fine, fine), {"mark": False, "weak": True, "open": 0}), "nginx with small buffers": is_(nginx(bad, bad), {"mark": False, "weak": False}),
+        "nginx before only helps the guess": is_(nginx(fine, fine), {"mark": False, "weak": True, "open": 0, "likely": 0}), "nginx after only helps the guess": is_(nginx(fine, page_400), {"mark": False, "weak": True}) and "1.18.0-6ubuntu14.15" in nginx(fine, page_400)["only"] and "1.18.0-6ubuntu14.12" not in nginx(fine, page_400)["only"] and "1.18.0-6ubuntu14.12" in nginx(fine, fine)["only"] and "1.18.0-6ubuntu14.15" not in nginx(fine, fine)["only"], "a program behind nginx refuses": is_(nginx(fine, bad), {"mark": False, "weak": False}),
+        "nginx behind a cache": is_(nginx(fine.replace(b"\r\nServer", b"\r\nAge: 5\r\nServer"), fine), {"mark": False, "weak": False}), "nginx with small buffers": is_(nginx(bad, bad), {"mark": False, "weak": False}),
         "another server before nginx": is_(nginx(fine, web(b"400", b"cloud")), {"weak": False}),
         "Squid before": is_(squid(refused, denied), {"mark": True}), "Squid after": is_(squid(refused, refused), {"mark": True}), "Squid without the control": is_(squid(denied, denied), unsure),
         "Postfix before only helps the guess": is_(postfix(b"10240000", b""), {"mark": False, "weak": True}), "Postfix that hung up": is_(postfix(b"10240000", b"", True), {"weak": False}), "Postfix for big mails": is_(postfix(b"90240000", b""), {"weak": False}),
@@ -233,6 +252,7 @@ def marks(patches):
         "Tomcat and a short question": tomcat("short", page % b"404", page % b"404")["likely"] > tomcat("short", page % b"404", page % b"400")["likely"], "Tomcat with a broken control": is_(tomcat("short", page % b"400", page % b"400"), {"mark": False}),
         "Tomcat with a broken control for a part": is_(tomcat("range", b"HTTP/1.1 200 \r\n\r\n", b"HTTP/1.1 206 \r\n\r\n"), {"mark": False}), "Tomcat that refuses all": is_(tomcat("chunked", status(b"400"), status(b"404")), {"mark": False}), "Tomcat and a short question with a broken control": is_(tomcat("short", page % b"400", page % b"404"), {"mark": False}), "Tomcat's page through a cache, with a short page that says the version": is_(footer(b"X-Cache: MISS\r\n", (8080, "short", b"<!doctype html><title>HTTP Status 404</title><h3>Apache Tomcat/10.1.34 (Debian)</h3>", b"")), {"likely": 0, "open": 0}), "Tomcat and a part": is_(tomcat("range", b"HTTP/1.1 200 \r\nAccept-Ranges: bytes\r\n\r\n", b"HTTP/1.1 206 \r\n\r\n"), {"mark": True}), "Tomcat from elsewhere": tomcat("chunked", status(b"404"), status(b"404"), first=b"HTTP/1.1 200 \r\n\r\n<title>Apache Tomcat</title>") is None,
         "Tomcat behind a cache": tomcat("chunked", status(b"404"), status(b"404"), first=home.replace(b"200 \r\n", b"200 \r\nVia: 1.1 a (Varnish/7.1)\r\n")) is None,
+        "one Tomcat at its own port and behind Varnish": [port for _, port, source in ask(patches, (22, "banner", DEBIAN12), (8080, "short", page % b"404", b""), *[(port, "http /lab-not-there", b"HTTP/1.1 404 \r\n" + head + b"\r\n<html><body><h3>Apache Tomcat/10.1.34 (Debian)</h3></body></html>") for port, head in ((8080, b""), (6081, b"Via: 1.1 a (Varnish/7.1)\r\n"))]) if source == "tomcat10"] == [8080],
         "Tomcat's own page": footer(b"", plain)["likely"] > 0, "Tomcat's page through a silent server": is_(footer(b""), {"likely": 0, "open": 0}) and tomcat("chunked", status(b"404"), status(b"404"), direct=False) is None, "Tomcat's page through Varnish": is_(footer(b"Via: 1.1 a (Varnish/7.1)\r\n", plain), {"likely": 0, "open": 0}), "Tomcat's page through nginx": is_(footer(b"Server: nginx\r\n", plain), {"likely": 0, "open": 0}),
         "RabbitMQ before": rabbit("overview", b"<%= fmt_string(vhosts[i].name) %> <%= vhosts[i].name %>")["likely"] > rabbit("connection", b"<%= connection.peer_cert_issuer %>")["likely"] > 0,
         "RabbitMQ after": is_(rabbit("connection", b"<%= fmt_string(connection.peer_cert_issuer) %>"), {"mark": True, "likely": 0}), "RabbitMQ with another page": is_(rabbit("overview", b"hello"), {"mark": False}),
@@ -242,6 +262,13 @@ def marks(patches):
         "Unbound of Debian 13 before": packages(even(0x1237), "trixie", b"1.22.0") == ["1.22.0-2", "1.22.0-2+deb13u1", "1.22.0-2+deb13u2"], "Unbound of Debian 13 after": packages(short(0x1237), "trixie", b"1.22.0") == ["1.22.0-2+deb13u3"],
         "Unbound that never does it": is_(unbound(short(0x1237), first=short(0x1236)), {"mark": False}), "a program that always does it": is_(unbound(even(0x1237), none=even(0x1235)), {"mark": False}),
         "Unbound with half an answer": not any(unbound(x)["mark"] for x in (b"", even(0x1237)[:-9], short(0x1237)[:-2], b"x" + even(0x1237), even(0x1237) + b"x", short(0x1237) + b"x", even(0x1237)[:-1] + b"x")), "Unbound of a later version": packages(short(0x1237), "trixie", b"1.26.1") == ["1.26.1-0+deb13u1"],
+        "Unbound before, in a crowd": "1.13.1-1ubuntu5.14" in crowd(unbound_no(0x37))["group"] and "1.13.1-1ubuntu5.15" not in crowd(unbound_no(0x37))["group"], "Unbound after, in a crowd": "1.13.1-1ubuntu5.15" in crowd(unbound_yes(0x37))["group"] and "1.13.1-1ubuntu5.14" not in crowd(unbound_yes(0x37))["group"],
+        "a crowd with half an answer": not any(crowd(*x)["mark"] for x in ((b"",), (unbound_no(0x37)[:-1],), (unbound_no(0x37) + b"x",), (unbound_yes(0x37)[:-1],), (unbound_no(0x37), unbound_no(0x35)), (unbound_no(0x37), unbound_yes(0x35), unbound_yes(0x36)), (unbound_yes(0x36),), (unbound_no(0x36),))),
+        "Kerberos at the fix": all((old in kerberos(b"\1", r)["group"], new in kerberos(b"\1", r)["group"], old in kerberos(b"\2", r)["group"], new in kerberos(b"\2", r)["group"]) == (True, False, False, True)
+                                   for r, old, new in (("jammy", "1.19.2-2ubuntu0.10", "1.19.2-2ubuntu0.12"), ("noble", "1.20.1-6ubuntu2.10", "1.20.1-6ubuntu2.12"), ("trixie", "1.21.3-5+deb13u1", "1.21.3-5+deb13u2"))),
+        "the question for Kerberos does nothing": struct.unpack(">11I", FLAVOUR) == (0x80000028, 0x11111111, 0, 2, 2112, 2, 0, 300001, 0, 0, 0),  # a call of number 0 with nothing in it
+        "the crowd only for one Unbound": [needed(53, "crowd", [{"port": 53, "answers": [base64.b64encode(x).decode()]}]) for x in (b"unbound 1.13.1", b"unbound 1.19.2", b"dnsmasq-2.90")] == [True, False, False],
+        "the question with a crowd": [len(q) for q in CROWD[1][::2]] == [2 + 12 + 15 + 11 + 404, 2 + 12 + 15 + 11 + 396 + 6, 2 + 12 + 15 + 11 + 400 + 6],
         "a filter before Unbound": not any(unbound(even(0x1237, **x), first=even(0x1236, **x), none=short(0x1235, **x))["mark"] for x in ({"size": 4096}, {"flags": b"\x81\x80"}, {"life": 300})),
         "one answer of a filter": not any(unbound(even(0x1237, **x))["mark"] for x in ({"size": 4096}, {"flags": b"\x81\x80"}, {"life": 300})), "Unbound behind other bytes": is_(unbound(even(0x1237), named=b"\0\0" + named_(b"1.19.2")), {"mark": False}),
         "Unbound with the version of another release": not any((unbound(even(0x1237), r, v) or unsure)["mark"] for r, v in (("noble", b"1.22.0"), ("trixie", b"1.19.2"), ("trixie", b"1.26.1"))),
@@ -257,10 +284,147 @@ def marks(patches):
     return sum(not good for good in checks.values())
 
 
+def nonsense(patches):
+    """How many times as long as plain letters the worst beginning of a rule takes that is repeated at every port"""
+    def seconds(word):
+        begun = time.perf_counter()
+        ask(patches, *((port, "http /", HTTP + word * (65000 // len(word))) for port in (21, 25, 53, 80, 3128)))
+        return time.perf_counter() - begun
+
+    words = (b"node_exporter_build_info{", b"mailto:", b"\x07authors\x04bind", b"ProFTPD", b"ESMTP Postfix", b"Content-Type: text/plain", b"\r\n\r\n<!DOCTYPE", b"<h3>Apache Tomcat/1")
+    return max(min(seconds(word) for _ in range(2)) for word in words) / min(seconds(b"x") for _ in range(3))
+
+
+def times(patches):
+    """What the time of the last update tells about a program that hides its version"""
+    about = patches["jammy"]["rsync"]
+    right = {c for c, v in about["fixed"].items() if see.older("3.2.7-0ubuntu0.22.04.4", v)}  # what March 2026 had misses these
+    spring, old = b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.14\r\n", b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10\r\n"
+    hello, mysql = b"@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n", lambda v: b"J\0\0\0\n%s\0" % v  # noqa: E731
+
+    def told(*more, ssh=spring):
+        said = ask(patches, (22, "banner", ssh), (873, "greeting", hello), *more)["a", 873, "rsync"]
+        return {k: said.get(k) for k in ("guess", "guess fixed", "maybe", "likely")}
+
+    kernel = b'HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\n\r\n# HELP go_gc x\nnode_uname_info{domainname="(none)",machine="x86_64",nodename="a",release="5.15.0-91-generic",sysname="Linux",version="#101-Ubuntu SMP Tue"} 1\n'
+    date = b"Last-Modified: " + email.utils.formatdate(max(map(int, patches["jammy"]["apache2"]["dates"])), usegmt=True).encode() + b"\r\n"
+    # Three packages of "app", one made each 100 days; "one" is repaired in the second and "two" in the third. "clock" tells the time.
+    at = lambda *days: {str(n + 1): d * see.DAY for n, d in enumerate(days)}  # noqa: E731
+    small = {"jammy": {"app": {"versions": ["1", "2", "3"], "times": at(100, 200, 300), "fixed": {"one": "2", "two": "3"}}, "clock": {"versions": ["1", "2", "3", "4"], "times": at(100, 150, 250, 303), "fixed": {}}}}
+
+    def infer(clock, esm=(), port=1, days=(100, 200, 300), **more):
+        small["jammy"]["app"]["times"] = at(*days)
+        app = {"kind": "release", "version": "", "group": ["1", "2", "3", *esm], "maybe": {"one", "two"}, **more.pop("app", {})}
+        see.guess(small, "jammy", [(port, "clock", {"kind": "exact", "version": clock, "group": [clock], "maybe": set(), **more}), (2, "app", app)])
+        return app.get("guess"), app.get("guess fixed")
+
+    june = b"Last-Modified: " + email.utils.formatdate(int(next(d for d, v in patches["jammy"]["apache2"]["dates"].items() if v == "2.4.52-1ubuntu4.21")), usegmt=True).encode() + b"\r\n"
+    # The days of a package: of its security update, or from the first day on that some could have it to its point release.
+    made, dsa, point = ((datetime.date(2023, m, 1) - datetime.date(1970, 1, 1)).days * see.DAY for m in (7, 8, 10))
+    lists = {"DSA": "[01 Aug 2023] DSA-1 app\n\t[bookworm] - app 1-1+deb12u1\n[02 Jul 2002] x\n", "DLA": "[02 Jun 2014] x\n",
+             "Chan": "Sat, 01 Oct 2023 - Debian 12.2 released\napp (1-1+deb12u2) bookworm; urgency=medium\nSat, 10 Jun 2023 - Debian 12.0 released\n"}
+
+    def stubbed(name, stub, call):
+        given = getattr(data, name)
+        setattr(data, name, stub)
+        try:
+            return call()
+        except (ValueError, KeyError, TypeError, SystemExit) as error:
+            return type(error)
+        finally:
+            setattr(data, name, given)
+
+    def fetched(*pages):
+        """What load() gives if the site answers with these pages, one after another"""
+        pages = list(pages)
+
+        def site(url):
+            page = pages.pop(0)
+            if isinstance(page, int):
+                raise urllib.error.HTTPError(url, page, "x", {}, None)
+            return io.BytesIO(page)
+        return stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: stubbed("fetch", site, lambda: data.load("x", json.loads)))
+
+    def ubuntu(entries, total, more=None):
+        page = {"entries": [{"pocket": p, "date_published": "1970-01-%02dT00:00:00+00:00" % d, "source_package_version": v} for v, p, d in entries], "total_size": total, **({"next_collection_link": more} if more else {})}
+        return stubbed("load", lambda url, check=bytes: page if url != "more" else dict(page, next_collection_link=None), lambda: data.ubuntu_days("jammy", "app"))
+
+    def debian(**other):
+        given, data.load = data.load, lambda url, check=bytes: check(next(text for name, text in {**lists, **other}.items() if name in url).encode())
+        try:
+            return data.came("bookworm", "app", {"1-1+deb12u1": made, "1-1+deb12u2": made, "1-1+deb12u3": None}, data.debian_days("bookworm"))
+        except ValueError:
+            return None
+        finally:
+            data.load = given
+
+    day, line = see.DAY, {"times": {"1": 9, "2": 20, "3": 30}}
+    checks = {
+        "the time of SSH tells the package of rsync": right and told()["guess"] | told()["likely"] == right and told()["guess fixed"] and not told()["guess fixed"] & right,
+        "an update that came later": told(ssh=old)["guess"] >= told()["guess"],
+        "two programs of one time": told((3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")))["guess"] == told()["guess"],
+        "two exact programs of different times": told((3306, "greeting", mysql(b"8.0.32-0ubuntu0.22.04.2")))["guess"] is None,
+        "a version of the project from another time": told((3128, "http /", b"HTTP/1.1 400 x\r\nServer: squid/5.2\r\n\r\n"))["guess"] is None,
+        "the time stays a guess": told()["guess"] <= told()["maybe"] and not told()["guess"] & told()["likely"],
+        "without SSH one program speaks only for its own port": "guess" not in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
+        "without SSH two programs speak for the computer": "guess" in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (53, "version", b"9.18.39-0ubuntu0.22.04.3-Ubuntu"), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
+        "an old image of PHP does not date its computer": told((8080, "http /", HTTP + b"X-Powered-By: PHP/8.1.2\r\n\r\n"))["guess"] in (None, told()["guess"]),
+        "a kernel that still runs": told(ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n")["guess"] == (told((9100, "http /metrics", kernel), ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n"))["guess"],
+        "PHP from behind another server does not date its computer": all(told((80, "http /", HTTP + more + b"X-Powered-By: PHP/8.1.2-1ubuntu2.18\r\n\r\n"), ssh=old)["guess"] in (None, told(ssh=old)["guess"]) for more in (b"Via: 1.1 a\r\n", b"Age: 5\r\n", b"Server: nginx\r\n", b"server: nginx\r\n", b"Server: Apache\r\nX-Cache-Status: HIT\r\n")),
+        "a key exchange that broke off": ask(patches, (22, "banner", b"SSH-2.0-OpenSSH_9.2p1\r\n"), (22, "key exchange", b"SSH-2.0-OpenSSH_9.2p1\r\n", b"diffie-hellman-group14-sha256"))["a", 22, "openssh"].get("how") is None,
+        "the kernel far down in a long list": [("a", 0, "linux") in ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel.replace(b"\nnode_uname", b"\n" + b"x 1\n" * n + b"node_uname"))) for n in (1, 90000)] == [True, True],
+        "a long answer and a wild number": bool(ask(patches, (22, "banner", spring), (25, "ehlo", b"ESMTP Postfix" * 70000), (1883, "uptime", b"mosquitto version 2.0.11 \0\x12$SYS/broker/uptime" + b"9" * 5000 + b" seconds"))),
+        "without SSH a program from behind another server": ["guess" in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (80, "http /", HTTP + b"Server: Apache\r\n" + more + b"X-Powered-By: PHP/8.1.2-1ubuntu2.23\r\n\r\n"), (873, "greeting", hello)).get(("a", 873, "rsync"), {})
+                                                            for more in (b"", b"Via: 1.1 a\r\n")] == [True, False],
+        "only the beginning of a long answer": [("a", 25, "postfix") in ask(patches, (22, "banner", spring), (25, "ehlo", b"220 a\r\n" + b"x" * n + b"\r\n220 a ESMTP Postfix (Ubuntu)\r\n")) for n in (9, 70000)] == [True, False],
+        "without SSH two programs at one port": ["guess" in ask(patches, (80, "http /", HTTP + b"Server: Apache/2.4.52 (Ubuntu)\r\nX-Powered-By: PHP/8.1.2-1ubuntu2.24\r\n" + june + b"\r\n"), (873, "greeting", hello), *more).get(("a", 873, "rsync"), {})
+                                                 for more in ((), ((22, "banner", b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.15\r\n"),))] == [False, True],
+        "the same at many ports": len(ask(patches, (22, "banner", spring), *[(9000 + n, "http /", HTTP + b"Server: Apache/2.4.52 (Ubuntu)\r\n" + date + b"\r\n") for n in range(60)])) > 60,
+        "a package that is gone from the archive": ask(patches, (22, "banner", b"SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7\r\n"))["a", 22, "openssh"]["open"],
+        "the key exchange and a package that is gone": [["1:9.2p1-2+deb12u" + n in ask(patches, (22, "banner", b"SSH-2.0-OpenSSH_9.2p1\r\n"), (8404, "http /", HTTP + b"\r\n<!DOCTYPE HTML>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.6.12-1+deb12u1, released"),
+                                                                                                      (22, "key exchange", b"SSH-2.0-OpenSSH_9.2p1\r\n", b"diffie-hellman-group14-sha256" + more + b"\0\0\0\x0crsa-sha2-512"))["a", 22, "openssh"]["group"] for n in "17"] for more in (b"", b",kex-strict-s-v00@openssh.com")] == [[True, False], [False, True]],
+        "the next update ends the time": see.line_up(line) == [("1", 9, 20), ("2", 20, 30), ("3", 30, float("inf"))],
+        "a version without a day": see.line_up({"versions": ["1", "2", "3", "4+esm1"], "times": {"1": 9, "3": 30}}) == [("1", 9, 30), ("2", 9, 30), ("3", 30, float("inf"))],
+        "a version that another one overtook": see.line_up({"times": {"1": 9, "2": 30, "3": 20}})[:2] == [("1", 9, 20), ("2", 20, 20)],
+        "an ordinary update does not": see.line_up(dict(line, secure={"2": None, "3": 40})) == [("1", 9, 40), ("2", 20, 40), ("3", 30, float("inf"))],
+        "the slack is a week": see.SLACK == 7 * day,
+        "two packages in the time": infer("1") == ({"one", "two"}, set()) and infer("2") == ({"two"}, set()) and infer("3") == (set(), {"one"}),  # the third came 50 days after it, or 3 days before the next one
+        "a package that came days before the time": infer("4") == (set(), {"one"}),
+        "the day of a file and of a build": infer("2", kind="unsure", how="date", group=["1", "2", "3", "4"]) == infer("2") == infer("2", kind="unsure", how="build", group=["1", "2", "3", "4"]),
+        "a program that is not exact tells no time": infer("2", kind="upstream") == (set(), set()), "one from behind tells no time": infer("2", through=True) == (set(), set()),
+        "what still runs tells only the beginning": infer("2", port=0) == (set(), set()) and infer("4", port=0) == infer("4"),
+        "an answer that a setting can change": infer("2", app={"weak": ["1"]}) == ({"one", "two"}, set()) and infer("2", app={"weak": ["3"]}) == (None, None),
+        "a package that came days after the time": infer("1", days=(100, 155, 300)) == ({"two"}, set()) and infer("1", days=(100, 160, 300)) == ({"one", "two"}, set()),
+        "the days of a package of Debian": debian() == ({"1-1+deb12u1": dsa, "1-1+deb12u2": made}, {"1-1+deb12u1": dsa, "1-1+deb12u2": point}),
+        "a site that fails and then answers": fetched(b"<html>", 503, b'{"a": 1}') == {"a": 1} and fetched(404) is None and fetched(*[b"<html>"] * 4) == SystemExit and fetched(*[500] * 4) == SystemExit,
+        "the days of a package of Ubuntu": ubuntu([("1", "Release", 2), ("2", "Security", 4), ("2", "Updates", 3), ("3", "Proposed", 5)], 4) == {"1": {"Release": 2 * see.DAY - see.DAY}, "2": {"Security": 3 * see.DAY, "Updates": 2 * see.DAY}},
+        "half of the packages of Ubuntu": ubuntu([("1", "Release", 2)], 2) == SystemExit and ubuntu([], 0) == SystemExit and ubuntu([("1", "Release", 2)], 2, "more") == {"1": {"Release": see.DAY}},
+        "a package that only the release had": stubbed("ubuntu_days", lambda *_: {"1": {"Release": 1}, "2": {"Updates": 2}, "3": {"Security": 2 * 10 ** 9}}, lambda: data.came("jammy", "app", {"1": 1, "2": 2, "3": 3}, {}))[1] == {"1": None, "2": None, "3": 2 * 10 ** 9},
+        "a list that broke off": debian(DSA="[01 Aug 2023] DSA-1 app\n") is None and debian(Chan="<html>\n" * 200) is None and debian(DLA="[03 Jun 2014] x\n") is None,
+        "the date of a file that came through a cache": [(ask(patches, (22, "banner", spring), (80, "http /", HTTP + b"Server: Apache\r\n" + more + june + b"\r\n")).get(("a", 80, "apache2")) or {}).get("kind") == "exact" for more in (b"", *[b"%s: x\r\n" % name for name in (b"Via", b"Age", b"X-Cache", b"X-Varnish", b"X-Cache-Status", b"X-Proxy-Cache", b"CF-Cache-Status", b"X-Served-By")])] == [True] + [False] * 8,
+        "a border within a line of a long list": {("a", 9100, "prometheus-node-exporter"), ("a", 0, "linux")} <= set(ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel.replace(b"node_uname", b"x 1\n" * 90000 + b"node_exporter_build_info{branch=\"a\",\r\n800\r\nversion=\"1.3.1\"} 1\nnode_uname")))),
+        "a border within the line of the kernel": ("a", 0, "linux") in ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel.replace(b"node_uname", b"x 1\n" * 2000 + b"node_uname").replace(b"sysname", b"\r\n1f0a\r\nsysname"))),
+        "a long line of a long list": len(see.shorter({"question": "http /metrics", "answers": [base64.b64encode(b"x\nnode_uname_info{a=\"1\"}" + b"node_exporter_build_info{" * 9000).decode()]})["answers"][0]) < 20000,
+        "a page that another server brought": [(bool(re.search(see.PASSED, b"\n" + line + b": x")), bool(re.search(see.OWN, b"\nHTTP/1.1 200 \r\n" + line + b": x\r\n\r\n", re.S))) for line in (b"Date", b"Server", b"Via", b"X-Cache-Status", b"CF-Cache-Status")] == [(False, True)] + [(True, False)] * 4,
+        "a changelog or a page with an excuse": [stubbed("fetch", lambda url: io.BytesIO(page), lambda: stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: data.changelog("x"))) for page in (b"a (1) b\n\n -- c  d\n", b"<html>\n")] == ["a (1) b\n\n -- c  d\n", SystemExit],
+        "a page of Launchpad without the number": ubuntu([("1", "Release", 2)], None) == TypeError,
+        "a cache behind a long head": ("a", 9100, "apache2") in ask(patches, (22, "banner", spring), (9100, "http /metrics", HTTP + b"Server: Apache\r\n" + june + b"X-Long: " + b"a" * 2500 + b"\r\nVia: 1.1 a\r\n\r\n" + b"a" * 5000)) and ask(patches, (22, "banner", spring), (9100, "http /metrics", HTTP + b"Server: Apache\r\n" + june + b"X-Long: " + b"a" * 2500 + b"\r\nVia: 1.1 a\r\n\r\n" + b"a" * 5000))["a", 9100, "apache2"]["kind"] != "exact",
+        "a computer that sends nonsense": nonsense(patches) < 12,
+        "a page with the dates of many files": [("a", 80, "apache2") in ask(patches, (22, "banner", spring), (80, "http /", HTTP + june + b"".join(b"Last-Modified: Thu, 01 Jan 2026 10:00:%02d GMT\r\n" % n for n in range(more)))) for more in (3, 50)] == [True, False],
+        "a build without a revision": ask(patches, (9100, "http /metrics", kernel.replace(b"node_uname", b'node_exporter_build_info{goversion="go1.22.2",revision="",version="1.3.1"} 1\nnode_uname')))["a", 9100, "prometheus-node-exporter"]["version"] == "1.3.1",
+        "the kernel behind another server": [(said["likely"] != set(), said.get("through")) for more in (b"", b"Server: nginx\r\n", b"Via: 1.1 a\r\n") for said in [ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel.replace(HTTP, HTTP + more)))["a", 0, "linux"]]] == [(True, None), (False, True), (False, True)],
+        "what is left of long answers": [sum(map(len, see.shorter({"question": q, "answers": ["A" * 400000] * n})["answers"])) <= 88000 for q, n in (("x", 1), ("x", 7))] == [True, True],
+        "a whole offer": [see.offered(x) for x in (b"mlkem768 rsa-sha2-512", b"diffie-hellman ssh-ed25519", b"rsa-sha2-512 mlkem768", b"mlkem768", b"rsa-sha2-512")] == [True, True, False, False, False],
+        "a package for subscribers": infer("1", esm=["1+esm1"]) == infer("1") and infer("1", esm=["2+esm1"]) == ({"two"}, set()),
+    }
+    for name, good in checks.items():
+        print("ok   " if good else "WRONG", name)
+    return sum(not good for good in checks.values())
+
+
 def main():
     patches = json.load(open(sys.argv[1]))
     stamp, version = max((int(d), v) for d, v in patches["jammy"]["apache2"]["dates"].items())
-    import email.utils
     date = b"Last-Modified: " + email.utils.formatdate(stamp, usegmt=True).encode() + b"\r\n"
     both = b"Last-Modified: Fri, 04 Oct 2024 15:21:08 GMT\r\n"  # the packages of Debian 11 and of Debian 12 have this date
     good = [  # answers by port, port and source that must be exact
@@ -302,7 +466,7 @@ def main():
         ({22: UBUNTU, 873: b"@RSYNCD: 32.0 sha512\n"}, 873, "rsync", True),  # an update of 3.2.7 brought it to some releases
         ({22: UBUNTU, 80: http(b"nginx")}, 80, "nginx", True), ({22: UBUNTU, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "nginx", False),
     ]
-    wrong = special(patches) + marks(patches)
+    wrong = special(patches) + marks(patches) + times(patches)
     for answers, port, source, known in hidden:
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]
         said = see.read(raw, patches).get(("a", port, source))

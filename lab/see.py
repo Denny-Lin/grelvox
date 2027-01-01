@@ -37,10 +37,10 @@ RULES = [
     (None, rb"Server: Icecast ([\d.]+)", "icecast2"), (None, rb"(?i)(?:Server: |Via: [\d.]+ \S+ \()squid/([\d.]+)", "squid"), (None, rb"\(Varnish/([\d.]+)\)", "varnish"),
     (None, rb"HAProxy version ([\w.+~-]+)", "haproxy"), (None, rb"tinyproxy/([\d.]+)", "tinyproxy"), (None, rb"Privoxy[ /]([\d.]+)", "privoxy"),
     (None, rb"MiniDLNA/([\d.]+)", "minidlna"), (None, rb"X-Influxdb-Version: ([\d.]+)", "influxdb"), (None, rb'"etcdserver":"([\d.]+)"', "etcd"),
-    (None, rb'node_exporter_build_info\{[^}]*revision="([\w.+~-]+)"', "prometheus-node-exporter"), ({9090}, rb'\r\n\r\n\{"version":"[^"]*","revision":"([\w.+~]+-[\w.+~-]+)"', "prometheus"),
+    (None, rb'node_exporter_build_info\{(?:[^}]{0,300}?,)?revision="([\w.+~-]+)"', "prometheus-node-exporter"), ({9090}, rb'\r\n\r\n\{"version":"[^"]*","revision":"([\w.+~]+-[\w.+~-]+)"', "prometheus"),
     ({9090}, rb'\r\n\r\n\{"version":"([\d.]+)', "prometheus"), ({161}, rb"\x8fed\x02\0\x04.(\d+\.\d+(?:\.\d+?)*?)(?:\.pre\d)?0.\x06", "net-snmp"), ({5666}, rb"NRPE v([\d.]+)", "nagios-nrpe"),
     ({783}, rb"SpamAssassin ([\d.]+)", "spamassassin"), ({3551}, rb"VERSION  : ([\d.]+)", "apcupsd"),
-    (None, rb'node_exporter_build_info\{[^}]*version="([\w.+~-]+)"', "prometheus-node-exporter"), (None, rb"Transmission ([\d.]+)", "transmission"),
+    (None, rb'node_exporter_build_info\{(?:[^}]{0,300}?,)?version="([\w.+~-]+)"', "prometheus-node-exporter"), (None, rb"Transmission ([\d.]+)", "transmission"),
     ({21, 2121}, rb"\(vsFTPd ([\d.]+)\)", "vsftpd"), ({21, 2121}, rb"ProFTPD ([\d.]+\w*)", "proftpd-dfsg"),
     ({25}, rb"ESMTP Exim ([\d.]+)", "exim4"), ({25}, rb"Postfix ([\d.]+)", "postfix"), ({119}, rb"INN ([\d.]+)", "inn2"),
     ({389}, rb"OpenLDAP ([\d.]+)", "openldap"), ({873}, rb"@RSYNCD: ([\d.]+)", "?rsync protocol"),
@@ -59,16 +59,17 @@ MUMBLE = rb"\0([\x01-\x09])([\0-\x63])(.)lab12345"  # 1.5.517 does not fit into 
 # Programs that show what they are and not their version: (ports or None, pattern, source, at least, below).
 # The limits are upstream versions, seen in the answers of the known computers; None is no limit.
 NTLM = rb"NTLMSSP\0\x02.{39}\x06\x01\0{5}\x0f"
-CACHE = rb"(?i)\n(?:Via|Age|X-Varnish|X-Cache):"
-PASSED = rb"(?i)\n(?:Server|Via|Age|X-Varnish|X-Cache):"  # Tomcat sends none of these, so another server stands before it. Some send nothing either: see direct()
-OWN = rb"(?i)\A\nHTTP/1\.[01] 200 (?=\r)(?:(?!\n(?:[S]erver|Via|Age|X-Varnish|X-Cache):|\r\n\r\n).)*\r\n\r\n"  # a page that no other server brought; "Server" as one word would look at the head only
+FRONT = rb"Via|Age|X-Varnish|X-Cache(?:-[\w-]+)?|X-Proxy-Cache|CF-Cache-Status|X-Served-By"  # what a server in front adds
+CACHE = rb"(?i)\n(?:" + FRONT + rb"):"
+PASSED = rb"(?i)\n(?:Server|" + FRONT + rb"):"  # Tomcat sends none of these, so another server stands before it. Some send nothing either: see direct()
+OWN = rb"(?i)\A\nHTTP/1\.[01] 200 (?=\r)(?:(?!\n(?:[S]erver|" + FRONT + rb"):|\r\n\r\n).)*\r\n\r\n"  # a page that no other server brought; "Server" as one word would look at the head only
 HINTS = [
     ({445}, NTLM + rb".*\x04\0\x02\0\0\0\x03\0", "samba", None, "4.15.13"), ({445}, NTLM + rb".*\x04\0\0\0\x03\0", "samba", "4.15.6", None), ({445}, NTLM, "samba", None, None), ({143, 110}, rb"Dovecot", "dovecot", None, None),
-    ({25}, rb"ESMTP Postfix.*\n502 5\.5\.2", "postfix", None, "3.7"), ({25}, rb"ESMTP Postfix.*\n500 5\.5\.2", "postfix", "3.7", "3.9"), ({25}, rb"ESMTP Postfix", "postfix", None, None),
-    ({21, 2121}, rb"ProFTPD.* CSID\r", "proftpd-dfsg", "1.3.8", None), ({21, 2121}, rb"ProFTPD.*211 End", "proftpd-dfsg", None, "1.3.8"), ({21, 2121}, rb"ProFTPD", "proftpd-dfsg", None, None),
+    ({25}, rb"ESMTP Postfix.{0,2000}\n502 5\.5\.2", "postfix", None, "3.7"), ({25}, rb"ESMTP Postfix.{0,2000}\n500 5\.5\.2", "postfix", "3.7", "3.9"), ({25}, rb"ESMTP Postfix", "postfix", None, None),
+    ({21, 2121}, rb"ProFTPD.{0,2000} CSID\r", "proftpd-dfsg", "1.3.8", None), ({21, 2121}, rb"ProFTPD.{0,2000}211 End", "proftpd-dfsg", None, "1.3.8"), ({21, 2121}, rb"ProFTPD", "proftpd-dfsg", None, None),
     ({21, 2121}, rb"Pure-FTPd", "pure-ftpd", None, None), ({873}, rb"@RSYNCD: 32", "rsync", "3.2.7", None), ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"), ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"), ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
-    ({53, 5301, 5302}, rb"authors\x04bind.*(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
+    ({53, 5301, 5302}, rb"authors\x04bind.{0,4000}(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
     (None, rb"Server: nginx\r", "nginx", None, None), (None, rb"Server: Apache\r", "apache2", None, None), (None, rb"Server: Transmission\r", "transmission", None, None),
     (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat10/tomcat-users\.xml</code>", "tomcat10", None, None), (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat9/tomcat-users\.xml</code>", "tomcat9", None, None),
     ({5222}, rb"This server does not serve ", "prosody", None, None),
@@ -79,8 +80,8 @@ HINTS = [
 
 # A page can quote anything, so only the head of a web answer counts, except in these pages that the programs make themselves.
 PAGES = {
-    "haproxy": rb"\r\n\r\n(?:[0-9a-fA-F]+\r\n)?<!DOCTYPE[^>]*>\s*<html><head><title>Statistics Report for HAProxy(?: on [^<]{1,80})?</title>", "tomcat{0}": rb"<h3>Apache Tomcat/[\d.]+[^<]*</h3></body></html>\s*$",
-    "etcd": rb'\r\n\r\n\{"etcdserver":', "prometheus-node-exporter": rb"Content-Type: text/plain.*\r\n\r\n(?:[0-9a-fA-F]+\r\n)?# HELP ",
+    "haproxy": rb"\r\n\r\n(?:[0-9a-fA-F]+\r\n)?<!DOCTYPE[^>]{0,200}>\s*<html><head><title>Statistics Report for HAProxy(?: on [^<]{1,80})?</title>", "tomcat{0}": rb"<h3>Apache Tomcat/[\d.]{1,40}(?![\d.])[^<]{0,200}</h3></body></html>\s*$",
+    "etcd": rb'\r\n\r\n\{"etcdserver":', "prometheus-node-exporter": rb"\A\nHTTP/(?=(?:(?!\r\n\r\n).)*\n(?i:Content-Type): text/plain)(?:(?!\r\n\r\n).)*\r\n\r\n(?:[0-9a-fA-F]+\r\n)?# HELP ",
 }
 
 
@@ -90,7 +91,7 @@ NAMES = ((rb"Ubuntu", "ubuntu"), (rb"Debian", "debian"))
 
 
 # Only programs that count with a clock that nobody can set. Redis and beanstalkd subtract two times of the day.
-UPTIMES = {"mosquitto": rb"\0\x12\$SYS/broker/uptime(\d+) seconds", "haproxy": rb"<b>uptime = </b> (\d+)d (\d+)h(\d+)m(\d+)s"}
+UPTIMES = {"mosquitto": rb"\0\x12\$SYS/broker/uptime(\d{1,12}) seconds", "haproxy": rb"<b>uptime = </b> (\d{1,9})d (\d{1,9})h(\d{1,9})m(\d{1,9})s"}
 # (question, where the kernel stands in the answer): a page can quote the kernel of any computer.
 UNAMES = {"sysdescr": rb"Linux \S+ (\d[^\n]*)", "http /metrics": rb'\nnode_uname_info\{[^\n]*?release="([^"\n]*)",sysname="Linux",version="([^"\n]*)"'}
 DEBIAN_KERNEL = rb"Debian (\d[\w.+~]*-[\w.+~]+) \(\d{4}-"
@@ -171,7 +172,7 @@ def started(answer, text, source, about):
         return None
     parts = [int(x) for x in found.groups()]
     begun = answer["time"] - (parts[0] if len(parts) == 1 else parts[0] * DAY + parts[1] * 3600 + parts[2] * 60 + parts[3])
-    return begun if begun >= min(about.get("times", {}).values(), default=begun + 1) else None  # older than the release: a wrong clock
+    return begun if begun >= min(about.get("made", {}).values(), default=begun + 1) else None  # older than the release: a wrong clock
 
 
 def kernel(answer, text):
@@ -188,45 +189,88 @@ def kernel(answer, text):
 
 
 def line_up(about):
-    """[(version, when it was made, when the next one was made)], oldest first"""
-    times = about.get("times", {})
-    versions = sorted(times, key=functools.cmp_to_key(lambda a, b: -1 if older(a, b) else 1))
-    return [(v, times[v], times[n] if n else float("inf")) for v, n in zip(versions, versions[1:] + [None])]
+    """[(version, when people could get it, when the next one came that is installed by itself)], oldest first"""
+    times, secure = about.get("times", {}), about.get("secure", {})  # Ubuntu installs only security updates by itself
+    names = [v for v in {*times, *about.get("versions", ())} if v in times or "~esm" not in v and "+esm" not in v] if times else []
+    versions = sorted(names, key=functools.cmp_to_key(lambda a, b: -1 if older(a, b) else 1))
+    out, following, came = [], float("inf"), 0
+    soon = float("inf")
+    for v in reversed(versions):  # the lists can name one later than the next one, which took its place before it came
+        soon = min(soon, times.get(v, soon))
+        out.append([v, soon if v in times else None, following])
+        following = min(following, secure.get(v, times.get(v)) or following)
+    for line in out[::-1]:  # one without a day came at the earliest with the one before it
+        came = line[1] = line[1] if line[1] is not None else came
+    return [tuple(line) for line in out[::-1]]
+
+
+SLACK = 7 * DAY  # between two packages, half of it for each. Updates come in parts to some computers, and not every computer asks each day
 
 
 def guess(patches, system, about_host):
-    """Parts the "maybe" of a computer by the time of its last update, which its exact packages tell."""
-    after, before = 0, float("inf")
-    for source, said in about_host:
-        for version, made, following in line_up(patches[system].get(source, {})) if said["kind"] == "exact" else ():
-            if plain(version) == plain(said["version"]):
-                after, before = max(after, made), min(before, following)
-    if not after or after > before + 14 * DAY:  # its packages are from different times
-        after, before = 0, float("inf")
-    for source, said in about_host:
-        about = patches[system].get(source, {})
-        known = [v for v in said.get("group", ()) if v in said.get("weak", said["group"])]  # an answer that a setting can change too
-        same = [v for v, made, following in line_up(about) if v in known and made <= before + 14 * DAY and following + 14 * DAY >= after] if after else known if "weak" in said else []
-        if said["kind"] != "exact" and same:
+    """Parts the "maybe" of a computer by the time of its last update, which its exact packages tell. In public error reports
+    of Ubuntu, 860 such words on a missing fix for 26 computers that were behind: 98 of 100 were true, and one computer had wrong
+    ones. Only two of the 26 were servers, so for servers nothing is proven. None had Debian.
+    It is wrong for a program that was installed or updated alone or held back, and for one in a container or on a computer
+    behind this one: often nothing seen from outside shows that."""
+    spans, plans = {(float("-inf"), float("inf"))}, []  # when the last update can have been
+    for port, source, said in about_host:
+        # Only an exact package tells the time: a program that shows the version of its project can come from a container.
+        exact = said["kind"] == "exact" or "how" in said and said["how"] in ("date", "build")
+        mine = {plain(said["version"])} if exact else {plain(v) for v in said.get("group", ())}
+        line = [(v, made - SLACK / 2, following + SLACK / 2 if port else float("inf")) for v, made, following in line_up(patches[system].get(source, {})) if plain(v) in mine]
+        if exact and line and "through" not in said:  # a kernel or a library (no port) that still runs says nothing about what was installed after it
+            spans = {(max(a, made), min(b, following)) for a, b in spans for _, made, following in line if max(a, made) <= min(b, following)}
+        plans.append((patches[system].get(source, {}), said, line))
+    plans = [(about, said, line, [v for v, made, following in line if any(made <= b and a <= following for a, b in spans)]) for about, said, line in plans]
+    if not spans or any(line and not fits for _, _, line, fits in plans):
+        return  # its packages are from different times
+    for about, said, line, fits in plans:
+        known = said.get("weak", fits)  # an answer that a setting can change too
+        same = [v for v in fits if v in known]
+        if said["kind"] != "exact" and same:  # without one the program is from another time, or the owner set something
+            same = {*same, *(v for v in said.get("group", ()) if "esm" in v)}  # those for subscribers of Ubuntu have no day
             missing = {cve: [misses(about, cve, v) for v in same] for cve in said["maybe"] if cve in about["fixed"]}
             said["guess"] = {c for c, m in missing.items() if all(m)}
             said["guess fixed"] = {c for c, m in missing.items() if not any(m)}
+
+
+def through(answer, source):
+    """Whether the answer shows that it can be passed on from another computer"""
+    head = b"\n" + spoken(answer)
+    return bool(re.search(CACHE, head) or family(source) == "php" and re.search(rb"(?i)\nServer: (?!Apache)", head))
+
+
+def shorter(answer):
+    """The answer without what no rule reads. A server can send anything, and a long answer costs time."""
+    parts, limit = answer["answers"], 2 ** 16 // len(answer["answers"])
+    if answer["question"] == "http /metrics" and len(parts[0]) > 4000:  # of a long list only the lines about the system and the program
+        data = base64.b64decode(parts[0])
+        # A border between two parts can stand in a line.
+        lines = re.findall(rb"\n(?:node_uname_info|node_exporter_build_info)\{[^}]{1,2000}\}[^\n]{0,99}", data)[:4]
+        return dict(answer, answers=[base64.b64encode(data[:max(2000, data.find(b"\r\n\r\n") + 40)][:3 * (limit // 4)] + re.sub(rb"\r\n[0-9a-fA-F]{1,8}\r\n", b"", b"".join(lines)) + b"\n").decode()])
+    return dict(answer, answers=[part[:4 * (limit // 3)] for part in parts])
 
 
 def read(raw, patches):
     """{(address, port, kind): {"system", "source", "version", "kind", "open", "maybe", "newest"}}"""
     hosts = collections.defaultdict(list)
     for answer in raw:
+        if answer.get("answers"):
+            answer = shorter(answer)
         if any(answer.get("answers", [])) or answer.get("answers") and "closed" in answer:  # a closed door is an answer too
             hosts[answer["ip"]].append((answer, *shown(answer)))
     out = {}
     for ip, answers in hosts.items():
+        speak = collections.defaultdict(set)  # {(port, program)} that name a package of the release, or the date of one
         votes, proof, words, dates = collections.Counter(), set(), set(), set()  # proof: an exact package. dates: the date of one. words: only the name of the system
+        own = direct(answers)
         foreign = any(re.search(OTHERS, text) for _, _, text in answers)
         for answer, _, text in answers:
             for system, source, version in dated(patches, spoken(answer)):
                 votes[system] += 50
                 dates.add(system)
+                speak[system].add((answer["port"], family(source)))
         for answer, versions, text in answers:
             for source, version in versions:
                 version = package(version)
@@ -237,6 +281,8 @@ def read(raw, patches):
                         if "-" in version and plain(version) in known | {plain(v) for v in sources.get(name, {}).get("past", [])}:
                             votes[system] += 100 if plain(version) in known else 50
                             proof.add(system)
+                            if not through(answer, source):
+                                speak[system].add((answer["port"], family(source)))
                             if plain(version) not in known and upstream(version) in {upstream(v) for v in known}:
                                 votes[system] += 3
                         elif upstream(version) in {upstream(v) for v in known}:
@@ -267,7 +313,11 @@ def read(raw, patches):
                 said = judge(patches, None if re.search(OTHERS, text) and "-" not in version else system, source, package(version))
                 if said["kind"] == "upstream":
                     cautious(said)
-                if source.startswith("tomcat") and not direct(answers, answer["port"]):
+                if through(answer, source):
+                    said["through"] = True
+                if source.startswith("tomcat") and answer["port"] not in own:
+                    if any((source, version) in more and other["port"] in own for other, more, _ in answers if other["port"] != answer["port"]):
+                        continue  # the same one stands at its own port
                     said.update(open=set(), likely=set(), maybe=said["open"] | said["likely"] | said["maybe"], group=[])  # its computer can be another one
                 out[ip, answer["port"], source] = said
         for answer, versions, text in answers:
@@ -294,7 +344,7 @@ def read(raw, patches):
             for answer, _, text in answers:
                 for source in hinted(answer, text, patches[system]):
                     name, least, below = source
-                    if name.startswith("tomcat") and not direct(answers, answer["port"]):
+                    if name.startswith("tomcat") and answer["port"] not in own:
                         continue
                     if not any(i == ip and port == answer["port"] and family(s) == family(name) for i, port, s in out):
                         said = release(patches, system, name, least, below)
@@ -314,7 +364,7 @@ def read(raw, patches):
                     about = patches[system].get(source, {})
                     if (i, port) == (ip, answer["port"]) and said["kind"] == "upstream" and "group" in said:
                         begun = started(answer, text, source, about)
-                        late = {c for c in said["maybe"] if begun and about["times"].get(about["fixed"].get(c), 0) > begun}
+                        late = {c for c in said["maybe"] if begun and about["made"].get(about["fixed"].get(c), 0) > begun}  # some get it before its day
                         said.update(likely=said["likely"] | late, maybe=said["maybe"] - late)
             for answer, _, text in answers:
                 version, flavour = kernel(answer, text) or (None, None)
@@ -322,7 +372,10 @@ def read(raw, patches):
                     fits = source == "linux" or source.startswith("linux-hwe") if flavour == "generic" else re.sub(r"-[\d.]+$", "", source) == "linux-" + flavour
                     if fits and version in {*patches[system][source]["versions"], *patches[system][source].get("past", [])}:
                         said = judge(patches, system, source, version)
-                        out[ip, 0, source] = dict(said, open=set(), likely=said["open"] | said["likely"])  # a kernel can be patched while it runs
+                        said.update(open=set(), likely=said["open"] | said["likely"])  # a kernel can be patched while it runs
+                        if answer["question"] == "http /metrics" and re.search(PASSED, b"\n" + spoken(answer)):  # perhaps of a computer behind this one
+                            said.update(likely=set(), maybe=said["likely"] | said["maybe"], through=True)
+                        out[ip, 0, source] = said
         if not confirmed:  # an exact package may be in a container: it says nothing about the other services
             for (i, _, _), said in out.items():
                 if i == ip:
@@ -334,8 +387,12 @@ def read(raw, patches):
                     said["maybe"] |= said["likely"] | said["open"]
                     said["likely"], said["open"] = set(), set()
                     said["kind"] = "unsure" if said["kind"] == "exact" else said["kind"]
-        elif confirmed:
-            guess(patches, system, [(s, said) for (i, _, s), said in out.items() if i == ip])
+        # Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only for its own port.
+        ports = {port for port, _ in speak[system]}
+        programs = [{port for port, program in speak[system] if program == name} for name in {name for _, name in speak[system]}]
+        whole = system in proof and confirmed or any(not a & b for a in programs for b in programs)
+        if ports:
+            guess(patches, system, [(port, s, said) for (i, port, s), said in out.items() if i == ip and (whole or port in ports)])
     return out
 
 
@@ -362,6 +419,10 @@ REFUSED = rb"\A(?:.{4})?\x1b\0\0\x08ERROR: module is read only\n.\0\0\x08rsync e
 LOCAL = rb"\x12%s\x85\x80\x00\x01\x00\x01\x00\x00\x00\x01\x09localhost\x00\x00\x01\x00\x01\xc0\x0c\x00\x01\x00\x01\x00\x00\x2a\x30\x00\x04\x7f\x00\x00\x01\x00\x00\x29\x04\xd0\x00\x00\x00\x00"
 SHORT, LONG = rb"\x00\x36" + LOCAL + rb"\x00\x00", rb"\x01\xd4" + LOCAL + rb"\x01\x9e\x00\x0c\x01\x9a\x00{410}"
 EVEN = rb"^\x00.\x124.{0,60}unbound %s" + SHORT % rb"5" + LONG % rb"6"
+DENIED = rb"^\x80\x00\x00\x14\x11{4}\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x01"  # a call refused for the way to sign in, and why
+# The whole answers of Unbound about localhost, and the whole refusal of a wrong question.
+CROWD_FINE = SHORT
+CROWD_BAD = rb"\x00\x26\x12%s\x81\x81\x00\x01\x00\x00\x00\x00\x00\x01\x09localhost\x00\x00\x01\x00\x01\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
 MARKS = [
     ("dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", {"bookworm": ("1:2.3.19.1+dfsg1-2.1+deb12u1", "1:2.3.19.1+dfsg1-2.1+deb12u3"), "trixie": ("1:2.4.1+dfsg1-6+deb13u2", "1:2.4.1+dfsg1-6+deb13u4"),
                                                                      "jammy": ("1:2.3.16+dfsg1-3ubuntu2.6", "1:2.3.16+dfsg1-3ubuntu2.7"), "noble": ("1:2.3.21+dfsg1-2ubuntu6.1", "1:2.3.21+dfsg1-2ubuntu6.3")}, True),
@@ -379,12 +440,18 @@ MARKS = [
     # All answers come together: the version, one without the wish, and two with it.
     ("unbound", "padding", 1, rb"", EVEN % rb"1\.19\.2" + LONG % rb"7" + rb"$", EVEN % rb"1\.19\.2" + SHORT % rb"7" + rb"$", {"noble": ("1.19.2-1ubuntu3.7", "1.19.2-1ubuntu3.8")}, True),
     ("unbound", "padding", 1, rb"", EVEN % rb"1\.22\.0" + LONG % rb"7" + rb"$", EVEN % rb"1\.2[26]\.\d" + SHORT % rb"7" + rb"$", {"trixie": ("1.22.0-2+deb13u2", "1.22.0-2+deb13u3")}, True),
+    # A wrong option behind a hundred others: the fix no longer reads that far. One behind 99 others is refused by both.
+    ("unbound", "crowd", 2, rb"^\n" + CROWD_FINE % rb"\x35" + rb"\n+" + CROWD_BAD % rb"\x36" + rb"\n", rb"^" + CROWD_BAD % rb"\x37" + rb"$", rb"^" + CROWD_FINE % rb"\x37" + rb"$", {"jammy": ("1.13.1-1ubuntu5.14", "1.13.1-1ubuntu5.15")}, True),
+    # The fix turns the old way to sign in off, whatever is in it. That part is another program of the same package.
+    ("krb5", "flavour", 0, rb"", DENIED + rb"\x00\x00\x00\x01$", DENIED + rb"\x00\x00\x00\x02$", {"jammy": ("1.19.2-2ubuntu0.10", "1.19.2-2ubuntu0.12"), "noble": ("1.20.1-6ubuntu2.10", "1.20.1-6ubuntu2.12"), "trixie": ("1.21.3-5+deb13u1", "1.21.3-5+deb13u2")}, True),
     ("exim4", "literal", 2, rb"^\n220[^\n]*\n+501", rb"^250", rb"^501", {"bookworm": ("4.96-15+deb12u2", "4.96-15+deb12u3"), "jammy": ("4.95-4ubuntu2.2", "4.95-4ubuntu2.4")}, True),
     ("proftpd-dfsg", "quoted", 2, rb"\n200 NOOP", rb"^200 NOOP", rb"^500", {"bookworm": ("1.3.8+dfsg-4+deb12u2", "1.3.8+dfsg-4+deb12u3"), "jammy": ("1.3.7c+dfsg-1build1", "1.3.7c+dfsg-1ubuntu0.1")}, True),
-    ("postfix", "chunk", 3, rb"SIZE 10240000\r.*\n503 5\.5\.1", rb"^$", rb"^503 5\.5\.1", {"trixie": ("3.10.5-1~deb13u1", "3.10.11-0+deb13u1")}, False),
-    ("nginx", "heads", 1, rb"^\nHTTP/1\.1 (?:[23]\d\d|40[1-9]) " + WITHIN + rb"\nServer: nginx", rb"^HTTP/1\.1 (?:[23]\d\d|40[1-9]) .*?\nServer: nginx", rb"^HTTP/1\.1 400 .*?\nServer: nginx", {
+    ("postfix", "chunk", 3, rb"SIZE 10240000\r.{0,2000}\n503 5\.5\.1", rb"^$", rb"^503 5\.5\.1", {"trixie": ("3.10.5-1~deb13u1", "3.10.11-0+deb13u1")}, False),
+    # Without the fix there is no limit to the number of lines. With it the limit is 1000, and an owner who sets a higher one looks like one without it.
+    # A program behind it can refuse too, but not with the page of nginx. Another nginx behind it could.
+    ("nginx", "heads", 1, rb"^\nHTTP/1\.1 (?:[23]\d\d|40[1-9]) " + WITHIN + rb"\nServer: nginx", rb"^HTTP/1\.1 (?:[23]\d\d|40[1-9]) .*?\nServer: nginx", rb"^HTTP/1\.1 400 [^\r\n]{0,80}\r\nServer: nginx[^\r\n]{0,80}\r\n(?:[^\r\n]{1,200}\r\n){0,12}\r\n<html>.{0,600}<center>nginx", {
         "bookworm": ("1.22.1-9+deb12u4", "1.22.1-9+deb12u8"), "trixie": ("1.26.3-3+deb13u2", "1.26.3-3+deb13u6"), "jammy": ("1.18.0-6ubuntu14.12", "1.18.0-6ubuntu14.15"), "noble": ("1.24.0-2ubuntu7.9", "1.24.0-2ubuntu7.12")}, False),
-    ("squid", "http /", 0, rb"", rb"mailto:[^\"]*CacheErrorInfo", rb"mailto:[^\"?]*\"", {"bookworm": ("5.7-2+deb12u3", "5.7-2+deb12u4"), "jammy": ("5.9-0ubuntu0.22.04.2", "5.9-0ubuntu0.22.04.4"),
+    ("squid", "http /", 0, rb"", rb"mailto:[^\"]{0,300}CacheErrorInfo", rb"mailto:[^\"?]{0,300}\"", {"bookworm": ("5.7-2+deb12u3", "5.7-2+deb12u4"), "jammy": ("5.9-0ubuntu0.22.04.2", "5.9-0ubuntu0.22.04.4"),
                                                                                 "noble": ("6.13-0ubuntu0.24.04.1", "6.13-0ubuntu0.24.04.3"), "trixie": ("6.13-2", "6.13-2+deb13u1")}, False),
     ("squid", "transfer", 0, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"<pre>GET / HTTP/1\.1\n", rb"<pre>GET / HTTP/1\.1\r\n", {"noble": ("6.13-0ubuntu0.24.04.1", "6.13-0ubuntu0.24.04.3"), "trixie": ("6.13-2", "6.13-2+deb13u1")}, True),
     ("squid", "transfer", 1, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"^HTTP/1\.1 (?:403|503) .*?\nX-Squid-Error:", rb"^HTTP/1\.1 501 .*?\nX-Squid-Error:", {
@@ -424,7 +491,7 @@ def marked(patches, system, ip, answers, out):
     """Takes away the packages that answer in another way than this server did."""
     for source, question, number, whole, old, new, where, sure in MARKS:
         for answer, _, text in answers:
-            said = out.get((ip, {15672: 5672}.get(answer["port"], answer["port"]), source))  # RabbitMQ has its web pages at a port of their own
+            said = out.get((ip, {15672: 5672, 749: 88}.get(answer["port"], answer["port"]), source))  # RabbitMQ has its web pages at a port of their own, Kerberos its administration
             if answer["question"] != question or system not in where or not said or said["kind"] not in ("release", "upstream") or not said.get("group"):
                 continue
             last, first = where[system]
@@ -436,6 +503,8 @@ def marked(patches, system, ip, answers, out):
             about = patches[system][source]
             if source == "dovecot" and not any(a["port"] == answer["port"] and re.search(rb"Dovecot \(%s\)" % SYSTEMS[system].title().encode(), t) for a, _, t in answers):
                 sure = False  # from elsewhere or with another greeting. The package of Debian 13 does not name it, so there it is never sure. A container of another release of the same system looks the same
+            if source == "nginx" and re.search(CACHE, text):
+                continue  # the answer can be an old one of a program in front
             if source == "varnish" and answer["port"] != 6081:
                 sure = False  # where others can stand before it, they can repair a broken question
             same = [v for v in said.get("group" if sure else "weak", said["group"]) if v in {*about["versions"], *about.get("past", []), *about["fixed"].values()} and (older(v, first) if before else older(last, v))]
@@ -503,10 +572,11 @@ def release(patches, system, source, least, below):
             "likely": {c for c, m in missing.items() if all(m)}, "maybe": {c for c, m in missing.items() if any(m) and not all(m)}}
 
 
-def direct(answers, port):
-    """Whether Tomcat itself answers at this port. It takes the oldest form of a question, without a version, and most servers that could stand before it do not.
+def direct(answers):
+    """The ports where Tomcat itself answers. It takes the oldest form of a question, without a version, and most servers that could stand before it do not.
     An nginx that was told to hide its name does, and nothing shows that."""
-    return not any(a["port"] == port and re.search(PASSED, b"\n" + spoken(a)) for a, _, _ in answers) and any(a["port"] == port and a["question"] == "short" and re.match(rb"(?i)<!doctype html.*?HTTP Status 4", base64.b64decode(a["answers"][0]), re.S) for a, _, _ in answers if a["answers"])
+    own = {a["port"] for a, _, _ in answers if a["question"] == "short" and a["answers"] and re.match(rb"(?i)<!doctype html.*?HTTP Status 4", base64.b64decode(a["answers"][0]), re.S)}
+    return own - {a["port"] for a, _, _ in answers if a["port"] in own and re.search(PASSED, b"\n" + spoken(a))}
 
 
 def behind(answers):
@@ -524,14 +594,20 @@ def behind(answers):
     return sorted(ports)
 
 
+def offered(text):
+    """Whether the list for the key exchange is whole: the one of the host keys follows it."""
+    begin = re.search(rb"diffie-hellman|mlkem", text)
+    return bool(begin and re.search(rb"rsa-sha2|ssh-ed25519|ecdsa-sha2", text[begin.end():]))
+
+
 def terrapin(patches, system, ip, answers, out):
     """A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages of one version of OpenSSH."""
     fix = patches[system].get("openssh", {}).get("fixed", {}).get("CVE-2023-48795")
     for answer, _, text in answers:
         said = out.get((ip, answer["port"], "openssh"))
-        if fix and said and said["kind"] == "upstream" and "group" in said and b"diffie-hellman" in text + b"diffie-hellman" * (b"mlkem" in text) and answer["question"] == "key exchange":
+        if fix and said and said["kind"] == "upstream" and "group" in said and offered(text) and answer["question"] == "key exchange":
             about, strict = patches[system]["openssh"], b"kex-strict-s" in text
-            same = [v for v in about["versions"] if v in said["group"] and older(v, fix) != strict]
+            same = [v for v in {*about["versions"], *about.get("past", [])} if v in said["group"] and older(v, fix) != strict]
             if same:
                 missing = {cve: [misses(about, cve, v) for v in same] for cve in about["fixed"]}
                 said.update(how="key exchange", group=sorted({said["version"], *same}), open=set(), likely={c for c, m in missing.items() if all(m)},
@@ -560,9 +636,10 @@ def dated(patches, text):
     """[(system, source, version)] for the dates of files (Last-Modified) that are the date of a package, newest last"""
     out, stamps = [], set()
     server = re.search(rb"\nServer: ([A-Za-z]+)", text)
-    if re.search(rb"(?i)\n(Age|Via|X-Cache|X-Varnish): ", text):
+    if re.search(CACHE, text):
         return out  # the file may come from another computer
-    for date in set(re.findall(rb"Last-Modified: ([^\r\n]+)", text)):
+    dates = set(re.findall(rb"Last-Modified: ([^\r\n]{1,99})", text))
+    for date in dates if len(dates) < 10 else ():
         with contextlib.suppress(ValueError, TypeError):
             stamps.add(int(email.utils.parsedate_to_datetime(date.decode()).timestamp()))
     for stamp in map(str, sorted(stamps)):
