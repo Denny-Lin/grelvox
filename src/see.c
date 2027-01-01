@@ -1283,6 +1283,9 @@ static void vote_for_version(struct state *s, struct votes *votes, const struct 
 
 static const char *const build_sources[] = {"redis", "valkey"};
 
+/* Newer packages that the distribution builds for an older release say for which one. */
+static const char *const backports[SYSTEMS] = {"~bpo22.04", "~bpo24.04", "~bpo12+", "~bpo13+"};
+
 static int which_release(struct state *s, struct votes *votes)
 {
 	struct pool *pool = s->pool;
@@ -1320,6 +1323,10 @@ static int which_release(struct state *s, struct votes *votes)
 			for (int system = 0; system < SYSTEMS; system++) {
 				vote_for_version(s, votes, seen, source, version, system, source_of(s->data, system, source));
 				vote_for_version(s, votes, seen, source, version, system, source_of(s->data, system, longer));
+				if (strstr(version, backports[system])) {
+					vote(votes, system, seen->answer->port == 22 && same_words(source, "openssh") ? 10000 : 100);
+					votes->proof[system] = true;
+				}
 			}
 		}
 		for (int kin = 0; kin < 2; kin++)
@@ -1345,11 +1352,12 @@ static int which_release(struct state *s, struct votes *votes)
 /* Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says: Debian
  * gives updates for two releases the same date. The server at port 22 decides, or else one that names its whole package:
  * another one can run in a container. */
-static bool confirm(struct state *s)
+static bool confirm(struct state *s, const struct votes *votes)
 {
 	bool fitting[3] = {false}, other[3] = {false};
+	int system = s->v.system;
 
-	if (s->v.system < 0)
+	if (system < 0)
 		return false;
 	for (size_t i = 0; i < s->n_seen; i++)
 		for (size_t k = 0; k < s->seen[i].n_shown; k++) {
@@ -1364,7 +1372,8 @@ static bool confirm(struct state *s)
 			mine = package(s->pool, shown->version);
 			is_package = strchr(mine, '-') != NULL;
 			form = is_package ? stem(s->pool, mine) : upstream(s->pool, mine);
-			about = source_of(s->data, s->v.system, "openssh");
+			about = source_of(s->data, system, "openssh");
+			fits = strstr(mine, backports[system]) != NULL;
 			for (size_t v = 0; about && v < about->n_versions; v++)
 				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
 			weight = s->seen[i].answer->port == 22 ? 2 : is_package;
@@ -1374,7 +1383,8 @@ static bool confirm(struct state *s)
 	for (int weight = 2; weight >= 0; weight--) {
 		if (other[weight]) {
 			s->v.system = -1;
-			s->v.torn = fitting[0] || fitting[1] || fitting[2];
+			/* An exact package of the release can only come from another service here: this SSH server does not fit it. */
+			s->v.torn = fitting[0] || fitting[1] || fitting[2] || votes->proof[system];
 			return false;
 		}
 		if (fitting[weight])
@@ -1396,7 +1406,6 @@ static bool is_mixed(struct state *s)
 	static const char *const tomcat[] = {TOMCAT("Debian"), TOMCAT("Ubuntu")};
 	static const char *const samba[] = {SAMBA("D\\0e\\0b\\0i\\0a\\0n"), SAMBA("U\\0b\\0u\\0n\\0t\\0u")};
 	static const char *const repairs[SYSTEMS] = {".22.04", ".24.04", "deb12u", "deb13u"}; /* in the versions of repairs */
-	static const char *const backports[SYSTEMS] = {"~bpo22.04", "~bpo24.04", "~bpo12+", "~bpo13+"}; /* newer ones, made for this release */
 	bool debian = s->v.system >= 0 && same_words(system_kin[s->v.system], "debian");
 
 	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++) {
@@ -1421,6 +1430,8 @@ static bool is_mixed(struct state *s)
 			}
 			if (strstr(version, backports[s->v.system]))
 				continue;
+			if (has("~bpo\\d", bytes(version)))
+				return true;
 			if (!mine && !strstr(version, repairs[s->v.system]) && has("[+~]deb\\d+u\\d|ubuntu\\d+\\.\\d\\d\\.\\d\\d(?!\\d)", bytes(version)))
 				return true;
 			if (!mine && (theirs || (same_words(source, "openssh") && !has(OTHERS, s->seen[i].text))))
@@ -1571,7 +1582,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	s.seen = read_answers(pool, answers, n, &s.n_seen);
 	own = direct(&s, &n_own);
 	s.v.system = which_release(&s, &votes);
-	confirmed = confirm(&s);
+	confirmed = confirm(&s, &votes);
 	s.v.apart = is_mixed(&s);
 	proof = s.v.system >= 0 && (votes.proof[s.v.system] || (confirmed && votes.dates[s.v.system]));
 	say_shown(&s, confirmed, own, n_own);

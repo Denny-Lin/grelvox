@@ -423,6 +423,7 @@ named = run("--recheck", os.path.join(FOLDER, "name.json"))
 NAMES = [(8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.57 (Debian)\r\n\r\n", "http /"), (8081, b"HTTP/1.1 200 OK\r\nserver: Apache/2.4.57 (Debian)\r\n\r\n", "http /"), (25, b"220 a ESMTP Postfix (Debian/GNU)\r\n", "banner"),
          (8080, b"HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.6 (Debian)</h3></body></html>", "http /lab-not-there"), (8200, b"HTTP/1.1 200 OK\r\nServer: Debian DLNADOC/1.50 UPnP/1.0 MiniDLNA/1.3.0\r\n\r\n", "http /"),
          (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/7.4.33-1+deb11u5\r\n\r\n", "http /"), (445, b"\0" + "Samba 4.17.12-Debian".encode("utf-16-le") + b"\0\0", "smb"),
+         (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo13+1\r\n\r\n", "http /"), (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo24.04.1\r\n\r\n", "http /"),
          # and with nothing foreign: its own name, a page about another system, a computer with such a name, packages made for this release
          (8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n", "http /"),
          (8081, b"HTTP/1.1 200 OK\r\n\r\nWe moved from Apache Tomcat/10.1.6 (Debian) and Samba 4.17.12-Debian to this. Server: Apache/2.4.57 (Debian)", "http /"),
@@ -433,6 +434,11 @@ with open(os.path.join(FOLDER, "names.json"), "w") as file:  # Ubuntu 22.04 with
     json.dump([dict(a, ip="192.0.2.%d" % (i + 1)) for i, x in enumerate(NAMES) for a in (kept(22, ssh + b"\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /"), kept(x[0], x[1], x[2]))], file)
 with open(os.path.join(FOLDER, "older.json"), "w") as file:
     json.dump([kept(22, b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n")], file)
+with open(os.path.join(FOLDER, "torn.json"), "w") as file:
+    json.dump([kept(22, b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.2.7-1~deb12u1\r\n\r\n", "http /")], file)
+with open(os.path.join(FOLDER, "moved.json"), "w") as file:
+    json.dump([kept(22, b"SSH-2.0-OpenSSH_10.0p2 Debian-7~bpo12+1\r\n")], file)
+torn, moved = run("--recheck", os.path.join(FOLDER, "torn.json")), run("--recheck", os.path.join(FOLDER, "moved.json"))
 names, older = run("--recheck", os.path.join(FOLDER, "names.json")), run("--recheck", os.path.join(FOLDER, "older.json"))
 forwarded = run("--recheck", os.path.join(FOLDER, "forwarded.json"))
 inner, two = run("--recheck", os.path.join(FOLDER, "container.json")), run("--recheck", os.path.join(FOLDER, "two.json"))
@@ -495,7 +501,7 @@ tests = {
     "half a version is none": {(f["source_package"], f["certainty"]) for f in done["halves"]["json"]["findings"] if f["port"] in HALVES and f["certainty"] in ("certain", "likely")} == set()
         and not any(s["source_package"].startswith("php") and "ubuntu" in s["version"] for s in host(done["halves"])["services"]) and all("port %d stopped in the middle" % port in why(done["halves"]) for port in HALVES),
     "a port that breaks off at once is open": host(done["resets"])["open_ports"] == [2223, *RESETS] and host(done["resets"])["unknown_ports"] == [*RESETS],
-    "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES),
+    "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES) and "is overloaded now" in why(done["changes 9095"]),
     "it waits until the greeting is whole": not OPEN[2121].get("early") and late["code"] == 3 and b"SYST" in greeted and host(done["patient"])["finished"],
     "it asks once more where nothing came": host(done["loses"])["finished"] and OPEN[4730]["visits"] == 2 and done["loses"]["code"] == 0,
     "healthy servers with odd manners are finished": host(done["healthy"])["finished"] and done["healthy"]["code"] == 0 and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"]),
@@ -506,10 +512,12 @@ tests = {
     "where port 22 leads to a container, the rest is not judged by it": any(f["port"] == 22 and f["certainty"] == "certain" for f in forwarded["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] != "maybe" for f in forwarded["json"]["findings"]),
     "a program that names the other system": all((h["host"], h["mixed"], any(f["host"] == h["host"] and f["port"] == 3128 and f["certainty"] == "likely" for f in names["json"]["findings"])) == ("192.0.2.%d" % (i + 1), i < FOREIGN, i >= FOREIGN)
                                                  for i, h in enumerate(sorted(names["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3])))) and names["text"].count("A part of it belongs to another release") == FOREIGN,
-    "an older release is not known": "Only Ubuntu 22.04" in older["text"] and not older["json"]["findings"] and not host(older)["mixed"],
+    "an older release is not known": "is none of Ubuntu 22.04" in older["text"] and not older["json"]["findings"] and not host(older)["mixed"],
     "a long page does not hide the next question": host(done["large"])["finished"] and OPEN[6081]["visits"] > 2 and any(a["question"] == "no host" and len(a["answers"]) > 1 for a in done["large"]["raw"]),
     "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
-    "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "only Ubuntu" not in two["text"],
+    "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "is none of Ubuntu" not in two["text"],
+    "an older release with a part of a known one": host(torn)["system"] is None and host(torn)["mixed"] and "different systems" in torn["text"],
+    "a package made for an older release tells that release": host(moved)["system"] == "Debian 12" and not host(moved)["mixed"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"} == {f["cve"] for f in done["halves"]["json"]["findings"] if f["certainty"] == "certain"} != set(),

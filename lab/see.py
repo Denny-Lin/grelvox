@@ -291,6 +291,9 @@ def read(raw, patches):
             for source, version in versions:
                 version = package(version)
                 for system in SYSTEMS:
+                    if BACKPORTS[system] in version:
+                        votes[system] += 10000 if source == "openssh" and answer["port"] == 22 else 100
+                        proof.add(system)
                     sources = patches.get(system, {})
                     for name in (source, source + "-" + ".".join(version.split(".")[:2])):
                         known = {plain(v) for v in sources.get(name, {}).get("versions", [])}
@@ -322,7 +325,7 @@ def read(raw, patches):
                 if source == "openssh" and system and not re.search(OTHERS, text):
                     mine, form = package(version), stem if "-" in package(version) else upstream
                     weight = 2 if answer["port"] == 22 else 1 if "-" in mine else 0
-                    fitting[weight].add(form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])})
+                    fitting[weight].add(BACKPORTS[system] in mine or form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])})
         if fitting:
             confirmed = fitting[max(fitting)] == {True}
             system = system if confirmed else None
@@ -338,7 +341,7 @@ def read(raw, patches):
                     if source == "openssh" and stem(version) in {stem(v) for v in have[system].get("versions", [])}:
                         homes.add(system)
                     repair = REPAIRS[system] not in version and re.search(r"[+~]deb\d+u\d|ubuntu\d+\.\d\d\.\d\d(?!\d)", version)
-                    apart = apart or system not in homes and bool(homes or repair or source == "openssh" and not re.search(OTHERS, text))
+                    apart = apart or bool(re.search(r"~bpo\d", version)) or system not in homes and bool(homes or repair or source == "openssh" and not re.search(OTHERS, text))
         for answer, _, text in answers:  # only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)"
             for word, kin in NAMES:
                 wide = b"".join(b"\0%c" % x for x in word)
