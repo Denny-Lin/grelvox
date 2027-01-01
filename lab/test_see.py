@@ -4,6 +4,7 @@
 """
 import base64
 import json
+import re
 import socket
 import sys
 import threading
@@ -144,6 +145,8 @@ def marks(patches):
     greet = lambda system, greeting: b"@RSYNCD: %s sha512 sha256 sha1 md5 md4\n" % (greeting or (b"31.0" if system in ("jammy", "noble") else b"32.0"))  # noqa: E731
     rule = lambda system, line, version, greeting=None: group(system, "rsync", 873, "rule", greet(system, greeting), LIST, greet(system, greeting), b"@RSYNCD: OK\n", b"\x81\xfe", b"$\x8f6k \0\0\x0aUnknown filter rule: `lab rule'\nN\0\0\x0arsync error: syntax or usage error (code 1) at exclude.c(%s) [sender=%s]\n\4\0\0]\1\0\0\0" % (line, version))  # noqa: E731
     lies = [b"@RSYNCD: OK\nrsync error: x (code 1) at %s [%s=3.2.7]\n" % x for x in ((b"main.c(1150)", b"Receiver"), (b"exclude.c(1212)", b"sender"))]
+    END = b"\0\0\x0arsync error: syntax or usage error (code 1) at exclude.c(1213) [sender=%s]\n\4\0\0]\1\0\0\0"
+    WORDS = [base64.b64encode(x).decode() for x in (HELLO, LIST, HELLO)]
     OWNER = [x + b"rsync error: syntax or usage error (code 1) at %s [%s]\n" % y for x, y in ((b"\x1b\0\0\x08ERROR: module is read only\nM\0\0\x08", (b"main.c(1150)", b"Receiver=3.2.7")), (b" \0\0\x0aUnknown filter rule: `lab rule'\nN\0\0\x0a", (b"exclude.c(1212)", b"sender=3.2.7")),
                                                                                                (b" \0\0\x0aUnknown filter rule: `lab rule'\nN\0\0\x0a", (b"exclude.c(1213)", b"sender=3.4.1")))]
     lied = lambda question, lie, last: group("jammy", "rsync", 873, question, HELLO, lie + LIST, HELLO, lie + last)  # noqa: E731
@@ -167,6 +170,11 @@ def marks(patches):
         "rsync and a text that the owner wrote": all(is_(lied(q, lie, last), {"mark": False, "likely": 0}) for q in ("rule", "refusal") for lie in lies for last in (b"@RSYNCD: AUTHREQD abc\n", b"@ERROR: Unknown module 'x'\n", b"")),
         "rsync and a program of the owner": all(is_(group(system, "rsync", 873, q, greet(system, None), LIST, greet(system, None), b"@RSYNCD: OK\n", *[b"\x81\xfe"] * (q == "rule"), before + lie + after), {"mark": False, "likely": 0})
                                                 for system in ("jammy", "noble", "bookworm", "trixie") for q in ("rule", "refusal") for lie in OWNER for before, after in ((b"", b"\x2a\0\0\x08@ERROR: pre-xfer exec returned failure (256)\n"), (b"\x2a\0\0\x08@ERROR: pre-xfer exec returned failure (256)\n", b""))),
+        "every shape of the answer of rsync": all(re.search(see.RULED % (rb"1213", v), seed + limit + text % v.replace(b"\\", b""), re.S) for v, text in ((rb"3\.2\.7", b" \0\0\x0aUnknown filter rule: `lab rule'\nN" + END), (rb"3\.5\.0", b"\x1e\0\0\x0aUnknown filter rule: lab rule\nM" + END))
+                                                  for seed in (b"", b"\n\n\0k", b"abcd") for limit in (b"", b"\4\0\0(\x58\2\0\0")),
+        "rsync whose last fix came": copy(b"1159")["likely"] >= copy(b"1168")["likely"] and is_(copy(b"1168"), {"mark": True}) and is_(copy(b"1169"), {"mark": False}),
+        "rsync is asked to read and to change nothing": read_here(None, WORDS + [base64.b64encode(b"hi\n@RSYNCD: OK\n")]) == b"--server\0--sender\0-ne.LsfxCIvu\0.\0files/\0\0",
+        "rsync that says OK in a text": all(step(None, WORDS + [base64.b64encode(t)]) is None for step in (read_here, write_here) for t in (b"@RSYNCD: OK\n@RSYNCD: AUTHREQD abc\n", b"not @RSYNCD: OK\n", b"@RSYNCD: OK")),
         "rsync on Ubuntu 24.04": rule("noble", b"1213", b"3.2.7")["likely"] == sum(v >= "3.2.8" for v in patches["noble"]["rsync"]["fixed"].values()) > 0,
         "rsync only with --slow": {(873, "rule"), (873, "refusal")} <= SLOW,
         "rsync is asked in the way of each question": ask_rsync(b"AUTHREQD abc", "refusal") == (2, False) and ask_rsync(b"OK", "refusal") == (3, True) and GOT[0] == b"@RSYNCD: 29\n" and ask_rsync(b"OK") == (4, True) and GOT[0] == b"@RSYNCD: 31.0 md5\n",

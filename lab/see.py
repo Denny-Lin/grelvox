@@ -354,7 +354,8 @@ def hinted(answer, text, sources):
 #  setting, and no program between that swallows something; else it only helps the guess)
 DNS_FINE = rb"^..\x124.[\x00\x05\x10\x15\x20\x25\x80\x85\x90\x95\xa0\xa5]"
 WITHIN = rb"(?:(?!\nHTTP/1\.|(?<!\r)\n<!doctype).)*?"  # not beyond the first answer, which is the control
-RULED = (rb"\A(?:.{4})?[\x1e\x20]\0\0\nUnknown filter rule: `?lab rule'?\n.\0\0\nrsync error: syntax or usage error \(code 1\) at exclude\.c\(%s\) "
+# The second part is there where the owner set a time limit.
+RULED = (rb"\A(?:.{4})?(?:\x04\0\0\(.{4})?[\x1e\x20]\0\0\nUnknown filter rule: `?lab rule'?\n.\0\0\nrsync error: syntax or usage error \(code 1\) at exclude\.c\(%s\) "
          rb"\[sender=%s\]\n(?:\x04\0\0\]\x01\0\0\0)?\Z")
 REFUSED = rb"\A(?:.{4})?\x1b\0\0\x08ERROR: module is read only\n.\0\0\x08rsync error: syntax or usage error \(code 1\) at main\.c\(%s\) \[Receiver=3\.2\.7\]\n\Z"
 MARKS = [
