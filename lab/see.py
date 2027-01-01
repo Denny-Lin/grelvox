@@ -292,6 +292,8 @@ def read(raw, patches):
                         if "-" in version and plain(version) in known | {plain(v) for v in sources.get(name, {}).get("past", [])}:
                             votes[system] += 100 if plain(version) in known else 50
                             proof.add(system)
+                            if source == "openssh" and answer["port"] == 22 and not re.search(OTHERS, text):
+                                votes[system] += 10000  # the computer itself: what stands at other ports can run in a container
                             if not through(answer, source):
                                 speak[system].add((answer["port"], family(source)))
                             if plain(version) not in known and upstream(version) in {upstream(v) for v in known}:
@@ -310,7 +312,7 @@ def read(raw, patches):
         # Debian gives updates for two releases the same date. The server at port 22 decides, or else one that names its
         # whole package: another one can run in a container.
         confirmed, fitting = False, collections.defaultdict(set)
-        for _, versions, text in answers:
+        for answer, versions, text in answers:
             for source, version in versions:
                 if source == "openssh" and system and not re.search(OTHERS, text):
                     mine, form = package(version), stem if "-" in package(version) else upstream

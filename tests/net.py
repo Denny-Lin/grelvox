@@ -4,6 +4,7 @@
 
 ADDRESS is 127.0.0.1 or ::1.
 """
+import base64
 import concurrent.futures
 import json
 import os
@@ -116,8 +117,18 @@ def dropbear(peer, state):
 def irc(peer, state):
     """Waits until the visitor says who it is"""
     if b"NICK" in peer.recv(65536):
-        peer.sendall(b":lab 001 lab :Welcome\r\n:lab 351 lab ngircd-26.1 lab :\r\n")
-        time.sleep(1)
+        peer.sendall(b":lab 001 lab :Welcome\r\n")
+        while peer.recv(65536):
+            peer.sendall(b":lab 351 lab ngircd-26.1 lab :\r\n")
+
+
+def endless(peer, state):
+    """A page that never ends"""
+    peer.recv(65536)
+    peer.sendall(b"HTTP/1.1 200 OK\r\nServer: squid/5.7\r\nTransfer-Encoding: chunked\r\n\r\n")
+    while True:
+        peer.sendall(b"5\r\nhello\r\n")
+        time.sleep(0.2)
 
 
 def takes_time(peer, state):
@@ -161,6 +172,13 @@ def changes(second):
 
 def patient(peer, state):
     """Lets a visitor wait between two lines of the greeting, as Postfix does, to see whether it speaks too early. Or before the first one."""
+    if "mode" in state:
+        peer.sendall(state["mode"])
+        while True:
+            data = peer.recv(65536)
+            if not data:
+                return
+            state["got"] += data
     if "late" in state:
         peer.settimeout(8)
     else:
@@ -170,8 +188,13 @@ def patient(peer, state):
         state["early"] = state.get("early", b"") + peer.recv(65536)
     except OSError:
         peer.sendall(b"220 ready\r\n")
-        peer.settimeout(3)
-        state["got"] += peer.recv(65536)
+        peer.settimeout(8)
+        while True:
+            data = peer.recv(65536)
+            if not data:
+                return
+            state["got"] += data
+            peer.sendall(b"200 fine\r\n")
 
 
 def full(port):
@@ -241,6 +264,10 @@ def run(*options):
                 "json": json.load(open(result)) if os.path.exists(result) else None, "raw": json.load(open(kept)) if os.path.exists(kept) else []}
 
 
+def ports_of(one):
+    return {s["port"] for h in one["json"]["hosts"] for s in h["services"] if s["port"]}
+
+
 def host(one):
     return one["json"]["hosts"][0]
 
@@ -293,6 +320,7 @@ for port in RESETS:
     resets(port)
 serve(9092, takes_time)
 serve(6034, dropbear)
+serve(3128, endless)
 serve(6667, irc)
 serve(4730, loses)
 serve(2121, patient)
@@ -316,13 +344,27 @@ except OSError:
 with concurrent.futures.ThreadPoolExecutor() as pool:
     jobs = {"good": ("-p", "2222,8080,8443,11211"), "bad": ("-p", "6379,3306,5432,4222,3493"), "none": ("-p", "9,10,11"), "coded": ("-p", "2222", "--exit-code", "7"), "split": ("-p", "6001"), "endless": ("-p", "6002"),
             "strange": ("-p", "6003"), "once": ("-p", "8000"), "udp": ("-p", "3478"), "paced": ("-p", "20001-20021", "--rate", "5"),
-            "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "healthy": ("-p", "6034,6667"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
+            "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "stream": ("-p", "3128", "--level", "2"), "healthy": ("-p", "6034,6667"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
             **{"changes %d" % port: ("-p", str(port)) for port in CHANGES}}
     done = {name: pool.submit(run, *options, HERE) for name, options in jobs.items()}
     done["name"] = pool.submit(run, "-p", "9", "nowhere.invalid", HERE)
     stopped = [pool.submit(interrupted, s) for s in (signal.SIGINT, signal.SIGTERM)]
     done, stopped = {name: one.result() for name, one in done.items()}, [one.result() for one in stopped]
 good, bad = done["good"], done["bad"]
+
+
+def talk_badly():
+    """One after the other, for they share a port"""
+    OPEN[2121]["late"] = True
+    late, greeted = run("-p", "2121", HERE), OPEN[2121]["got"]
+    talks = {}
+    for name, words in {"mute": b"220 (vsFTPd 3.0.5)\r\n", "refusal": b"554 5.7.1 blocked using a list\r\n", "bye": b"* BYE Access denied\r\n"}.items():
+        OPEN[2121].update(mode=words, got=b"")
+        talks[name] = run("-p", "2121", HERE), OPEN[2121]["got"]
+    return late, greeted, talks
+
+
+talking = concurrent.futures.ThreadPoolExecutor().submit(talk_badly)
 few = run("-p", "2223,1812,5301,%s" % ",".join(map(str, SILENT[:10])), HERE)  # one after the other: they share the silent ports
 few_heard = heard()
 wall = run("-p", "2223,5060,1812,5301,5302,%d-%d" % (SILENT[0], SILENT[-1]), HERE)
@@ -331,8 +373,21 @@ narrow = run("-p", "2223,5060,1812,5301,5302,%s" % ",".join(map(str, SILENT[:12]
 narrow_heard = heard()
 wide = run("-p", "2223,%d-%d" % (SILENT[0], SILENT[-1]), "--level", "2", HERE)
 refusing = run("-p", ",".join(map(str, REFUSING)) + ",9092", HERE)
-OPEN[2121]["late"] = True
-late = run("-p", "2121", HERE)
+late, greeted, talks = talking.result()
+
+
+def kept(port, text, question="banner"):
+    return {"ip": "192.0.2.1", "port": port, "kind": "tcp", "question": question, "time": 1767225600, "answers": [base64.b64encode(text).decode()], "closed": False}
+
+
+with open(os.path.join(FOLDER, "container.json"), "w") as file:  # Ubuntu 24.04 with a container of 22.04
+    json.dump([kept(22, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n"), kept(2222, ssh + b"\r\n"), kept(8080, php + b"\r\n\r\n", "http /")], file)
+with open(os.path.join(FOLDER, "two.json"), "w") as file:
+    json.dump([kept(2222, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n"), kept(2223, ssh + b"\r\n")], file)
+inner, two = run("--recheck", os.path.join(FOLDER, "container.json")), run("--recheck", os.path.join(FOLDER, "two.json"))
+everything = subprocess.run([sys.argv[1], "--dry-run", "-p", "-", "192.0.2.1"], stdout=subprocess.PIPE).stdout
+new = os.path.join(FOLDER, "new.json")
+one_file = subprocess.run([sys.argv[1], "-q", "--data", sys.argv[2], "--recheck", os.path.join(FOLDER, "two.json"), "-o", new, "--save", os.path.join(FOLDER, ".", "new.json")], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 heard()
 if 161 in UDP:
     run("-p", "161", HERE)
@@ -390,9 +445,16 @@ tests = {
         and not any(s["source_package"].startswith("php") and "ubuntu" in s["version"] for s in host(done["halves"])["services"]) and all("port %d stopped in the middle" % port in host(done["halves"])["not_finished_because"] for port in HALVES),
     "a port that breaks off at once is open": host(done["resets"])["open_ports"] == [2223, *RESETS] and host(done["resets"])["unknown_ports"] == [*RESETS],
     "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES),
-    "it waits until the greeting is whole": not OPEN[2121].get("early") and late["code"] == 3 and b"SYST" in OPEN[2121]["got"] and host(done["patient"])["finished"],
+    "it waits until the greeting is whole": not OPEN[2121].get("early") and late["code"] == 3 and b"SYST" in greeted and host(done["patient"])["finished"],
     "it asks once more where nothing came": host(done["loses"])["finished"] and OPEN[4730]["visits"] == 2 and done["loses"]["code"] == 0,
     "healthy servers with odd manners are finished": host(done["healthy"])["finished"] and done["healthy"]["code"] == 0 and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"]),
+    "a server that stops in the middle of the talk": "no longer answers" in host(talks["mute"][0])["not_finished_because"] and talks["mute"][1] == b"SYST\r\n" and talks["mute"][0]["code"] == 3,
+    "a refusal instead of a greeting": all("refuses" in host(talks[n][0])["not_finished_because"] and not talks[n][1] and talks[n][0]["code"] == 3 for n in ("refusal", "bye")),
+    "a page without an end does not hide the others": host(done["stream"])["not_finished_because"] == "port 3128 sends a page that takes too long" and OPEN[3128]["visits"] > 1 and ports_of(done["stream"]) == {3128},
+    "the SSH at port 22 tells the system, not a container": host(inner)["system"] == "Ubuntu 24.04" and any(f["port"] == 22 and f["certainty"] == "certain" for f in inner["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] in ("certain", "likely") for f in inner["json"]["findings"]),
+    "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "only Ubuntu" not in two["text"],
+    "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
+    "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"} == {f["cve"] for f in done["halves"]["json"]["findings"] if f["certainty"] == "certain"} != set(),
     "too many open ports are not finished": done["many"]["code"] == 3 and host(done["many"])["untried_ports"] == len(MANY) - len(host(done["many"])["open_ports"]) > 0 and "more than" in host(done["many"])["not_finished_because"],
     "silent ports are counted": host(few)["silent_ports"] == 10 and host(few)["silent_udp_ports"] == 2 == len(few_heard) and host(few)["finished"] and "No answer at 10 ports" in few["text"],

@@ -146,6 +146,8 @@ static void read_target(struct targets *t, const char *from)
 	char end;
 
 	from = copy(&t->pool, from, strlen(from)).p;
+	for (char *at = (char *)from; *at; at++) /* it can stand in a list of somebody else, and comes onto the screen */
+		*at = (unsigned char)*at < 32 || *at == 127 ? '?' : *at;
 	if (strchr(from, '%'))
 		die("%s: an address with a zone is not possible", from);
 	if (read_network(from, &network)) {
@@ -533,6 +535,8 @@ static void recheck(struct work *w, const struct answer *all, size_t n)
 
 		while (first[i] + same < places + n && !strcmp(first[i][same].answer->ip, first[i]->answer->ip))
 			same++;
+		if (same > 10000) /* no computer has so many */
+			die("too many answers of one computer in the file");
 		recheck_one(w, first[i], same);
 	}
 	drop(&pool);
@@ -564,6 +568,7 @@ static size_t count_udp(const struct work *w)
 static void dry_run(const struct work *w)
 {
 	struct pool pool = {0};
+	size_t few = 0;
 
 	printf("%zu address%s, at each of them %zu TCP ports. What is asked where a port is open, and at %zu ports with UDP:\n", w->targets.n, w->targets.n == 1 ? "" : "es", w->n_ports, count_udp(w));
 	for (size_t i = 0; i < w->n_ports + w->n_udp_ports; i++) {
@@ -579,6 +584,10 @@ static void dry_run(const struct work *w)
 		} else {
 			all = questions_for(&pool, w->targets.in[0].ip, port);
 		}
+		if (!udp && w->n_ports > 1000 && all.n == 1 && all.in[0].n == 1 && all.in[0].steps[0].kind == WAIT) { /* -p - */
+			few++;
+			continue;
+		}
 		for (size_t q = 0; q < all.n; q++) {
 			if (w->options.level < 2 && is_careful(port, all.in[q].name))
 				continue;
@@ -592,11 +601,9 @@ static void dry_run(const struct work *w)
 				putchar('\n');
 			}
 		}
-		if (!udp && w->n_ports > 1000 && i > 100) { /* -p - */
-			printf("... and so on: other ports only get a connection that waits for a greeting\n");
-			break;
-		}
 	}
+	if (few)
+		printf("... and the other %zu ports with TCP only get a connection that waits for a greeting\n", few);
 	drop(&pool);
 }
 
@@ -860,6 +867,8 @@ int main(int argc, char **argv)
 	}
 	if (save)
 		w.saved = open_to_write(save);
+	if (is_same(json, save)) /* two names of one new file */
+		die("-o and --save need different files");
 	if (again)
 		recheck(&w, answers, n_answers);
 	else

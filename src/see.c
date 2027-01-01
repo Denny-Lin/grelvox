@@ -1269,6 +1269,8 @@ static void vote_for_version(struct state *s, struct votes *votes, const struct 
 	if (strchr(version, '-') && (known || past)) {
 		vote(votes, system, known ? 100 : 50);
 		votes->proof[system] = true;
+		if (seen->answer->port == 22 && same_words(source, "openssh") && !has(OTHERS, seen->text))
+			vote(votes, system, 10000); /* the computer itself: what stands at other ports can run in a container */
 		if (!through(s->pool, seen, source))
 			speak(s->pool, votes, system, seen->answer->port, source);
 		if (!known && project)
@@ -1333,6 +1335,7 @@ static int which_release(struct state *s, struct votes *votes)
 		if (best < 0 || votes->of[system] > votes->of[best])
 			best = system;
 	}
+	s->v.torn = tie && votes->of[best] >= 50;
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 

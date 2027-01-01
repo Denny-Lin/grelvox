@@ -60,7 +60,7 @@ A small example:
 
 | Field | Meaning |
 |---|---|
-| `host`, `name` | The address, and the name if the target was a name. If a name has no address, both are the name. |
+| `host`, `name` | The address, and the name if the target was a name. If a name has no address, `host` is the name and `name` is `null`. |
 | `answered` | `false`: nothing at this address answered. Maybe there is no computer, maybe a firewall drops everything. |
 | `system` | For example `Ubuntu 22.04`; `null` if it is not known. Then nothing can be judged. |
 | `updated_after`, `updated_before` | Between these times the computer was probably updated for the last time; `null` if it is not known |

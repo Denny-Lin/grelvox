@@ -26,7 +26,10 @@ grelvox: src/main.o $(OBJECTS)
 tests/questions: tests/questions.o $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
 
-check: grelvox tests/dump tests/questions
+tests/replay: tests/replay.o $(filter-out src/net.o,$(OBJECTS))
+	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
+
+check: grelvox tests/dump tests/questions tests/replay
 	python3 tests/questions.py tests/questions
 ifdef DATA
 	python3 tests/net.py ./grelvox $(DATA)
@@ -34,6 +37,7 @@ ifdef DATA
 endif
 ifdef ANSWERS
 	python3 tests/same.py tests/dump $(DATA) $(ANSWERS)
+	tests/replay $(ANSWERS)
 endif
 
 install: grelvox
@@ -48,6 +52,6 @@ tests/dump: tests/dump.o $(OBJECTS)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f grelvox tests/dump tests/questions src/*.o tests/*.o
+	rm -f grelvox tests/dump tests/questions tests/replay src/*.o tests/*.o
 
 .PHONY: check clean install

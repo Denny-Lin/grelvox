@@ -260,7 +260,7 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	if (fixed && verbose)
 		fprintf(to, "  %zu more CVEs are probably fixed, if it was updated as a whole\n", fixed);
 	if (!any)
-		fputs(v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its SSH servers belong to different systems\n" : "  Nothing could be judged: only Ubuntu 22.04 and 24.04, Debian 12 and 13 are known\n", to);
+		fputs(v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its services belong to different systems, for example to containers\n" : "  Nothing could be judged: only Ubuntu 22.04 and 24.04, Debian 12 and 13 are known\n", to);
 	for (size_t i = 0, n = 0; verbose && i < v->n; i++)
 		if (!is_judged(said[i]) && *said[i]->source != '?') {
 			char port[16];

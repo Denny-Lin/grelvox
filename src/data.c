@@ -134,7 +134,7 @@ struct bytes read_file(struct pool *pool, const char *path)
 	if (!file)
 		die("%s: %s", path, strerror(errno));
 	while ((n = gzread(file, piece, 1 << 18)) > 0) {
-		if (out.n > (size_t)1 << 30)
+		if (out.n > 300000000)
 			die("%s: too big", path);
 		put(&out, piece, (size_t)n);
 	}
