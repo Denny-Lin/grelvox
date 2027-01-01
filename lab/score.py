@@ -11,10 +11,12 @@ and they cannot show mistakes in the data of the distributions. Only TCP service
 the other scanners got no UDP ports. vulners does not say how sure it is; all that it names is "maybe".
 """
 import collections
+import glob
 import json
 import os
 import re
 import sys
+import urllib.parse
 import xml.etree.ElementTree as ET
 
 import ask
@@ -114,6 +116,18 @@ def answers(work, patches):
                     kind = "maybe" if one["confidence"] in ("heuristic", "weak") else "open"
                     for cve in (r["value"] for r in one.get("references", []) if r["kind"] == "cve"):
                         said[cve] = "open" if "open" in (kind, said.get(cve)) else "maybe"
+    # Findjector: "unpatched" is its highest level. What the distribution does not list comes last there, so it does not count.
+    kinds = {"unpatched": "open", "not_listed": None}
+    for path in glob.glob(os.path.join(work, "findjector", "*", "*.json")):
+        report = json.load(open(path))
+        found = [(s["port"], t) for a in report["ports"] for s in a.get("services", []) for t in s.get("technologies", [])]
+        found += [(urllib.parse.urlsplit(h["origin"]).port or 80, t) for h in report["hosts"] for t in h["technologies"]]
+        for port, one in found:
+            said = out["findjector"][names.get(os.path.basename(os.path.dirname(path))), port]
+            for finding in one.get("findings", []):
+                kind = kinds.get((finding.get("package_fix") or {}).get("status"), "maybe")
+                if kind and str(finding.get("cve")).startswith("CVE-"):
+                    said[finding["cve"]] = "open" if "open" in (kind, said.get(finding["cve"])) else "maybe"
     path = os.path.join(work, "babylon.json")
     if os.path.exists(path):
         report = json.load(open(path))
