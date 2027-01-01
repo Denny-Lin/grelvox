@@ -71,8 +71,8 @@ HINTS = [
 
 # A page can quote anything, so only the head of a web answer counts, except in these pages that the programs make themselves.
 PAGES = {
-    "haproxy": rb"\r\n\r\n(?:[0-9a-f]+\r\n)?<!DOCTYPE[^>]*>\s*<html><head><title>Statistics Report for HAProxy", "tomcat{0}": rb"<h3>Apache Tomcat/[\d.]+[^<]*</h3></body></html>\s*$",
-    "etcd": rb'\r\n\r\n\{"etcdserver":', "prometheus-node-exporter": rb"Content-Type: text/plain.*\r\n\r\n(?:[0-9a-f]+\r\n)?# HELP ",
+    "haproxy": rb"\r\n\r\n(?:[0-9a-fA-F]+\r\n)?<!DOCTYPE[^>]*>\s*<html><head><title>Statistics Report for HAProxy", "tomcat{0}": rb"<h3>Apache Tomcat/[\d.]+[^<]*</h3></body></html>\s*$",
+    "etcd": rb'\r\n\r\n\{"etcdserver":', "prometheus-node-exporter": rb"Content-Type: text/plain.*\r\n\r\n(?:[0-9a-fA-F]+\r\n)?# HELP ",
 }
 
 

@@ -27,7 +27,7 @@ def main():
     good = [  # answers by port, port and source that must be exact
         ({22: UBUNTU}, 22, "openssh"), ({22: DEBIAN12}, 22, "openssh"), ({22: DEBIAN13}, 22, "openssh"),
         ({22: b"SSH-2.0-OpenSSH_8.9p1\r\n", 80: http(b"Apache", date)}, 80, "apache2"),
-        ({22: DEBIAN12, 80: HTTP + b"\r\n2421\r\n<!DOCTYPE HTML>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.6.12-1+deb12u1, released"}, 80, "haproxy"),
+        ({22: DEBIAN12, 80: HTTP + b"\r\n2BAB\r\n<!DOCTYPE HTML>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.6.12-1+deb12u1, released"}, 80, "haproxy"),
     ]
     bad = [  # answers by port, port and source that must not be exact and must have no sure CVE
         ({22: DEBIAN12, 3306: b"J\0\0\0\n5.5.5-10.11.3-MariaDB-1:10.11.3+maria~deb12\0"}, 3306, "mariadb"),
