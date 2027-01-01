@@ -30,8 +30,11 @@ from order import older  # noqa: E402
 
 UBUNTU = {"Ubuntu:22.04:LTS": "jammy", "Ubuntu:24.04:LTS": "noble"}
 PRO = {"Ubuntu:Pro:22.04:LTS": "jammy", "Ubuntu:Pro:24.04:LTS": "noble"}
-# The list of all packages on the day after the release of Debian.
-RELEASED = {"bookworm": "20230611T000000Z", "trixie": "20250810T000000Z"}
+# The lists of all packages at the release. That part of Ubuntu's archive never changes later.
+RELEASED = {"bookworm": ["https://snapshot.debian.org/archive/debian/20230611T000000Z/dists/bookworm/main/source/Sources.xz"],
+            "trixie": ["https://snapshot.debian.org/archive/debian/20250810T000000Z/dists/trixie/main/source/Sources.xz"],
+            "jammy": ["http://archive.ubuntu.com/ubuntu/dists/jammy/%s/source/Sources.xz" % area for area in ("main", "universe")],
+            "noble": ["http://archive.ubuntu.com/ubuntu/dists/noble/%s/source/Sources.xz" % area for area in ("main", "universe")]}
 OSV = "https://security-metadata.canonical.com/osv/osv-all.tar.xz"
 USN = "https://usn.ubuntu.com/usn-db/database.json.bz2"
 DEBIAN = "https://security-tracker.debian.org/tracker/data/json"
@@ -104,16 +107,15 @@ def dates(system, source, versions):
     return {}
 
 
-def released(day, wanted):
-    """{source: version} of Debian on one day"""
-    system = next(s for s, d in RELEASED.items() if d == day)
-    data = load("https://snapshot.debian.org/archive/debian/%s/dists/%s/main/source/Sources.xz" % (day, system))
+def released(system, wanted):
+    """{source: version} at the release"""
     out = {}
-    for block in lzma.decompress(data).decode("utf-8", "replace").split("\n\n"):
-        name, version = (re.search(r"^%s: (.*)$" % key, block, re.M) for key in ("Package", "Version"))
-        if name and version and name.group(1) in wanted:
-            out[name.group(1)] = version.group(1)
-    print(system, "had", len(out), "of the wanted packages on", day)
+    for url in RELEASED[system]:
+        for block in lzma.decompress(load(url)).decode("utf-8", "replace").split("\n\n"):
+            name, version = (re.search(r"^%s: (.*)$" % key, block, re.M) for key in ("Package", "Version"))
+            if name and version and name.group(1) in wanted:
+                out[name.group(1)] = version.group(1)
+    print(system, "had", len(out), "of the wanted packages at its release")
     return out
 
 
@@ -190,18 +192,20 @@ def main():
                     mine["versions"].add(fix)
                 else:
                     mine["open"].append(cve)
-    first = {system: released(day, wanted) for system, day in RELEASED.items()}
+    first = {system: released(system, wanted) for system in RELEASED}
     for system, sources in out.items():
+        for source, version in first[system].items():  # the data of Ubuntu also names versions from before the release
+            if source in sources:
+                sources[source]["versions"] = {v for v in sources[source]["versions"] if not older(v, version)} | {version}
         for source in DATED + SHOWN:
             if source in sources and sources[source]["versions"]:
                 found = dates(system, source, sources[source]["versions"])
                 # A changelog also names versions of older and of test releases. Those were never in this one.
                 mine = sources[source]["versions"]
-                if system in first:
-                    number = {"bookworm": "deb12", "trixie": "deb13"}[system]
-                    mine = mine | {first[system].get(source)} | {v for v in found.values() if number in v}
+                number = {"bookworm": "deb12", "trixie": "deb13"}.get(system)
+                mine = mine | {v for v in found.values() if number and number in v}
                 found = {date: v for date, v in found.items() if v in mine}
-                sources[source]["past"] = sorted(mine - {None})
+                sources[source]["past"] = sorted(mine)
                 if source in DATED:
                     sources[source]["dates"] = found
                 print(system, source, len(found), "versions in the changelog")
