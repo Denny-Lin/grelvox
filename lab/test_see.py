@@ -8,6 +8,7 @@ import sys
 from email.utils import formatdate
 
 import see
+from ask import TCP, needed
 
 HTTP = b"HTTP/1.1 200 OK\r\n"
 UBUNTU, DEBIAN12, DEBIAN13 = (b"SSH-2.0-OpenSSH_%s\r\n" % v for v in (b"8.9p1 Ubuntu-3ubuntu0.1", b"9.2p1 Debian-2+deb12u3", b"10.0p2 Debian-7"))
@@ -109,6 +110,9 @@ def marks(patches):
     asked = lambda end: web(b"501", b"squid/6.13", b"X-Squid-Error: ERR_UNSUP_REQ 0\r\n").replace(b"body", b"<pre>GET / HTTP/1.1" + end)  # noqa: E731
     copy = lambda line: group("jammy", "rsync", 873, "refusal", b"@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n", b"@ERROR: x\nrsync error: syntax or usage error (code 1) at main.c(%s) [Receiver=3.2.7]\n" % line)  # noqa: E731
     share = lambda kind: group("bookworm", "samba", 445, "signing", b"\x08\0\x04\0\0\0\0\0\x01\0" + kind, more=[(445, "ntlm", b"NTLMSSP\0\2\0\0\0" + b"\0" * 36 + b"\x06\1\0\0\0\0\0\x0f")])  # noqa: E731
+    allow = lambda code, names, server: b"HTTP/1.1 %s\r\nServer: %s\r\nAllow: %s\r\n\r\n" % (code, server, names)  # noqa: E731
+    php = lambda first, second, last=b"GET,HEAD", control=b"GET,HEAD", server=b"Apache/2.4.72 (Debian)": bool(group("trixie", "php8.4", 80, "allowed", allow(first, control, server), allow(second, last, server)))  # noqa: E731
+    asks = lambda server: needed(80, "allowed", [{"port": 80, "question": "http /", "answers": [base64.b64encode(web(b"200", server)).decode()]}])  # noqa: E731
     invalid = web(b"400", b"squid/5.7", b"X-Squid-Error: ERR_INVALID_URL 0\r\n")
     checks = {
         "OpenSSL of a container of another system": not any([tls("trixie", 443, "library", b"Apache/2.4.52 (Ubuntu)", b"\x50", hello), tls("trixie", 443, "library", b"Apache/2.4.57 (Debian)", b"\x50", hello), tls("trixie", 443, "library", b"Apache/2.4.72 (Debian)", b"\x50", hello), tls("jammy", 443, "library", b"nginx/1.18.0 (Ubuntu)", b"\x50", hello), tls("jammy", 443, "library", b"Apache/2.4.52 (Ubuntu)\r\nVia: 1.1 varnish", b"\x50", hello),
@@ -122,6 +126,12 @@ def marks(patches):
         "rsync and its lines": [is_(copy(n), {"mark": True}) and copy(n)["likely"] for n in (b"1150", b"1159", b"1168")] == sorted({copy(n)["likely"] for n in (b"1150", b"1159", b"1168")}, reverse=True),
         "Samba that signs in the new way": share(b"\x02\0")["likely"] > share(b"\x01\0")["likely"],
         "Squid and the ends of lines with a broken control": is_(proxy("trixie", "transfer", asked(b"\n").replace(b"501", b"400"), b""), {"mark": False}), "Squid and the ends of lines": proxy("trixie", "transfer", asked(b"\n"), b"")["likely"] > proxy("trixie", "transfer", asked(b"\r\n"), b"")["likely"], "Squid and another kind of address": is_(proxy("bookworm", "gopher", invalid, web(b"403", b"squid/5.7", b"X-Squid-Error: ERR_ACCESS_DENIED 0\r\n")), {"mark": True}),
+        "Apache named only in a page": not php(b"200 OK", b"404 Not Found", server=b"nginx\r\n\r\nServer: Apache"),
+        "questions for a new Apache": asks(b"Apache/2.4.72 (Debian)") and asks(b"Apache/2.4.28") and asks(b"Apache/2.4.102 (Unix)"), "questions for an old or hidden Apache": not any(map(asks, (b"Apache/2.4.27", b"Apache/2.4.6 (CentOS)", b"Apache/2.2.15", b"Apache", b"nginx\r\n\r\nServer: Apache/2.4.72", b"nginx\n\nServer: Apache/2.4.72", b"Apache/2.4.72\r\nServer: Apache/2.4.6"))),
+        "questions for SIP": needed(5070, "options", []), "no library question for Dovecot": not any(n.startswith("library") for p in (110, 143, 993, 995) for n, _ in TCP[p]),
+        "PHP inside Apache": php(b"200 OK", b"404 Not Found"), "PHP-FPM behind Apache": php(b"200 OK", b"200 OK", b""), "Apache without PHP": not php(b"200 OK", b"200 OK"),
+        "Apache that passes all on": not php(b"200 OK", b"200 OK", b"", b""), "Apache that refuses OPTIONS": not php(b"405 No", b"404 Not Found"), "another server and OPTIONS": not php(b"200 OK", b"404 Not Found", server=b"nginx"),
+        "Kerberos of MIT": bool(group("trixie", "krb5", 88, "service", b"\0\0\0q~o0m\xab\r\x1b\x0bPROCESS_TGS")), "another Kerberos": group("trixie", "krb5", 88, "service", b"\0\0\0q~o0m\xab\r\x1b\x0bNo PA-DATA") is None,
         "Exim before": is_(exim(no, yes), {"mark": True}) and exim(no, yes)["likely"] > 0, "Exim after": is_(exim(no, no), {"mark": True}), "Exim that takes everything": is_(exim(yes, yes), unsure),
         "nginx before": is_(nginx(fine, fine), {"mark": False, "weak": True, "open": 0}), "nginx with small buffers": is_(nginx(bad, bad), {"mark": False, "weak": False}),
         "another server before nginx": is_(nginx(fine, web(b"400", b"cloud")), {"weak": False}),

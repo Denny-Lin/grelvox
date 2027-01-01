@@ -130,6 +130,30 @@ d12r-y1     debian:bookworm-20230904 20241004 no  fifth-rest
 d12r-y2     debian:bookworm-20230904 20251023 yes fifth-rest
 d13r-y1     debian:trixie-20250811   20260711 no  fifth-rest
 d13r-y2     debian:trixie-20250811   20251014 yes fifth-rest
+u22-z1      ubuntu:jammy-20220428    20230518 no  sixth
+u22-z2      ubuntu:jammy-20220428    20251028 yes sixth
+u24-z1      ubuntu:noble-20240423    20241028 no  sixth
+u24-z2      ubuntu:noble-20240423    20250509 yes sixth
+d12-z1      debian:bookworm-20230904 20241127 no  sixth
+d12-z2      debian:bookworm-20230904 20251206 yes sixth
+d13-z1      debian:trixie-20250811   20251127 no  sixth
+d13-z2      debian:trixie-20250811   20251107 yes sixth
+u22m-z1     ubuntu:jammy-20220428    20250529 no  sixth-more
+u22m-z2     ubuntu:jammy-20220428    20260902 no  sixth-more
+u24m-z1     ubuntu:noble-20240423    20250624 no  sixth-more
+u24m-z2     ubuntu:noble-20240423    20250412 no  sixth-more
+d12m-z1     debian:bookworm-20230904 20251223 no  sixth-more
+d12m-z2     debian:bookworm-20230904 20250901 no  sixth-more
+d13m-z1     debian:trixie-20250811   20251207 no  sixth-more
+d13m-z2     debian:trixie-20250811   20251224 no  sixth-more
+u22r-z1     ubuntu:jammy-20220428    20240807 no  sixth-rest
+u22r-z2     ubuntu:jammy-20220428    20231021 yes sixth-rest
+u24r-z1     ubuntu:noble-20240423    20260412 no  sixth-rest
+u24r-z2     ubuntu:noble-20240423    20260927 yes sixth-rest
+d12r-z1     debian:bookworm-20230904 20240102 no  sixth-rest
+d12r-z2     debian:bookworm-20230904 20240802 yes sixth-rest
+d13r-z1     debian:trixie-20250811   20260611 no  sixth-rest
+d13r-z2     debian:trixie-20250811   20260828 yes sixth-rest
 d11-x1      debian:bullseye-20230904 20250801 no  other
 u20-x1      ubuntu:focal             now      no  other
 d11m-x1     debian:bullseye-20230904 20250801 no  other-more
@@ -139,6 +163,7 @@ d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 # "third" has days that a random number chose, for the questions that came from reading the fixes.
 # "fourth" has new random days, for everything that came after that.
 # "fifth" has other random days, for the rules after the faults that "fourth" and a review showed.
+# "sixth" has new random days, for the questions that show PHP and Kerberos.
 # "other" has releases that are not in the patch data: no CVE may be sure or likely there.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
@@ -146,7 +171,7 @@ mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|other)$/web/; s/^(exam|second|third|fourth|fifth|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "$1" >> ../work/not-built; echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"

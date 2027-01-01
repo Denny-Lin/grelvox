@@ -72,7 +72,7 @@ HINTS = [
     (None, rb"Server: nginx\r", "nginx", None, None), (None, rb"Server: Apache\r", "apache2", None, None), (None, rb"Server: Transmission\r", "transmission", None, None),
     (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat10/tomcat-users\.xml</code>", "tomcat10", None, None), (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat9/tomcat-users\.xml</code>", "tomcat9", None, None),
     ({5222}, rb"This server does not serve ", "prosody", None, None),
-    (None, rb"(?i)<title>[^<]*Privoxy|Privoxy@", "privoxy", None, None), ({88}, rb"CLIENT_NOT_FOUND", "krb5", None, None), ({3690}, rb"\( success \( 2 2 ", "subversion", None, None),
+    (None, rb"(?i)<title>[^<]*Privoxy|Privoxy@", "privoxy", None, None), ({88}, rb"CLIENT_NOT_FOUND|PROCESS_TGS", "krb5", None, None), ({3690}, rb"\( success \( 2 2 ", "subversion", None, None),
     ({9418}, rb"ERR access denied or repository not exported", "git", None, None), ({5432}, rb"Fpostmaster\.c|Fbackend_startup\.c", "postgresql", None, None),
     (None, rb"(?i)<title>Cockpit</title>|[\"'/]cockpit/static/", "cockpit", None, None), ({6600}, rb"OK MPD", "mpd", None, None), ({6432}, rb"Mbad packet header", "pgbouncer", None, None),
 ]
@@ -491,10 +491,18 @@ def direct(answers, port):
 
 
 def behind(answers):
-    """Ports of an Apache with PHP that no page shows. The packages of PHP forbid names that end in .phps, whether the file is there or not."""
+    """Ports of an Apache with PHP that no page shows. The packages of PHP forbid names that end in .phps, whether the file is there or not.
+    They also give it the names that end in .phar: inside Apache it says that such a file is not there, where Apache itself
+    answers OPTIONS for any name, and for PHP-FPM the list of what is allowed is empty."""
     state = {(a["port"], a["question"]): re.match(rb"\nHTTP/1\.\d (\d+)", text) for a, _, text in answers if re.search(rb"\nServer: Apache", spoken(a))}
-    return [port for (port, question), found in state.items() if question == "http /lab.phps" and found and found.group(1) == b"403"
-            and state.get((port, "http /lab-not-there")) and state[port, "http /lab-not-there"].group(1) == b"404"]
+    ports = {port for (port, question), found in state.items() if question == "http /lab.phps" and found and found.group(1) == b"403"
+             and state.get((port, "http /lab-not-there")) and state[port, "http /lab-not-there"].group(1) == b"404"}
+    for answer, _, _ in answers:
+        parts = [re.split(rb"\r?\n\r?\n", base64.b64decode(a))[0] + b"\r" for a in answer.get("answers", [])]
+        if answer["question"] == "allowed" and len(parts) == 2 and all(re.search(rb"\nServer: Apache", p) for p in parts) and re.match(rb"HTTP/1\.1 200 .*?\nAllow: [A-Z]", parts[0], re.S):
+            if re.match(rb"HTTP/1\.1 (?:404 |200 .*?\nAllow: *\r)", parts[1], re.S):
+                ports.add(answer["port"])
+    return sorted(ports)
 
 
 def terrapin(patches, system, ip, answers, out):

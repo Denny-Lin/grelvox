@@ -173,6 +173,14 @@ def kerberos(realm):
     return struct.pack(">I", len(request)) + request
 
 
+def service(realm):
+    """A ticket for the service of a realm that does not exist, with no name of a user and without the ticket that it needs. MIT says at which step it stopped."""
+    name = der(0x30, der(0xA0, der(2, b"\x02")), der(0xA1, der(0x30, der(0x1B, b"krbtgt"), der(0x1B, realm))))
+    body = der(0x30, der(0xA0, der(3, bytes(5))), der(0xA2, der(0x1B, realm)), der(0xA3, name), der(0xA5, der(0x18, b"20370101000000Z")), der(0xA7, der(2, b"\x01")), der(0xA8, der(0x30, der(2, b"\x12"))))
+    request = der(0x6C, der(0x30, der(0xA1, der(2, b"\x05")), der(0xA2, der(2, b"\x0c")), der(0xA4, body)))
+    return struct.pack(">I", len(request)) + request
+
+
 def winrm(ip):
     return b"POST /wsman HTTP/1.1\r\nHost: %s\r\nAuthorization: Negotiate %s\r\nContent-Length: 0\r\n\r\n" % (ip.encode(), base64.b64encode(NTLM))
 
@@ -181,6 +189,9 @@ def line(first, *heads):
     return b"\r\n".join([first, b"Host: lab.invalid", b"User-Agent: lab", b"Connection: close", *heads, b"", b""])
 
 
+# Apache itself answers OPTIONS for any name; PHP inside it says that the file is not there. With Max-Forwards PHP-FPM is not asked.
+# Before 2.4.28 the answer could hold a piece of memory (CVE-2017-9798), so it is asked only where a newer version shows.
+ALLOWED = ("allowed", [line(b"OPTIONS /lab-not-there HTTP/1.1", b"Max-Forwards: 0"), "again", line(b"OPTIONS /lab-not-there.phar HTTP/1.1", b"Max-Forwards: 0")])
 # Two requests of the same size: few long lines, then a thousand short ones. For Squid a name that cannot exist.
 HEADS = ("heads", [line(b"GET / HTTP/1.1", *[b"a: " + b"b" * 995] * 4), "again", line(b"GET / HTTP/1.1", *[b"a:"] * 1000)])
 # Three pairs for Tomcat: a body in pieces with HTTP/1.0, HEAD without a version of HTTP, and a part of a page for HEAD.
@@ -189,9 +200,9 @@ TOMCAT = [("chunked", [line(b"GET /lab-not-there HTTP/1.1", b"Transfer-Encoding:
 VARNISH = [("two hosts", [b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\nHost: lab.invalid\r\n\r\n", b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\n\r\n"]),
            ("no host", [line(b"GET http://lab.invalid/lab-not-there HTTP/1.1"), "again", line(b"GET http:///lab-not-there HTTP/1.1")])]
 # Asked only when an earlier answer at the same port shows that the program is there. A web server before Tomcat would write these down as bad.
-ONLY = {"literal": rb"Exim", "chunk": rb"Postfix", **dict.fromkeys((n for n, _ in TOMCAT), rb"(?is)\A(?!.*\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"), **dict.fromkeys((n for n, _ in VARNISH), rb"\(Varnish/|\nX-Varnish:"),
+ONLY = {"allowed": rb"\AHTTP/1\.1 (?:(?!\r?\n\r?\n).)*?\nServer: Apache/2\.4\.(?:2[89]|[3-9]\d|\d{3})\b", "literal": rb"Exim", "chunk": rb"Postfix", **dict.fromkeys((n for n, _ in TOMCAT), rb"(?is)\A(?!.*\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"), **dict.fromkeys((n for n, _ in VARNISH), rb"\(Varnish/|\nX-Varnish:"),
         "http /js/tmpl/connection.ejs": rb"RabbitMQ", "http /js/tmpl/overview.ejs": rb"RabbitMQ"}
-MORE = {80: [HEADS, *TOMCAT, *VARNISH], 8080: [HEADS, *TOMCAT], 6081: VARNISH,
+MORE = {80: [ALLOWED, HEADS, *TOMCAT, *VARNISH], 8080: [ALLOWED, HEADS, *TOMCAT], 6081: VARNISH,
         3128: [("transfer", [line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: lab"), "again", line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: identity")]),
                ("gopher", [line(b"GET / HTTP/1.1"), "again", line(b"GET gopher://lab.invalid/ HTTP/1.1")])]}
 
@@ -212,7 +223,7 @@ TCP = {
     53: [("version", [dns(b"version.bind", True)]), ("authors", [dns(b"authors.bind", True)]), ("class", [dns(b"localhost", True, b"\0\1\0\xfe")]), ("any", [dns(b"localhost", True, b"\0\xff\0\1")]), *ODD], 5301: [("version", [dns(b"version.bind", True)])], 5302: [("version", [dns(b"version.bind", True)])],
     110: [("capa", [None, b"CAPA\r\n", b"QUIT\r\n"])], 143: [("capability", IMAP)],
     119: [("banner", [None, b"CAPABILITIES\r\n", b"QUIT\r\n"])],
-    88: [("error", [kerberos(b"LAB-NOT-THERE")])], 389: [("rootdse", [LDAP]), ("monitor", [MONITOR])], 445: [("ntlm", SMB), ("signing", [SIGNING]), ("comment", SMB + LATER[1:])],
+    88: [("service", [service(b"LAB-NOT-THERE")]), ("error", [kerberos(b"LAB-NOT-THERE")])], 389: [("rootdse", [LDAP]), ("monitor", [MONITOR])], 445: [("ntlm", SMB), ("signing", [SIGNING]), ("comment", SMB + LATER[1:])],
     783: [("ping", [b"PING SPAMC/1.2\r\n\r\n"]), ("headers", [b"HEADERS SPAMC/1.2\r\nContent-length: %d\r\n\r\n%s" % (len(MAIL), MAIL)])], 873: [("greeting", [None]), ("refusal", [None, b"@RSYNCD: 29\n#list\n", "again", None, write_here])],
     1883: [("version", [MQTT, SYS]), ("uptime", [MQTT, UPTIME]), ("first", [b"\xc0"])], 2181: [("srvr", [b"srvr"]), ("envi", [b"envi"])],
     3306: [("greeting", [None])], 3310: [("version", [b"zVERSION\0"])], 3389: [("ntlm", [RDP, "tls", CREDSSP])],
@@ -297,6 +308,8 @@ def tcp(ip, port, name, steps):
 def needed(port, name, out):
     """Strict guards count each visit to a mail server that ends without a login, and five are too many. So there nothing is asked twice."""
     seen = lambda at, pattern: any(re.search(pattern, base64.b64decode(x), re.S) for a in out if a["port"] == at for x in a.get("answers", []))  # noqa: E731
+    if name == "allowed" and seen(port, rb"\nServer: Apache/(?:1|2\.[0-3]|2\.4\.(?:\d|1\d|2[0-7])\b)"):
+        return False  # an older one stands before it or behind it
     if name in ONLY:
         return seen(port, ONLY[name])
     if name.startswith("library") and port in (25, 465):  # only Postfix names its release, and nobody uses an answer without that
