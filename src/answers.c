@@ -67,13 +67,14 @@ void write_answer(FILE *to, const struct answer *answer, bool first)
 }
 
 /* One entry of another kind for each computer, so that --recheck still knows what was not asked */
-void write_host(FILE *to, const struct host *host, int level, bool first)
+void write_host(FILE *to, const struct host *host, bool first)
 {
 	fputs(first ? "[\n{\"ip\": " : ",\n{\"ip\": ", to);
 	write_words(to, host->ip);
 	fputs(", \"port\": 0, \"kind\": \"host\", \"question\": \"\", \"answers\": [], \"name\": ", to);
 	write_words(to, host->name);
-	fprintf(to, ", \"level\": %d, \"answered\": %s, \"single\": %s, \"silent\": %zu, \"untried\": %zu, \"unfinished\": ", level, host->alive ? "true" : "false", host->single ? "true" : "false", host->silent, host->untried);
+	fprintf(to, ", \"level\": %d, \"answered\": %s, \"single\": %s, \"unsure\": %s, \"silent\": %zu, \"silent_udp\": %zu, \"untried\": %zu, \"unfinished\": ", host->level, host->alive ? "true" : "false",
+		host->single ? "true" : "false", host->unsure ? "true" : "false", host->silent, host->silent_udp, host->untried);
 	write_words(to, host->unfinished);
 	fputs(", \"open\": [", to);
 	for (size_t i = 0; i < host->n_open; i++)
@@ -90,7 +91,7 @@ static size_t count_at(const struct json *from, const char *name)
 
 void read_host(struct host *host, const struct json *from)
 {
-	const struct json *answered = at(from, "answered"), *single = at(from, "single"), *open = at(from, "open");
+	const struct json *answered = at(from, "answered"), *single = at(from, "single"), *open = at(from, "open"), *unsure = at(from, "unsure");
 
 	host->name = words_at(from, "name");
 	host->unfinished = words_at(from, "unfinished");
@@ -98,7 +99,9 @@ void read_host(struct host *host, const struct json *from)
 	host->single = single && single->kind == BOOLEAN && single->number != 0;
 	host->silent = count_at(from, "silent");
 	host->untried = count_at(from, "untried");
-	host->unsure = false;
+	host->silent_udp = count_at(from, "silent_udp");
+	host->level = (int)count_at(from, "level");
+	host->unsure = unsure && unsure->kind == BOOLEAN && unsure->number != 0;
 	if (!open || open->kind != LIST)
 		return;
 	host->open = take(&host->pool, open->n * sizeof(*host->open));

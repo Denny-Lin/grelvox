@@ -324,6 +324,23 @@ static void read_shown(struct pool *pool, struct seen *seen)
 		}
 }
 
+/* A web server can send a page in pieces with the size between them, and a version can stand on both sides. */
+static struct bytes without_marks(struct pool *pool, struct bytes from)
+{
+	struct text out = {.pool = pool};
+	struct match match;
+	size_t at = 0;
+
+	if (!has("(?i)\\nTransfer-Encoding: *chunked", from))
+		return from;
+	while (find("(?<=[\\w.+~-])\\r\\n[0-9a-fA-F]{1,8}\\r\\n(?=[\\w.+~-])", from, at, &match)) {
+		put(&out, from.p + at, match.from[0] - at);
+		at = match.to[0];
+	}
+	put(&out, from.p + at, from.n - at);
+	return done(&out);
+}
+
 static struct seen *read_answers(struct pool *pool, struct answer *answers, size_t n, size_t *n_seen)
 {
 	struct seen *out = take(pool, n * sizeof(*out));
@@ -347,7 +364,7 @@ static struct seen *read_answers(struct pool *pool, struct answer *answers, size
 			continue;
 		if (!seen->n_parts)
 			put(&text, "\n", 1);
-		seen->text = done(&text);
+		seen->text = without_marks(pool, done(&text));
 		seen->spoken = spoken(pool, &answers[i], seen->parts, seen->n_parts);
 		put(&head, "\n", 1);
 		put(&head, seen->spoken.p, seen->spoken.n);
@@ -1226,7 +1243,8 @@ static void speak(struct pool *pool, struct votes *votes, int system, int port, 
 	for (size_t i = 0; i < n; i++)
 		if (votes->voices[system][i].port == port && same_words(votes->voices[system][i].program, program))
 			return;
-	votes->voices[system] = more(pool, votes->voices[system], n * sizeof(struct voice), (n + 1) * sizeof(struct voice));
+	if (!(n & (n - 1))) /* 0 or a power of two: full */
+		votes->voices[system] = more(pool, votes->voices[system], n * sizeof(struct voice), (n ? n * 2 : 1) * sizeof(struct voice));
 	votes->voices[system][votes->n_voices[system]++] = (struct voice){port, program};
 }
 
@@ -1319,19 +1337,23 @@ static int which_release(struct state *s, struct votes *votes)
 }
 
 /* Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says: Debian
- * gives updates for two releases the same date. */
+ * gives updates for two releases the same date. The server at port 22 decides, or else one that names its whole package:
+ * another one can run in a container. */
 static bool confirm(struct state *s)
 {
-	bool confirmed = false;
+	bool fitting[3] = {false}, other[3] = {false};
 
+	if (s->v.system < 0)
+		return false;
 	for (size_t i = 0; i < s->n_seen; i++)
 		for (size_t k = 0; k < s->seen[i].n_shown; k++) {
 			const struct shown *shown = &s->seen[i].shown[k];
 			const char *mine, *form;
 			const struct source *about;
 			bool is_package, fits = false;
+			int weight;
 
-			if (!same_words(shown->source, "openssh") || s->v.system < 0 || has(OTHERS, s->seen[i].text))
+			if (!same_words(shown->source, "openssh") || has(OTHERS, s->seen[i].text))
 				continue;
 			mine = package(s->pool, shown->version);
 			is_package = strchr(mine, '-') != NULL;
@@ -1339,12 +1361,20 @@ static bool confirm(struct state *s)
 			about = source_of(s->data, s->v.system, "openssh");
 			for (size_t v = 0; about && v < about->n_versions; v++)
 				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
-			if (fits)
-				confirmed = true;
-			else
-				s->v.system = -1;
+			weight = s->seen[i].answer->port == 22 ? 2 : is_package;
+			fitting[weight] = fitting[weight] || fits;
+			other[weight] = other[weight] || !fits;
 		}
-	return confirmed;
+	for (int weight = 2; weight >= 0; weight--) {
+		if (other[weight]) {
+			s->v.system = -1;
+			s->v.torn = fitting[0] || fitting[1] || fitting[2];
+			return false;
+		}
+		if (fitting[weight])
+			return true;
+	}
+	return false;
 }
 
 /* What the answers show by themselves: versions, dates of files, build numbers and lines of the source code */

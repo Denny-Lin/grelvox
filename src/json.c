@@ -8,6 +8,7 @@ struct reader {
 	struct pool *pool;
 	const char *p, *end, *why;
 	int depth;
+	size_t values;
 };
 
 static void skip(struct reader *r)
@@ -122,6 +123,8 @@ static bool read_value(struct reader *r, struct json *out)
 	skip(r);
 	if (r->p >= r->end)
 		return fail(r, "the text ends too early");
+	if (++r->values > 10000000)
+		return fail(r, "too many values for one file");
 	open = *r->p;
 	if (open == '"') {
 		out->kind = WORDS;
@@ -198,7 +201,7 @@ static bool read_value(struct reader *r, struct json *out)
 
 struct json *read_json(struct pool *pool, struct bytes from, const char **why)
 {
-	struct reader r = {pool, from.p, from.p + from.n, NULL, 0};
+	struct reader r = {pool, from.p, from.p + from.n, NULL, 0, 0};
 	struct json *out = take(pool, sizeof(*out));
 	bool good = read_value(&r, out);
 

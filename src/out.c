@@ -260,7 +260,7 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	if (fixed && verbose)
 		fprintf(to, "  %zu more CVEs are probably fixed, if it was updated as a whole\n", fixed);
 	if (!any)
-		fputs(v->system >= 0 ? "  No missing update found in what could be judged\n" : "  Nothing could be judged: only Ubuntu 22.04 and 24.04, Debian 12 and 13 are known\n", to);
+		fputs(v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its SSH servers belong to different systems\n" : "  Nothing could be judged: only Ubuntu 22.04 and 24.04, Debian 12 and 13 are known\n", to);
 	for (size_t i = 0, n = 0; verbose && i < v->n; i++)
 		if (!is_judged(said[i]) && *said[i]->source != '?') {
 			char port[16];
@@ -288,6 +288,8 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 		fputc('\n', to);
 	if (host->silent)
 		fprintf(to, "  No answer at %zu port%s: a firewall drops what comes there\n", host->silent, host->silent == 1 ? "" : "s");
+	if (host->silent_udp && verbose)
+		fprintf(to, "  No answer at %zu port%s with UDP. Closed ports often say nothing there\n", host->silent_udp, host->silent_udp == 1 ? "" : "s");
 	if (host->unsure)
 		fputs("  This file does not say whether everything was asked\n", to);
 	if (host->unfinished)
@@ -392,7 +394,7 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 		fputs("null", hosts);
 	fprintf(hosts, ", \"finished\": %s, \"not_finished_because\": ", host->unfinished ? "false" : host->unsure ? "null" : "true");
 	write_words(hosts, host->unfinished);
-	fprintf(hosts, ", \"silent_ports\": %zu, \"untried_ports\": %zu, \"open_ports\": [", host->silent, host->untried);
+	fprintf(hosts, ", \"silent_ports\": %zu, \"silent_udp_ports\": %zu, \"untried_ports\": %zu, \"open_ports\": [", host->silent, host->silent_udp, host->untried);
 	for (size_t i = 0; i < host->n_open; i++)
 		fprintf(hosts, "%s%d", i ? ", " : "", host->open[i]);
 	fputs("], \"unknown_ports\": [", hosts);

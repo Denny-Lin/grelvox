@@ -7,9 +7,11 @@ ADDRESS is 127.0.0.1 or ::1.
 import concurrent.futures
 import json
 import os
+import resource
 import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,7 +20,7 @@ import time
 
 HERE = (sys.argv + ["127.0.0.1"])[3]
 FAMILY = socket.AF_INET6 if ":" in HERE else socket.AF_INET
-OPEN = {}
+OPEN, QUEUES, UDP = {}, [], {}
 FOLDER = tempfile.mkdtemp()
 
 
@@ -93,6 +95,106 @@ def once(peer, state):
     peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
 
 
+def resets(port):
+    """Accepts and breaks off at once, often before the visitor knows that the port is open"""
+    sock = socket.create_server((HERE, port), family=FAMILY)
+
+    def loop():
+        while True:
+            peer, _ = sock.accept()
+            peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            peer.close()
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def takes_time(peer, state):
+    """A good web server that needs a second for each page"""
+    peer.recv(65536)
+    time.sleep(1)
+    peer.sendall(web)
+
+
+def loses(peer, state):
+    """Does not hear the first visitor"""
+    visit = state["visits"]
+    peer.recv(65536)
+    if visit > 1:
+        peer.sendall(b"OK 1.1.19.1\r\n")
+
+
+def breaks_off(text, rest=b""):
+    """Sends half a version. The rest comes much too late, or never."""
+    def talk(peer, state):
+        peer.settimeout(0.3)
+        try:
+            peer.recv(65536)
+        except OSError:
+            pass
+        peer.sendall(text)
+        if rest:
+            time.sleep(12)
+            peer.sendall(rest)
+    return talk
+
+
+def changes(second):
+    """Answers the first visitor well, and the others differently"""
+    def talk(peer, state):
+        visit = state["visits"]
+        peer.recv(65536)
+        peer.sendall(web if visit == 1 else second)
+    return talk
+
+
+def patient(peer, state):
+    """Lets a visitor wait between two lines of the greeting, as Postfix does, to see whether it speaks too early. Or before the first one."""
+    if "late" in state:
+        peer.settimeout(8)
+    else:
+        peer.sendall(b"220-one moment\r\n")
+        peer.settimeout(6)
+    try:
+        state["early"] = state.get("early", b"") + peer.recv(65536)
+    except OSError:
+        peer.sendall(b"220 ready\r\n")
+        peer.settimeout(3)
+        state["got"] += peer.recv(65536)
+
+
+def full(port):
+    """A port that gives no answer, as behind a firewall: its queue of visitors is full"""
+    sock = socket.socket(FAMILY)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((HERE, port))
+    sock.listen(1)
+    QUEUES.append(sock)
+    for _ in range(6):
+        visitor = socket.socket(FAMILY)
+        visitor.setblocking(False)
+        visitor.connect_ex((HERE, port))
+        QUEUES.append(visitor)
+
+
+def udp_silent(port):
+    """Hears the questions and says nothing"""
+    sock = socket.socket(FAMILY, socket.SOCK_DGRAM)
+    sock.bind((HERE, port))
+    sock.setblocking(False)
+    UDP[port] = sock
+
+
+def heard():
+    """The ports with UDP that got a question since the last time"""
+    out = set()
+    for port, sock in UDP.items():
+        try:
+            while sock.recv(65536):
+                out.add(port)
+        except OSError:
+            pass
+    return out
+
+
 def udp_server(peer_port):
     """Answers each question with UDP"""
     sock = socket.socket(FAMILY, socket.SOCK_DGRAM)
@@ -146,6 +248,8 @@ TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 TLS.load_cert_chain(FOLDER + "/cert", FOLDER + "/key")
 web = b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\nContent-Length: 2\r\n\r\nhi"
 ssh = b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1"
+SILENT, REFUSING = range(21000, 21020), (6011, 6012, 6013, 6014, 6015, 6016)
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(8192, resource.getrlimit(resource.RLIMIT_NOFILE)[1]), resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 serve(2222, lines(ssh + b"\r\n", {}))
 serve(8080, lines(b"", {b"GET": web, b"OPTIONS": web, b"HEAD": web}, ends=True))
 serve(11211, lines(b"", {b"version": b"VERSION 1.6.14\r\n", b"stats": b"STAT pid 1\r\nEND\r\n"}))
@@ -161,15 +265,64 @@ serve(4222, leaves)
 serve(3493, lines(b"", {}, last=b"421 too many visitors\r\n"))
 serve(8000, once)
 udp_server(3478)
+# What breaks off, changes its mind or is hidden
+php = b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\nX-Powered-By: PHP/8.1.2-1ubuntu2.2"
+serve(2223, lines(ssh + b"3\r\n", {}))
+HALVES = {8888: breaks_off(php, b"3\r\nContent-Length: 0\r\n\r\n"), 8200: breaks_off(php), 6006: breaks_off(ssh), 8222: breaks_off(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\nPHP/8.1.2-1ubuntu2.2"),
+          8404: breaks_off(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n14\r\nPHP/8.1.2-1ubuntu2.2")}
+CHANGES = {9090: b"", 9095: b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n", 9091: b"HTTP/1.1 403 Forbidden\r\nContent-Length: 36\r\n\r\nYour address is blocked by CrowdSec."}
+for port, talk in HALVES.items():
+    serve(port, talk)
+for port, answer in CHANGES.items():
+    serve(port, changes(answer))
+RESETS = range(6021, 6033)
+for port in RESETS:
+    resets(port)
+serve(9092, takes_time)
+serve(4730, loses)
+serve(2121, patient)
+serve(6008, lines(b"SSH-2.0-OpenSSH_9.7\r\n", {}))  # from a container
+for port in REFUSING:
+    serve(port, lines(b"421 too many connections\r\n", {}))
+for port in SILENT:
+    full(port)
+for port in (5060, 5301, 5302, 1812):
+    udp_silent(port)
+MANY = range(23000, 24003)
+for port in MANY:
+    serve(port, leaves)
+try:  # a server that refuses at its first port is not asked at the second. Only root can test it on some systems.
+    serve(143, lines(b"421 too many connections\r\n", {}))
+    serve(993, silent)
+    udp_silent(161)
+except OSError:
+    print("not tested: two ports of one server, SNMP")
 
 with concurrent.futures.ThreadPoolExecutor() as pool:
     jobs = {"good": ("-p", "2222,8080,8443,11211"), "bad": ("-p", "6379,3306,5432,4222,3493"), "none": ("-p", "9,10,11"), "coded": ("-p", "2222", "--exit-code", "7"), "split": ("-p", "6001"), "endless": ("-p", "6002"),
-            "strange": ("-p", "6003"), "once": ("-p", "8000"), "udp": ("-p", "3478"), "paced": ("-p", "20001-20021", "--rate", "5")}
+            "strange": ("-p", "6003"), "once": ("-p", "8000"), "udp": ("-p", "3478"), "paced": ("-p", "20001-20021", "--rate", "5"),
+            "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
+            **{"changes %d" % port: ("-p", str(port)) for port in CHANGES}}
     done = {name: pool.submit(run, *options, HERE) for name, options in jobs.items()}
     done["name"] = pool.submit(run, "-p", "9", "nowhere.invalid", HERE)
     stopped = [pool.submit(interrupted, s) for s in (signal.SIGINT, signal.SIGTERM)]
     done, stopped = {name: one.result() for name, one in done.items()}, [one.result() for one in stopped]
 good, bad = done["good"], done["bad"]
+few = run("-p", "2223,1812,5301,%s" % ",".join(map(str, SILENT[:10])), HERE)  # one after the other: they share the silent ports
+few_heard = heard()
+wall = run("-p", "2223,5060,1812,5301,5302,%d-%d" % (SILENT[0], SILENT[-1]), HERE)
+wall_heard = heard()
+narrow = run("-p", "2223,5060,1812,5301,5302,%s" % ",".join(map(str, SILENT[:12])), HERE)
+narrow_heard = heard()
+wide = run("-p", "2223,%d-%d" % (SILENT[0], SILENT[-1]), "--level", "2", HERE)
+refusing = run("-p", ",".join(map(str, REFUSING)) + ",9092", HERE)
+OPEN[2121]["late"] = True
+late = run("-p", "2121", HERE)
+heard()
+if 161 in UDP:
+    run("-p", "161", HERE)
+snmp_heard = heard()
+both = run("-p", "143,993", HERE) if 993 in OPEN else None
 ports = {s["port"]: s for h in good["json"]["hosts"] for s in h["services"]}
 visits = OPEN[2222]["visits"]
 
@@ -196,6 +349,7 @@ def fits(value, schema):
 SCHEMA = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "output.schema.json")))
 again = run("--recheck", done["once"]["kept"])
 plain = subprocess.run([sys.argv[1], "-q", "--data", sys.argv[2], "-o", "-", "--recheck", good["kept"]], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+screen = subprocess.run([sys.argv[1], "-q", "--data", sys.argv[2], "-o", "/dev/stdout", "--recheck", good["kept"]], stdout=subprocess.PIPE).stdout
 shown = subprocess.run([sys.argv[1], "--dry-run", "127.0.0.1"], stdout=subprocess.PIPE).stdout + b"|" + subprocess.run([sys.argv[1], "--dry-run", "--level", "2", "127.0.0.1"], stdout=subprocess.PIPE).stdout
 certain = {f["cve"] for f in good["json"]["findings"] if f["port"] == 2222 and f["certainty"] == "certain"}
 later = {f["cve"] for f in done["split"]["json"]["findings"] if f["certainty"] == "certain"}
@@ -217,6 +371,21 @@ tests = {
     "a version in two parts": later and later < certain and host(done["split"])["services"][0]["version"] == "8.9p1-3ubuntu0.13",
     "a version without an end is none": not done["endless"]["json"]["findings"] and not host(done["endless"])["services"],
     "an unknown program is named": host(done["strange"])["unknown_ports"] == [6003] and "6003" in done["strange"]["text"],
+    "half a version is none": {(f["source_package"], f["certainty"]) for f in done["halves"]["json"]["findings"] if f["port"] in HALVES and f["certainty"] in ("certain", "likely")} == set()
+        and not any(s["source_package"].startswith("php") and "ubuntu" in s["version"] for s in host(done["halves"])["services"]) and all("port %d stopped in the middle" % port in host(done["halves"])["not_finished_because"] for port in HALVES),
+    "a port that breaks off at once is open": host(done["resets"])["open_ports"] == [2223, *RESETS] and host(done["resets"])["unknown_ports"] == [*RESETS],
+    "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES),
+    "it waits until the greeting is whole": not OPEN[2121].get("early") and late["code"] == 3 and b"SYST" in OPEN[2121]["got"] and host(done["patient"])["finished"],
+    "it asks once more where nothing came": host(done["loses"])["finished"] and OPEN[4730]["visits"] == 2 and done["loses"]["code"] == 0,
+    "a foreign SSH at another port changes nothing": {f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"} == {f["cve"] for f in done["halves"]["json"]["findings"] if f["certainty"] == "certain"} != set(),
+    "too many open ports are not finished": done["many"]["code"] == 3 and host(done["many"])["untried_ports"] == len(MANY) - len(host(done["many"])["open_ports"]) > 0 and "more than" in host(done["many"])["not_finished_because"],
+    "silent ports are counted": host(few)["silent_ports"] == 10 and host(few)["silent_udp_ports"] == 2 == len(few_heard) and host(few)["finished"] and "No answer at 10 ports" in few["text"],
+    "level 1 stops at 14 silent ports": host(wall)["silent_ports"] == 14 and host(wall)["untried_ports"] > 0 and not wall_heard and wall["code"] == 3 and "ports were not tried" in host(wall)["not_finished_because"],
+    "UDP counts there too": host(narrow)["silent_ports"] == 12 and len(narrow_heard) == 2 and narrow["code"] == 3 and "2 questions with UDP were left out" in host(narrow)["not_finished_because"],
+    "no SNMP on level 1": not snmp_heard,
+    "level 2 tries all": host(wide)["silent_ports"] == len(SILENT) and host(wide)["untried_ports"] == 0 and wide["code"] == 0,
+    "two refusals are enough": "so nothing more was asked" in host(refusing)["not_finished_because"] and refusing["code"] == 3 and OPEN[9092]["visits"] == 1,
+    "the second port of a server that refuses": both is None or "so port 993 was not asked" in host(both)["not_finished_because"],
     "a port that closes is not finished": done["once"]["code"] == 3 and not host(done["once"])["finished"],
     "also when judged again": again["code"] == 3 and host(again)["not_finished_because"] == host(done["once"])["not_finished_because"],
     "asks with UDP": len(OPEN["udp", 3478]["got"]) >= 20 and any(a["kind"] == "udp" and a["answers"] for a in done["udp"]["raw"]),
@@ -225,7 +394,7 @@ tests = {
     "stops when told": all(seconds < 3 and code == 3 and not result["complete"] and not result["hosts"][0]["finished"] for seconds, code, result in stopped),
     "excluded": all(excluded(*o) for o in [("--exclude", "127.0.0.1", "127.0.0.1"), ("--exclude", "127.0.0.0/8", "::ffff:127.0.0.1"), ("--exclude", "::ffff:127.0.0.1", "127.0.0.1"), ("--exclude", "127.0.0.1", "localhost")]) and OPEN[2222]["visits"] == visits,
     "the JSON is as described": all(fits(one["json"], SCHEMA) for one in [*done.values(), again]),
-    "nothing but JSON": plain.returncode == 0 and json.loads(plain.stdout)["hosts"][0]["host"] == HERE,
+    "nothing but JSON": plain.returncode == 0 and screen == plain.stdout and json.loads(plain.stdout)["hosts"][0]["host"] == HERE,
     "the word of SNMP only on level 2": [b"161/udp  sysdescr" in x for x in shown.split(b"|")] == [False, True],
     "no fault in memory, no message": not any(one["errors"] for name, one in done.items() if name != "name") and not plain.stderr,
 }

@@ -279,8 +279,19 @@ struct source *source_of(const struct data *data, int system, const char *name)
 }
 
 /* Writes the new data beside the old and then takes its place, so a download that breaks off changes nothing. */
+bool read_day(const char *from, struct tm *to)
+{
+	int y, m, d;
+
+	if (!from || sscanf(from, "%4d-%2d-%2d", &y, &m, &d) != 3 || y < 2000 || m < 1 || m > 12 || d < 1 || d > 31)
+		return false;
+	*to = (struct tm){.tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d};
+	return true;
+}
+
 bool update_data(const char *url, const char *path)
 {
+	struct tm date;
 	struct pool pool = {0};
 	char *part = words(&pool, "%s.part", path), error[CURL_ERROR_SIZE] = "";
 	FILE *file = fopen(part, "wb");
@@ -324,7 +335,7 @@ bool update_data(const char *url, const char *path)
 		if (fixes < 1000) /* each release has several thousand */
 			die("%s: almost no repairs for %s, so the old data stays", url, system_name[i]);
 	}
-	if (!data.date)
+	if (!read_day(data.date, &date))
 		die("%s: it does not say how old it is, so the old data stays", url);
 	drop(&data.pool);
 	if (rename(part, path))

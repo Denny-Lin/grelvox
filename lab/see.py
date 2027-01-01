@@ -131,6 +131,8 @@ SAFE = {993: 143, 995: 110, 465: 25, 636: 389}  # the same service behind TLS
 def shown(answer):
     """[(source, version as shown)] in one answer"""
     out, text = {}, b"\n" + b"\n".join(base64.b64decode(a) for a in answer.get("answers", []))
+    if re.search(rb"(?i)\nTransfer-Encoding: *chunked", text):  # a version can stand on both sides of a size
+        text = re.sub(rb"(?<=[\w.+~-])\r\n[0-9a-fA-F]{1,8}\r\n(?=[\w.+~-])", b"", text)
     head = b"\n" + spoken(answer)
     for ports, pattern, source in RULES:
         if ports is None and answer["kind"] != "tcp" or ports is not None and SAFE.get(answer["port"], answer["port"]) not in ports:
@@ -305,16 +307,18 @@ def read(raw, patches):
         system = best[0][0] if best and (len(best) == 1 or best[0][1] > best[1][1]) else None
         system = system if system in proof | dates | words else None
         # Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says:
-        # Debian gives updates for two releases the same date.
-        confirmed = False
+        # Debian gives updates for two releases the same date. The server at port 22 decides, or else one that names its
+        # whole package: another one can run in a container.
+        confirmed, fitting = False, collections.defaultdict(set)
         for _, versions, text in answers:
             for source, version in versions:
                 if source == "openssh" and system and not re.search(OTHERS, text):
                     mine, form = package(version), stem if "-" in package(version) else upstream
-                    if form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])}:
-                        confirmed = True
-                    else:
-                        system = None
+                    weight = 2 if answer["port"] == 22 else 1 if "-" in mine else 0
+                    fitting[weight].add(form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])})
+        if fitting:
+            confirmed = fitting[max(fitting)] == {True}
+            system = system if confirmed else None
         if confirmed:
             proof.update({system} & dates)
         for answer, versions, text in answers:

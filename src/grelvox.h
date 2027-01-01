@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <time.h>
 
 #define VERSION "0.1"
 
@@ -128,6 +129,7 @@ struct data {
 };
 
 int64_t time_of(const struct json *number);
+bool read_day(const char *from, struct tm *to); /* 2027-01-31 */
 void load_data(struct data *data, const char *path);
 struct source *source_of(const struct data *data, int system, const char *name);
 const char *plain(struct pool *pool, const char *version);
@@ -187,6 +189,7 @@ struct verdict {
 	int system; /* -1: not known */
 	struct said *said;
 	size_t n;
+	bool torn; /* its SSH servers belong to different systems */
 	bool has_span, mixed; /* mixed: its packages are from different times */
 	double from, to; /* when the last update probably was; infinite at an open end */
 };
@@ -239,10 +242,11 @@ struct host {
 	struct answer *answers;
 	size_t n;
 	bool alive, single; /* single: the user named it, and not only its network */
+	int level; /* of the questions; 0: not known */
 	bool unsure; /* only for kept answers: nobody wrote down whether everything was asked */
 	bool endless; /* more open ports than any computer has: something before it answers for all */
 	int *open; /* the open TCP ports */
-	size_t n_open, silent, untried; /* silent: ports without an answer; untried: ports that were left out after them */
+	size_t n_open, silent, silent_udp, untried; /* silent: ports without an answer; untried: ports that were left out after them */
 	const char *unfinished; /* NULL: everything was asked */
 };
 
@@ -252,7 +256,7 @@ void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports
 
 /* ---- out.c ---- */
 
-void write_host(FILE *to, const struct host *host, int level, bool first);
+void write_host(FILE *to, const struct host *host, bool first);
 void read_host(struct host *host, const struct json *from);
 
 struct result {

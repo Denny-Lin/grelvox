@@ -16,7 +16,7 @@ A small example:
 {"id": "192.0.2.10/22/tcp/openssh/CVE-2024-6387", "host": "192.0.2.10", "port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "cve": "CVE-2024-6387", "certainty": "certain", "probably_fixed": false, "fixed_in": "1:8.9p1-3ubuntu0.10", "link": "https://ubuntu.com/security/CVE-2024-6387"}
 ],
 "hosts": [
-{"host": "192.0.2.10", "name": null, "answered": true, "system": "Ubuntu 22.04", "updated_after": "2024-02-10T00:00:00Z", "updated_before": "2024-04-15T00:00:00Z", "finished": true, "not_finished_because": null, "silent_ports": 0, "untried_ports": 0, "open_ports": [22], "unknown_ports": [], "services": [{"port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "judged": true, "maybe_behind": false}]}
+{"host": "192.0.2.10", "name": null, "answered": true, "system": "Ubuntu 22.04", "updated_after": "2024-02-10T00:00:00Z", "updated_before": "2024-04-15T00:00:00Z", "finished": true, "not_finished_because": null, "silent_ports": 0, "silent_udp_ports": 0, "untried_ports": 0, "open_ports": [22], "unknown_ports": [], "services": [{"port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "judged": true, "maybe_behind": false}]}
 ],
 "complete": true
 }
@@ -60,13 +60,14 @@ A small example:
 
 | Field | Meaning |
 |---|---|
-| `host`, `name` | The address, and the name if the target was a name |
+| `host`, `name` | The address, and the name if the target was a name. If a name has no address, both are the name. |
 | `answered` | `false`: nothing at this address answered. Maybe there is no computer, maybe a firewall drops everything. |
 | `system` | For example `Ubuntu 22.04`; `null` if it is not known. Then nothing can be judged. |
 | `updated_after`, `updated_before` | Between these times the computer was probably updated for the last time; `null` if it is not known |
-| `finished` | `false`: some questions were not asked or got no answer. **This does not mean that the computer is safe.** `null`: kept answers from a file that does not say it |
+| `finished` | `false`: a service stopped answering, refused or broke off, or ports were left out (`not_finished_because` tells which). **This does not mean that the computer is safe.** `null`: kept answers from a file that does not say it |
 | `not_finished_because` | The reason, for people |
-| `silent_ports` | How many ports with TCP gave no answer at all, as behind a firewall that drops |
+| `silent_ports` | How many ports with TCP gave no answer at all, as behind a firewall that drops. What is there stays unknown. A few of them alone do not set `finished` to `false`. |
+| `silent_udp_ports` | The same for questions with UDP. Closed ports often say nothing there. |
 | `untried_ports` | How many ports were left out after too many silent ones |
 | `open_ports` | The open ports with TCP |
 | `unknown_ports` | Those of them where the program was not recognised. Nothing can be said about it. |
@@ -74,7 +75,7 @@ A small example:
 
 ## Use it in another program
 
-- Look at `complete`, and at `answered`, `finished` and `unknown_ports` of each host before you treat "no finding" as good news.
+- Look at `complete`, and at `answered`, `finished`, `silent_ports` and `unknown_ports` of each host before you treat "no finding" as good news.
 - Act on `certain` and `likely`. Let a person, or the computer itself (`dpkg -l`), check the others.
 - To repair: update the package of `source_package` at least to `fixed_in`, then restart the service.
 - To see what is new, compare the `id` of two files.

@@ -92,6 +92,7 @@ tests = {
     "strange times": lambda: run("times", [answer(22, ssh, time=t) for t in (-9e300, 9e300, 9e18, -1)]),
     "no list": lambda: run("no-list", None, text='{"ip": 3}'),
     "a text that ends too early": lambda: run("early", None, text='[{"ip": "192.0.2.1", "port": 22, "ki'),
+    "too many values": lambda: run("values", None, text="[" + "0," * 11000000 + "0]"),
     "very deep": lambda: run("deep", None, text="[" * 2000000),
     **{"changed answers %d" % i: (lambda i=i: run("changed%d" % i, changed(i))) for i in range(40)},
 }

@@ -133,6 +133,12 @@ static void add_range(struct targets *t, uint32_t first, uint32_t last)
 	}
 }
 
+/* 0.0.0.0/8 and ::, which some systems take for themselves */
+static bool is_nobody(const struct network *one)
+{
+	return !memcmp(one->address, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", one->family == AF_INET ? 1 : 16);
+}
+
 static void read_target(struct targets *t, const char *from)
 {
 	struct network network;
@@ -143,8 +149,8 @@ static void read_target(struct targets *t, const char *from)
 	if (strchr(from, '%'))
 		die("%s: an address with a zone is not possible", from);
 	if (read_network(from, &network)) {
-		if (!memcmp(network.address, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", network.family == AF_INET ? 1 : 16))
-			die("%s is no address of a computer", from); /* some systems take it for themselves */
+		if (is_nobody(&network))
+			die("%s is no address of a computer", from);
 		if (network.family == AF_INET && strchr(from, '/')) {
 			uint32_t first = (uint32_t)network.address[0] << 24 | (uint32_t)network.address[1] << 16 | (uint32_t)network.address[2] << 8 | network.address[3];
 			uint32_t size = network.bits ? (uint32_t)((uint64_t)1 << (32 - network.bits)) : 0;
@@ -167,6 +173,8 @@ static void read_target(struct targets *t, const char *from)
 		return;
 	}
 	if (sscanf(from, "%3u.%3u.%3u.%3u-%3u%c", &a, &b, &c, &d, &e, &end) == 5 && a < 256 && b < 256 && c < 256 && d <= e && e < 256) {
+		if (!a)
+			die("%s is no address of a computer", from);
 		add_range(t, a << 24 | b << 16 | c << 8 | d, a << 24 | b << 16 | c << 8 | e);
 		return;
 	}
@@ -182,11 +190,21 @@ static void read_target(struct targets *t, const char *from)
 			add_target(t, (struct target){.ip = from, .name = from, .problem = words(&t->pool, "the name has no address: %s", gai_strerror(error)), .single = true});
 			return;
 		}
-		for (struct addrinfo *one = found; one; one = one->ai_next)
-			if (!getnameinfo(one->ai_addr, one->ai_addrlen, ip, sizeof(ip), NULL, 0, NI_NUMERICHOST) && read_network(ip, &network)) {
+		for (struct addrinfo *one = found; one; one = one->ai_next) {
+			const char *problem = NULL;
+
+			if (getnameinfo(one->ai_addr, one->ai_addrlen, ip, sizeof(ip), NULL, 0, NI_NUMERICHOST))
+				continue;
+			if (strchr(ip, '%') || !read_network(ip, &network))
+				problem = "an address with a zone is not possible";
+			else if (is_nobody(&network))
+				problem = "the name leads to no computer";
+			else
 				inet_ntop(network.family, network.address, ip, sizeof(ip));
-				add_target(t, (struct target){.ip = words(&t->pool, "%s", ip), .name = from, .single = true});
-			}
+			if (problem)
+				fprintf(stderr, "grelvox: %s: %s: %s\n", from, ip, problem);
+			add_target(t, (struct target){.ip = words(&t->pool, "%s", ip), .name = from, .problem = problem, .single = true});
+		}
 		freeaddrinfo(found);
 	}
 }
@@ -240,7 +258,7 @@ static int by_ip(const void *a, const void *b)
 static void tidy(struct targets *t)
 {
 	const char **all = take(&t->pool, (t->n + 1) * sizeof(*all));
-	bool *twice = take(&t->pool, t->n + 1);
+	size_t *first = take(&t->pool, (t->n + 1) * sizeof(*first)); /* where it stands in the new list, plus 1 */
 	size_t kept = 0;
 
 	/* A name that leads to an address that must not be touched is left out with all its addresses: they are often the same computer. */
@@ -263,16 +281,23 @@ static void tidy(struct targets *t)
 	qsort(all, t->n, sizeof(*all), by_ip);
 	for (size_t i = 0; i < t->n; i++) {
 		const char **place = bsearch(&t->in[i].ip, all, t->n, sizeof(*all), by_ip);
-		bool skip;
+		bool skip = false;
 
 		while (place > all && !strcmp(place[-1], *place))
 			place--;
-		skip = twice[place - all];
-		twice[place - all] = true;
+		if (first[place - all]) { /* what was said about it holds, in whatever order */
+			struct target *same = &t->in[first[place - all] - 1];
+
+			same->single = same->single || t->in[i].single;
+			same->name = same->name ? same->name : t->in[i].name;
+			continue;
+		}
 		for (size_t k = 0; k < t->n_not; k++)
 			skip = skip || inside(&t->not[k], t->in[i].ip);
-		if (!skip)
-			t->in[kept++] = t->in[i];
+		if (skip)
+			continue;
+		t->in[kept++] = t->in[i];
+		first[place - all] = kept;
 	}
 	t->n = kept;
 }
@@ -355,7 +380,7 @@ static void finish(struct work *w, struct host *host, struct verdict verdict)
 		w->first_saved = true;
 	}
 	if (w->saved) {
-		write_host(w->saved, host, w->options.level, !w->first_saved);
+		write_host(w->saved, host, !w->first_saved);
 		w->first_saved = true;
 		if (fflush(w->saved) && !w->failed)
 			w->failed = errno;
@@ -384,6 +409,7 @@ static void *work_on(void *from)
 		host.ip = w->targets.in[i].ip;
 		host.name = w->targets.in[i].name;
 		host.single = w->targets.in[i].single;
+		host.level = w->options.level;
 		if (w->targets.in[i].problem)
 			host.unfinished = w->targets.in[i].problem;
 		else if (stop_all)
@@ -623,7 +649,17 @@ static bool is_same(const char *a, const char *b)
 {
 	struct stat x, y;
 
-	return a && b && strcmp(a, "-") && (!strcmp(a, b) || (!stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino));
+	return a && b && strcmp(a, "-") && strcmp(b, "-") && (!strcmp(a, b) || (!stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino));
+}
+
+/* Whether what is written there would stand between the lines on the screen. /dev/null and the like take everything. */
+static bool is_stdout(const char *path)
+{
+	struct stat x, y;
+
+	if (path && (!strcmp(path, "/dev/stdout") || !strcmp(path, "/dev/fd/1")))
+		return true;
+	return path && !stat(path, &x) && !fstat(STDOUT_FILENO, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino && (!S_ISCHR(x.st_mode) || isatty(STDOUT_FILENO));
 }
 
 static void close_written(const struct work *w, FILE *file, const char *path)
@@ -655,17 +691,16 @@ static const char *known_elsewhere(const char *option)
 
 static void warn_if_old(const struct data *data)
 {
-	int y, m, d;
+	struct tm date;
+	double days;
 
-	if (!data->date)
+	if (!read_day(data->date, &date)) {
 		fprintf(stderr, "grelvox: the patch data does not say how old it is\n");
-	else if (sscanf(data->date, "%d-%d-%d", &y, &m, &d) == 3) {
-		struct tm tm = {.tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d};
-		double days = difftime(time(NULL), timegm(&tm)) / 86400;
-
-		if (days > 7)
-			fprintf(stderr, "grelvox: the patch data is %.0f days old. Newer repairs are not in it: grelvox --update\n", days);
+		return;
 	}
+	days = difftime(time(NULL), timegm(&date)) / 86400;
+	if (days > 7)
+		fprintf(stderr, "grelvox: the patch data is %.0f days old. Newer repairs are not in it: grelvox --update\n", days);
 }
 
 int main(int argc, char **argv)
@@ -675,7 +710,8 @@ int main(int argc, char **argv)
 	const char *data = NULL, *json = NULL, *save = NULL, *again = NULL, *ports = NULL;
 	bool update = false, dry = false, quiet = false, options_end = false, targets_named = false;
 	struct answer *answers = NULL;
-	size_t n_answers = 0;
+	size_t n_answers = 0, n_lists = 0;
+	const char **lists = take(pool, (size_t)argc * sizeof(*lists));
 	int found = 0, end = 0;
 
 	signal(SIGPIPE, SIG_IGN); /* a write then fails, and OpenSSL has no flag against it */
@@ -719,11 +755,13 @@ int main(int argc, char **argv)
 		} else if (IS("-p")) {
 			ports = value;
 		} else if (IS("-iL")) {
+			lists[n_lists++] = value;
 			read_words_of(&w.targets, value, read_target);
 			targets_named = true;
 		} else if (IS("--exclude") && value) {
 			split(&w.targets, value, add_not);
 		} else if (IS("--excludefile") && value) {
+			lists[n_lists++] = value;
 			read_words_of(&w.targets, value, add_not);
 		} else if (IS("--level") && value) {
 			if (strcmp(value, "1") && strcmp(value, "2"))
@@ -779,8 +817,13 @@ int main(int argc, char **argv)
 		die("--recheck asks nobody, so there is nothing to show with --dry-run");
 	if (is_same(json, save) || is_same(json, again) || is_same(save, again) || is_same(json, data) || is_same(save, data))
 		die("-o, --save, --recheck and --data need different files");
-	if (save && !strcmp(save, "-"))
+	for (size_t i = 0; i < n_lists; i++)
+		if (is_same(json, lists[i]) || is_same(save, lists[i]))
+			die("%s is a list that was read, so nothing is written there", lists[i]);
+	if ((save && !strcmp(save, "-")) || is_stdout(save))
 		die("--save needs a file");
+	if (is_stdout(json))
+		json = "-";
 	if (targets_named && again)
 		die("--recheck asks nobody, so it takes no targets");
 	tidy(&w.targets);
