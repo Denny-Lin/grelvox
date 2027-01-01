@@ -125,7 +125,7 @@ jobs:
           # Ragnar once more, with the data of Ubuntu from here, because ubuntu.com does not answer it in time.
           pip -q install requests
           for d in answers/answers-*/; do
-            [ -s "$d/nmap.xml" ] || continue
+            [ -s "$d/nmap.xml" ] && [ -s "$d/ragnar/distro_cve.py" ] || continue  # Windows has neither patch data here nor Ragnar
             python3 lab/tracker.py "$d/ragnar" "$d/nmap.xml" patches.json > "ragnar-full-$(basename "$d").json"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
