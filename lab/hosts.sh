@@ -58,9 +58,9 @@ u22r-s1     ubuntu:jammy-20220428    20240215 no  second-rest
 u24r-s1     ubuntu:noble-20240423    20250601 no  second-rest
 d12r-s1     debian:bookworm-20230904 20250110 no  second-rest
 d13r-s1     debian:trixie-20250811   20260110 no  second-rest
-d11-x1      debian:bullseye          20250801 no  other
+d11-x1      debian:bullseye-20230904 20250801 no  other
 u20-x1      ubuntu:focal             now      no  other
-d11m-x1     debian:bullseye          20250801 no  other-more
+d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 '
 # The computers "exam" and "exam-more" are for a test with computers that the rules of see.py were not made with. The rules for
 # programs that hide their version came after that test; "second" has other dates, for a second test with the final rules.
