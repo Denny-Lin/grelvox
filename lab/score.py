@@ -47,7 +47,7 @@ PORTS = {
 UDP = {161, 123, 69, 1812, 3478, 5060}
 
 # Our rows: with the questions that are only for users who ask for them, and with programs that hide their version
-ROWS = [("raw", False, False), ("raw+release", False, True), ("raw+slow", True, True)]
+ROWS = [("raw", False, False), ("raw+release", False, True), ("raw+guess", False, True), ("raw+slow", True, True)]
 
 
 def fits(source, wanted):
@@ -74,7 +74,7 @@ def truths(work, patches):
             if not re.search(r"^(tcp +LISTEN|udp +UNCONN)\s+\d+\s+\d+\s+(?!127\.|\[::1\])\S*:%d\s" % port, listening, re.M):
                 continue
             for source, version in installed.items():
-                if not fits(source, wanted.get(role, wanted.get("", ""))):
+                if not fits(source, wanted.get(role, wanted.get("", ""))) or source == "tomcat9" and "tomcat10" in installed:  # then only its library is there
                     continue
                 about = patches[system].get(source, {"fixed": {}, "notices": {}, "open": []})
                 first = {c for c in about["fixed"] if see.misses(about, c, version)}
@@ -146,6 +146,10 @@ def answers(work, patches):
             for (ip, port, _), said in see.read([a for a in json.load(open(path)) if slow or (a["port"], a["question"]) not in ask.SLOW], patches).items():
                 for kind in ("maybe", "likely", "open") if hints or said["kind"] != "release" else ():
                     out[row][names[ip], port].update({c: kind for c in said[kind]})
+                if row == "raw+guess":  # the guess stands in the column "likely"
+                    for cve in said.get("guess fixed", ()):
+                        out[row][names[ip], port].pop(cve, None)
+                    out[row][names[ip], port].update({c: "likely" for c in said.get("guess", ())})
     return out
 
 
@@ -169,6 +173,8 @@ def main():
                     real = see.plain(version)
                     right = see.plain(said["version"]) == real if kind in ("exact", "unlisted") else within(version, *said["limits"]) if kind == "release" else see.upstream(version) in map(see.upstream, said["group"]) if said.get("how") == "line" else see.starts(see.upstream(version), see.upstream(said["version"] + "-0"))
                     right = right and said["system"] in (CODENAMES[host[:3]], None)
+                    if said.get("how") == "mark":
+                        right = real in {see.plain(v) for v in said["group"]} and said["system"] == CODENAMES[host[:3]]
                     if said.get("how") == "key exchange":
                         right = right and any(not older(version, v) for v in said["group"]) and any(not older(v, version) for v in said["group"] if "-" in v)
                     kind += " (%s)" % said["how"] if "how" in said else ""
@@ -187,6 +193,20 @@ def main():
                     row[kind + " unclear"] += len(cves & unclear)
                     row[kind + " wrong"] += len(cves - sure - unclear - nofix)
                 row["not named"] += len(sure - {c for c, k in said.items() if k in ("open", "likely", "maybe")})
+        sums = collections.Counter()
+        if os.path.exists(os.path.join(work, "not-built")):
+            print("NOT BUILT: " + " ".join(open(os.path.join(work, "not-built")).read().split()))
+        for name in names.values():  # libraries have no port, so they stand in no row of the table
+            for source, said in told[name, 0].items():
+                version = {x.split()[1]: x.split()[2] for x in open(os.path.join(work, "truth", name)) if len(x.split()) == 3}.get(source)
+                if not version:
+                    print("%-12s library %s is not installed, but %d are likely" % (name, source, len(said["likely"])))
+                if version and not source.startswith("linux"):  # the kernel belongs to the computer below
+                    sure = {c for c in patches[CODENAMES[name[:3]]][source]["fixed"] if see.misses(patches[CODENAMES[name[:3]]][source], c, version)}
+                    for kind in ("likely", "maybe"):
+                        sums.update({kind + " right": len(said[kind] & sure), kind + " wrong": len(said[kind] - sure)})
+                    print("%-12s library %-10s %-28s missing %3d  likely %d right %d wrong, maybe %d right %d wrong, %s" % (name, source, version, len(sure), len(said["likely"] & sure), len(said["likely"] - sure), len(said["maybe"] & sure), len(said["maybe"] - sure), "group right" if see.plain(version) in map(see.plain, said["group"]) else "group WRONG"))
+        print("libraries of all computers: " + ", ".join("%s %d" % x for x in sorted(sums.items())))
         for name in names.values():  # Rocky Linux: no data here, but its packages name the CVEs that they fix
             if name[:3] not in CODENAMES:
                 path = os.path.join(work, "fixed-" + name)

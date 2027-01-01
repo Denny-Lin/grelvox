@@ -58,12 +58,87 @@ u22r-s1     ubuntu:jammy-20220428    20240215 no  second-rest
 u24r-s1     ubuntu:noble-20240423    20250601 no  second-rest
 d12r-s1     debian:bookworm-20230904 20250110 no  second-rest
 d13r-s1     debian:trixie-20250811   20260110 no  second-rest
+u22-v1      ubuntu:jammy-20220428    20261023 no  third
+u22-v2      ubuntu:jammy-20220428    20261129 yes third
+u24-v1      ubuntu:noble-20240423    20251202 no  third
+u24-v2      ubuntu:noble-20240423    20250208 yes third
+d12-v1      debian:bookworm-20230904 20260529 no  third
+d12-v2      debian:bookworm-20230904 20230925 yes third
+d13-v1      debian:trixie-20250811   20261011 no  third
+d13-v2      debian:trixie-20250811   20251216 yes third
+u22m-v1     ubuntu:jammy-20220428    20240525 no  third-more
+u22m-v2     ubuntu:jammy-20220428    20251119 no  third-more
+u24m-v1     ubuntu:noble-20240423    20240924 no  third-more
+u24m-v2     ubuntu:noble-20240423    20250220 no  third-more
+d12m-v1     debian:bookworm-20230904 20260606 no  third-more
+d12m-v2     debian:bookworm-20230904 20260518 no  third-more
+d13m-v1     debian:trixie-20250811   20261206 no  third-more
+d13m-v2     debian:trixie-20250811   20251217 no  third-more
+u22r-v1     ubuntu:jammy-20220428    20241214 no  third-rest
+u22r-v2     ubuntu:jammy-20220428    20260825 no  third-rest
+u24r-v1     ubuntu:noble-20240423    20260206 no  third-rest
+u24r-v2     ubuntu:noble-20240423    20250917 no  third-rest
+d12r-v1     debian:bookworm-20230904 20250130 no  third-rest
+d12r-v2     debian:bookworm-20230904 20240828 no  third-rest
+d13r-v1     debian:trixie-20250811   20251107 no  third-rest
+d13r-v2     debian:trixie-20250811   20251022 no  third-rest
+u22-w1      ubuntu:jammy-20220428    20240711 no  fourth
+u22-w2      ubuntu:jammy-20220428    20260423 yes fourth
+u24-w1      ubuntu:noble-20240423    20251023 no  fourth
+u24-w2      ubuntu:noble-20240423    20241207 yes fourth
+d12-w1      debian:bookworm-20230904 20260412 no  fourth
+d12-w2      debian:bookworm-20230904 20250122 yes fourth
+d13-w1      debian:trixie-20250811   20260619 no  fourth
+d13-w2      debian:trixie-20250811   20261114 yes fourth
+u22m-w1     ubuntu:jammy-20220428    20250319 no  fourth-more
+u22m-w2     ubuntu:jammy-20220428    20241229 no  fourth-more
+u24m-w1     ubuntu:noble-20240423    20260909 no  fourth-more
+u24m-w2     ubuntu:noble-20240423    20241011 no  fourth-more
+d12m-w1     debian:bookworm-20230904 20261127 no  fourth-more
+d12m-w2     debian:bookworm-20230904 20260815 no  fourth-more
+d13m-w1     debian:trixie-20250811   20260128 no  fourth-more
+d13m-w2     debian:trixie-20250811   20260516 no  fourth-more
+u22r-w1     ubuntu:jammy-20220428    20261201 no  fourth-rest
+u22r-w2     ubuntu:jammy-20220428    20231206 yes fourth-rest
+u24r-w1     ubuntu:noble-20240423    20250220 no  fourth-rest
+u24r-w2     ubuntu:noble-20240423    20251104 yes fourth-rest
+d12r-w1     debian:bookworm-20230904 20250209 no  fourth-rest
+d12r-w2     debian:bookworm-20230904 20240521 yes fourth-rest
+d13r-w1     debian:trixie-20250811   20260926 no  fourth-rest
+d13r-w2     debian:trixie-20250811   20260430 yes fourth-rest
+u22-y1      ubuntu:jammy-20220428    20230614 no  fifth
+u22-y2      ubuntu:jammy-20220428    20260522 yes fifth
+u24-y1      ubuntu:noble-20240423    20251207 no  fifth
+u24-y2      ubuntu:noble-20240423    20241229 yes fifth
+d12-y1      debian:bookworm-20230904 20240211 no  fifth
+d12-y2      debian:bookworm-20230904 20250418 yes fifth
+d13-y1      debian:trixie-20250811   20260501 no  fifth
+d13-y2      debian:trixie-20250811   20260315 yes fifth
+u22m-y1     ubuntu:jammy-20220428    20250724 no  fifth-more
+u22m-y2     ubuntu:jammy-20220428    20231012 no  fifth-more
+u24m-y1     ubuntu:noble-20240423    20260926 no  fifth-more
+u24m-y2     ubuntu:noble-20240423    20260124 no  fifth-more
+d12m-y1     debian:bookworm-20230904 20240713 no  fifth-more
+d12m-y2     debian:bookworm-20230904 20250903 no  fifth-more
+d13m-y1     debian:trixie-20250811   20260619 no  fifth-more
+d13m-y2     debian:trixie-20250811   20251105 no  fifth-more
+u22r-y1     ubuntu:jammy-20220428    20241010 no  fifth-rest
+u22r-y2     ubuntu:jammy-20220428    20240215 yes fifth-rest
+u24r-y1     ubuntu:noble-20240423    20240810 no  fifth-rest
+u24r-y2     ubuntu:noble-20240423    20260308 yes fifth-rest
+d12r-y1     debian:bookworm-20230904 20241004 no  fifth-rest
+d12r-y2     debian:bookworm-20230904 20251023 yes fifth-rest
+d13r-y1     debian:trixie-20250811   20260711 no  fifth-rest
+d13r-y2     debian:trixie-20250811   20251014 yes fifth-rest
 d11-x1      debian:bullseye-20230904 20250801 no  other
 u20-x1      ubuntu:focal             now      no  other
 d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 '
 # The computers "exam" and "exam-more" are for a test with computers that the rules of see.py were not made with. The rules for
 # programs that hide their version came after that test; "second" has other dates, for a second test with the final rules.
+# "third" has days that a random number chose, for the questions that came from reading the fixes.
+# "fourth" has new random days, for everything that came after that.
+# "fifth" has other random days, for the rules after the faults that "fourth" and a review showed.
 # "other" has releases that are not in the patch data: no CVE may be sure or likely there.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
@@ -71,12 +146,13 @@ mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|other)$/web/; s/^(exam|second|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|other)$/web/; s/^(exam|second|third|fourth|fifth|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
-    echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"
+    echo "$1" >> ../work/not-built; echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"
 }
 export -f build
+rm -f ../work/not-built
 echo "$hosts" | sed '/^$/d' | xargs -P 5 -L 1 bash -c 'build "$@"' _
 n=10
 : > ../work/hosts

@@ -51,7 +51,7 @@ printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\n' > /etc/apt
 apt-get -qq update
 apt-get -qq -y dist-upgrade > /dev/null
 apt-get -qq -y install --no-install-recommends systemd systemd-sysv dbus iproute2 rsyslog > /dev/null
-if [ "$role" = rest ]; then bash /lab/rest.sh; ready; exit; fi
+if [ "$role" = rest ]; then bash /lab/rest.sh "$quiet"; ready; exit; fi
 if [ "$role" = more ]; then
     apt-get -qq -y install --no-install-recommends openssh-server postfix dovecot-imapd dovecot-pop3d samba cups postgresql redis-server \
         memcached snmpd slapd rsync squid haproxy proftpd-core mosquitto xrdp > /dev/null
@@ -67,6 +67,8 @@ dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${source:Package} ${sour
 rm -f /var/www/html/index.html
 echo '<?php echo "hello";' > /var/www/html/index.php
 sed -i 's/listen 80 /listen 8080 /; s/listen \[::\]:80 /listen [::]:8080 /' /etc/nginx/sites-available/default
+apt-get -qq -y install --no-install-recommends ssl-cert > /dev/null; a2enmod -q ssl; a2ensite -q default-ssl
+printf 'server { listen 8443 ssl; ssl_certificate /etc/ssl/certs/ssl-cert-snakeoil.pem; ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key; root /var/www/html; }\n' > /etc/nginx/conf.d/lab-tls.conf
 sed -i 's/^listen=NO/listen=YES/; s/^listen_ipv6=YES/listen_ipv6=NO/' /etc/vsftpd.conf
 if [ "$quiet" = yes ]; then
     printf 'ServerTokens Prod\nServerSignature Off\n' > /etc/apache2/conf-enabled/zz-lab.conf

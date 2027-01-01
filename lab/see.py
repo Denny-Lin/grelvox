@@ -9,11 +9,14 @@ computer name is possible, less those that answer in another way (HINTS).
 Every open CVE is then "open" (the exact package is known and misses the fix), "likely" (each package of the
 release that is possible misses it, but the program may come from elsewhere, such as a container) or "maybe"
 (some of them miss it, or only a word and a version of the upstream project name the release).
+"guess" and "guess fixed" are parts of "maybe": what holds if the whole computer was last updated at one time,
+which the exact packages of its other services tell. People can hold back single packages, so it stays a guess.
 """
 import base64
 import collections
 import contextlib
 import email.utils
+import functools
 import json
 import re
 
@@ -56,6 +59,9 @@ MUMBLE = rb"\0([\x01-\x09])([\0-\x63])(.)lab12345"  # 1.5.517 does not fit into 
 # Programs that show what they are and not their version: (ports or None, pattern, source, at least, below).
 # The limits are upstream versions, seen in the answers of the known computers; None is no limit.
 NTLM = rb"NTLMSSP\0\x02.{39}\x06\x01\0{5}\x0f"
+CACHE = rb"(?i)\n(?:Via|Age|X-Varnish|X-Cache):"
+PASSED = rb"(?i)\n(?:Server|Via|Age|X-Varnish|X-Cache):"  # Tomcat sends none of these, so another server stands before it. Some send nothing either: see direct()
+OWN = rb"(?i)\A\nHTTP/1\.[01] 200 (?=\r)(?:(?!\n(?:[S]erver|Via|Age|X-Varnish|X-Cache):|\r\n\r\n).)*\r\n\r\n"  # a page that no other server brought; "Server" as one word would look at the head only
 HINTS = [
     ({445}, NTLM + rb".*\x04\0\x02\0\0\0\x03\0", "samba", None, "4.15.13"), ({445}, NTLM + rb".*\x04\0\0\0\x03\0", "samba", "4.15.6", None), ({445}, NTLM, "samba", None, None), ({143, 110}, rb"Dovecot", "dovecot", None, None),
     ({25}, rb"ESMTP Postfix.*\n502 5\.5\.2", "postfix", None, "3.7"), ({25}, rb"ESMTP Postfix.*\n500 5\.5\.2", "postfix", "3.7", "3.9"), ({25}, rb"ESMTP Postfix", "postfix", None, None),
@@ -64,6 +70,8 @@ HINTS = [
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"), ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
     ({53, 5301, 5302}, rb"authors\x04bind.*(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
     (None, rb"Server: nginx\r", "nginx", None, None), (None, rb"Server: Apache\r", "apache2", None, None), (None, rb"Server: Transmission\r", "transmission", None, None),
+    (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat10/tomcat-users\.xml</code>", "tomcat10", None, None), (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat9/tomcat-users\.xml</code>", "tomcat9", None, None),
+    ({5222}, rb"This server does not serve ", "prosody", None, None),
     (None, rb"(?i)<title>[^<]*Privoxy|Privoxy@", "privoxy", None, None), ({88}, rb"CLIENT_NOT_FOUND", "krb5", None, None), ({3690}, rb"\( success \( 2 2 ", "subversion", None, None),
     ({9418}, rb"ERR access denied or repository not exported", "git", None, None), ({5432}, rb"Fpostmaster\.c|Fbackend_startup\.c", "postgresql", None, None),
     (None, rb"(?i)<title>Cockpit</title>|[\"'/]cockpit/static/", "cockpit", None, None), ({6600}, rb"OK MPD", "mpd", None, None), ({6432}, rb"Mbad packet header", "pgbouncer", None, None),
@@ -79,6 +87,15 @@ PAGES = {
 # Names of systems that this data does not cover. A version alone never tells the system.
 OTHERS = rb"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\b|\.el\d|Amazon|Oracle Linux|Gentoo|Raspbian|Arch Linux|(?:Free|Open|Net)BSD|\((?:Unix|Win\d\d|Darwin)\)"
 NAMES = ((rb"Ubuntu", "ubuntu"), (rb"Debian", "debian"))
+
+
+# Only programs that count with a clock that nobody can set. Redis and beanstalkd subtract two times of the day.
+UPTIMES = {"mosquitto": rb"\0\x12\$SYS/broker/uptime(\d+) seconds", "haproxy": rb"<b>uptime = </b> (\d+)d (\d+)h(\d+)m(\d+)s"}
+# (question, where the kernel stands in the answer): a page can quote the kernel of any computer.
+UNAMES = {"sysdescr": rb"Linux \S+ (\d[^\n]*)", "http /metrics": rb'\nnode_uname_info\{[^\n]*?release="([^"\n]*)",sysname="Linux",version="([^"\n]*)"'}
+DEBIAN_KERNEL = rb"Debian (\d[\w.+~]*-[\w.+~]+) \(\d{4}-"
+UBUNTU_KERNEL = rb"^(\d+\.\d+\.\d+-\d+)-([a-z][\w-]*)\W.{0,40}?#(\d[\d.]*(?:~[\d.]+)?)-Ubuntu"
+DAY = 86400
 
 
 def bare(version):
@@ -106,12 +123,15 @@ def plain(version):
     return re.sub(r"[+~.](ds|dfsg)[\d.]*(?=-|$)", "", bare(version))
 
 
+SAFE = {993: 143, 995: 110, 465: 25, 636: 389}  # the same service behind TLS
+
+
 def shown(answer):
     """[(source, version as shown)] in one answer"""
     out, text = {}, b"\n" + b"\n".join(base64.b64decode(a) for a in answer.get("answers", []))
     head = b"\n" + spoken(answer)
     for ports, pattern, source in RULES:
-        if ports is None and answer["kind"] != "tcp" or ports is not None and answer["port"] not in ports:
+        if ports is None and answer["kind"] != "tcp" or ports is not None and SAFE.get(answer["port"], answer["port"]) not in ports:
             continue
         found = re.search(pattern, text if ports or source in PAGES and re.search(PAGES[source], text, re.S) else head, re.S)
         if found:
@@ -120,6 +140,9 @@ def shown(answer):
     found = re.search(MUMBLE, text, re.S) if answer["port"] == 64738 else None
     if found:
         out["mumble"] = ".".join(str(ord(x)) for x in found.groups() if x != b"\xff")
+    found = re.search(rb"S\0a\0m\0b\0a\0 \0((?:[\w.+~:-]\0)+)", text) if answer["port"] == 445 else None
+    if found:  # "4.22.8-Debian-4.22.8+dfsg-0+deb13u1": Debian 13 puts its package behind the version
+        out["samba"] = re.sub(r"^[\d.]+-(?:Debian|Ubuntu)-(?=\d)|-(?:Debian|Ubuntu)$", "", found.group(1).replace(b"\0", b"").decode())
     if "mariadb" in out:
         out = {"mariadb": out["mariadb"]}
     return list(out.items()), text
@@ -141,11 +164,60 @@ def spoken(answer):
     return b"\n".join(parts)
 
 
+def started(answer, text, source, about):
+    """When the program started, if it tells how long it runs. What came out later cannot be in it."""
+    found = re.search(UPTIMES[source], text, re.S) if source in UPTIMES and (source not in PAGES or re.search(PAGES[source], text, re.S)) else None
+    if not found or "time" not in answer or source not in PAGES and text.startswith(b"\nHTTP/"):
+        return None
+    parts = [int(x) for x in found.groups()]
+    begun = answer["time"] - (parts[0] if len(parts) == 1 else parts[0] * DAY + parts[1] * 3600 + parts[2] * 60 + parts[3])
+    return begun if begun >= min(about.get("times", {}).values(), default=begun + 1) else None  # older than the release: a wrong clock
+
+
+def kernel(answer, text):
+    """(package, flavour) of the kernel that runs, or None. In a container it is the one of the computer below."""
+    place = UNAMES.get(answer["question"])
+    if not place or answer["question"] == "http /metrics" and not re.search(PAGES["prometheus-node-exporter"], text, re.S):
+        return None
+    found = re.search(place, text)
+    said = b" ".join(found.groups()) if found else b""
+    debian, ubuntu = (re.search(pattern, said) for pattern in (DEBIAN_KERNEL, UBUNTU_KERNEL))
+    if debian:
+        return debian.group(1).decode(), "generic"
+    return ((b"%s.%s" % ubuntu.group(1, 3)).decode(), ubuntu.group(2).decode()) if ubuntu else None
+
+
+def line_up(about):
+    """[(version, when it was made, when the next one was made)], oldest first"""
+    times = about.get("times", {})
+    versions = sorted(times, key=functools.cmp_to_key(lambda a, b: -1 if older(a, b) else 1))
+    return [(v, times[v], times[n] if n else float("inf")) for v, n in zip(versions, versions[1:] + [None])]
+
+
+def guess(patches, system, about_host):
+    """Parts the "maybe" of a computer by the time of its last update, which its exact packages tell."""
+    after, before = 0, float("inf")
+    for source, said in about_host:
+        for version, made, following in line_up(patches[system].get(source, {})) if said["kind"] == "exact" else ():
+            if plain(version) == plain(said["version"]):
+                after, before = max(after, made), min(before, following)
+    if not after or after > before + 14 * DAY:  # its packages are from different times
+        after, before = 0, float("inf")
+    for source, said in about_host:
+        about = patches[system].get(source, {})
+        known = [v for v in said.get("group", ()) if v in said.get("weak", said["group"])]  # an answer that a setting can change too
+        same = [v for v, made, following in line_up(about) if v in known and made <= before + 14 * DAY and following + 14 * DAY >= after] if after else known if "weak" in said else []
+        if said["kind"] != "exact" and same:
+            missing = {cve: [misses(about, cve, v) for v in same] for cve in said["maybe"] if cve in about["fixed"]}
+            said["guess"] = {c for c, m in missing.items() if all(m)}
+            said["guess fixed"] = {c for c, m in missing.items() if not any(m)}
+
+
 def read(raw, patches):
     """{(address, port, kind): {"system", "source", "version", "kind", "open", "maybe", "newest"}}"""
     hosts = collections.defaultdict(list)
     for answer in raw:
-        if any(answer.get("answers", [])):
+        if any(answer.get("answers", [])) or answer.get("answers") and "closed" in answer:  # a closed door is an answer too
             hosts[answer["ip"]].append((answer, *shown(answer)))
     out = {}
     for ip, answers in hosts.items():
@@ -195,6 +267,8 @@ def read(raw, patches):
                 said = judge(patches, None if re.search(OTHERS, text) and "-" not in version else system, source, package(version))
                 if said["kind"] == "upstream":
                     cautious(said)
+                if source.startswith("tomcat") and not direct(answers, answer["port"]):
+                    said.update(open=set(), likely=set(), maybe=said["open"] | said["likely"] | said["maybe"], group=[])  # its computer can be another one
                 out[ip, answer["port"], source] = said
         for answer, versions, text in answers:
             # The date of a file names the package exactly; where the server also shows a version, both must agree.
@@ -202,7 +276,7 @@ def read(raw, patches):
             for home, source, version in dated(patches, spoken(answer)):
                 if home == system and all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source)):
                     said = dict(judge(patches, system, source, version), how="date")
-                    out[ip, answer["port"], source] = said if confirmed and same[source] == 1 else dict(cautious(said), kind=said["kind"] if confirmed else "unsure")  # other releases can have this date
+                    out[ip, answer["port"], source] = said if confirmed and same[source] == 1 else dict(cautious(said), kind=said["kind"] if confirmed else "unsure", shared=same[source] > 1)  # other releases can have this date
             number = re.search(rb"\nredis_build_id:([0-9a-f]{8,16})\r", text)
             for source in ("redis", "valkey") if number and system else ():
                 version = patches[system].get(source, {}).get("built", {}).get(number.group(1).decode())
@@ -220,11 +294,35 @@ def read(raw, patches):
             for answer, _, text in answers:
                 for source in hinted(answer, text, patches[system]):
                     name, least, below = source
+                    if name.startswith("tomcat") and not direct(answers, answer["port"]):
+                        continue
                     if not any(i == ip and port == answer["port"] and family(s) == family(name) for i, port, s in out):
                         said = release(patches, system, name, least, below)
                         if said:
                             out[ip, answer["port"], name] = said
+            for port in behind(answers):
+                for name in patches[system]:
+                    if re.fullmatch(r"php\d\.\d", name) and not any(i == ip and p == port and family(s) == "php" for i, p, s in out):
+                        said = release(patches, system, name, None, None)
+                        if said:
+                            out[ip, port, name] = said
             terrapin(patches, system, ip, answers, out)
+            marked(patches, system, ip, answers, out)
+            libraries(patches, system, ip, answers, out)
+            for answer, _, text in answers:
+                for (i, port, source), said in out.items():
+                    about = patches[system].get(source, {})
+                    if (i, port) == (ip, answer["port"]) and said["kind"] == "upstream" and "group" in said:
+                        begun = started(answer, text, source, about)
+                        late = {c for c in said["maybe"] if begun and about["times"].get(about["fixed"].get(c), 0) > begun}
+                        said.update(likely=said["likely"] | late, maybe=said["maybe"] - late)
+            for answer, _, text in answers:
+                version, flavour = kernel(answer, text) or (None, None)
+                for source in patches[system] if version else ():
+                    fits = source == "linux" or source.startswith("linux-hwe") if flavour == "generic" else re.sub(r"-[\d.]+$", "", source) == "linux-" + flavour
+                    if fits and version in {*patches[system][source]["versions"], *patches[system][source].get("past", [])}:
+                        said = judge(patches, system, source, version)
+                        out[ip, 0, source] = dict(said, open=set(), likely=said["open"] | said["likely"])  # a kernel can be patched while it runs
         if not confirmed:  # an exact package may be in a container: it says nothing about the other services
             for (i, _, _), said in out.items():
                 if i == ip:
@@ -236,6 +334,8 @@ def read(raw, patches):
                     said["maybe"] |= said["likely"] | said["open"]
                     said["likely"], said["open"] = set(), set()
                     said["kind"] = "unsure" if said["kind"] == "exact" else said["kind"]
+        elif confirmed:
+            guess(patches, system, [(s, said) for (i, _, s), said in out.items() if i == ip])
     return out
 
 
@@ -243,21 +343,158 @@ def hinted(answer, text, sources):
     """[(source, at least, below)] of a program that shows only what it is"""
     done = set()
     for ports, pattern, source, least, below in HINTS:
-        if source not in done and (answer["kind"] == "tcp" if ports is None else answer["port"] in ports) and re.search(pattern, text if ports or b"Server" not in pattern else spoken(answer) + b"\r", re.S):
+        if source not in done and (answer["kind"] == "tcp" if ports is None else SAFE.get(answer["port"], answer["port"]) in ports) and re.search(pattern, text if ports or b"Server" not in pattern else spoken(answer) + b"\r", re.S):
             done.add(source)
             yield from ((name, least, below) for name in sources if name == source or source == "postgresql" and family(name) == source)
+
+
+# A fix can change an answer. Found by reading the fixes and by asking each package of a release, month by month, the same questions.
+# (source, name of the question, number of the answer (None: all together), what the whole must show, answer before, answer after,
+#  {release: (last package with the old answer, first with the new one)}, whether nothing else can change the answer: no
+#  setting, and no program between that swallows something; else it only helps the guess)
+DNS_FINE = rb"^..\x124.[\x00\x05\x10\x15\x20\x25\x80\x85\x90\x95\xa0\xa5]"
+WITHIN = rb"(?:(?!\nHTTP/1\.|(?<!\r)\n<!doctype).)*?"  # not beyond the first answer, which is the control
+MARKS = [
+    ("dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", {"bookworm": ("1:2.3.19.1+dfsg1-2.1+deb12u1", "1:2.3.19.1+dfsg1-2.1+deb12u3"), "trixie": ("1:2.4.1+dfsg1-6+deb13u2", "1:2.4.1+dfsg1-6+deb13u4"),
+                                                                     "jammy": ("1:2.3.16+dfsg1-3ubuntu2.6", "1:2.3.16+dfsg1-3ubuntu2.7"), "noble": ("1:2.3.21+dfsg1-2ubuntu6.1", "1:2.3.21+dfsg1-2ubuntu6.3")}, True),
+    ("dovecot", "capability", None, rb"", rb"\ne BAD Missing", rb"\ne BAD Too many", {"bookworm": ("1:2.3.19.1+dfsg1-2.1+deb12u4", "1:2.3.19.1+dfsg1-2.1+deb12u6"), "trixie": ("1:2.4.1+dfsg1-6+deb13u4", "1:2.4.1+dfsg1-6+deb13u6"),
+                                                                                     "jammy": ("1:2.3.16+dfsg1-3ubuntu2.8", "1:2.3.16+dfsg1-3ubuntu2.9"), "noble": ("1:2.3.21+dfsg1-2ubuntu6.4", "1:2.3.21+dfsg1-2ubuntu6.5")}, True),
+    ("bind9", "class", 0, rb"", rb"^..\x124.[\x05\x15\x85\x95]", rb"^..\x124.[\x01\x11\x81\x91]", {"bookworm": ("1:9.18.47-1~deb12u1", "1:9.18.49-1~deb12u1"), "jammy": ("1:9.18.39-0ubuntu0.22.04.3", "1:9.18.39-0ubuntu0.22.04.4"),
+                                                                                                   "noble": ("1:9.18.39-0ubuntu0.24.04.3", "1:9.18.39-0ubuntu0.24.04.5"), "trixie": ("1:9.20.21-1~deb13u1", "1:9.20.23-1~deb13u1")}, True),
+    # Only the fixed one leaves the addresses of the name servers out. A setting can do that too, so that tells nothing.
+    ("bind9", "any", 0, rb"", rb"^..\x124[\x84-\x87][\x00\x10\x20\x80\x90\xa0]\x00\x01\x00[\x01-\x09]\x00.\x00[\x01-\x09]\x09localhost\x00\x00\xff", rb"(?!)", {"bookworm": ("1:9.18.28-1~deb12u2", "1:9.18.33-1~deb12u2"), "jammy": ("1:9.18.28-0ubuntu0.22.04.1", "1:9.18.30-0ubuntu0.22.04.2"),
+                                                                                                                       "noble": ("1:9.18.28-0ubuntu0.24.04.1", "1:9.18.30-0ubuntu0.24.04.2")}, True),
+    ("bind9", "labels", 1, rb"^\n" + DNS_FINE[1:], DNS_FINE, rb"^..\x124.[\x01\x11\x81\x91]", {"bookworm": ("1:9.18.49-1~deb12u1", "1:9.18.49-1~deb12u2"), "jammy": ("1:9.18.39-0ubuntu0.22.04.4", "1:9.18.39-0ubuntu0.22.04.6"),
+                                                                               "noble": ("1:9.18.39-0ubuntu0.24.04.5", "1:9.18.39-0ubuntu0.24.04.7"), "trixie": ("1:9.20.23-1~deb13u1", "1:9.20.26-1~deb13u1")}, True),
+    ("bind9", "chain", 1, rb"^\n" + DNS_FINE[1:], DNS_FINE, rb"^..\x124.[\x01\x11\x81\x91]", {"jammy": ("1:9.18.39-0ubuntu0.22.04.7", "1:9.18.39-0ubuntu0.22.04.8"), "noble": ("1:9.18.39-0ubuntu0.24.04.8", "1:9.18.39-0ubuntu0.24.04.9"),
+                                                                              "trixie": ("1:9.20.29-1~deb13u1", "1:9.20.30-1~deb13u1")}, True),
+    ("exim4", "literal", 2, rb"^\n220[^\n]*\n+501", rb"^250", rb"^501", {"bookworm": ("4.96-15+deb12u2", "4.96-15+deb12u3"), "jammy": ("4.95-4ubuntu2.2", "4.95-4ubuntu2.4")}, True),
+    ("proftpd-dfsg", "quoted", 2, rb"\n200 NOOP", rb"^200 NOOP", rb"^500", {"bookworm": ("1.3.8+dfsg-4+deb12u2", "1.3.8+dfsg-4+deb12u3"), "jammy": ("1.3.7c+dfsg-1build1", "1.3.7c+dfsg-1ubuntu0.1")}, True),
+    ("postfix", "chunk", 3, rb"SIZE 10240000\r.*\n503 5\.5\.1", rb"^$", rb"^503 5\.5\.1", {"trixie": ("3.10.5-1~deb13u1", "3.10.11-0+deb13u1")}, False),
+    ("nginx", "heads", 1, rb"^\nHTTP/1\.1 (?:[23]\d\d|40[1-9]) " + WITHIN + rb"\nServer: nginx", rb"^HTTP/1\.1 (?:[23]\d\d|40[1-9]) .*?\nServer: nginx", rb"^HTTP/1\.1 400 .*?\nServer: nginx", {
+        "bookworm": ("1.22.1-9+deb12u4", "1.22.1-9+deb12u8"), "trixie": ("1.26.3-3+deb13u2", "1.26.3-3+deb13u6"), "jammy": ("1.18.0-6ubuntu14.12", "1.18.0-6ubuntu14.15"), "noble": ("1.24.0-2ubuntu7.9", "1.24.0-2ubuntu7.12")}, False),
+    ("squid", "http /", 0, rb"", rb"mailto:[^\"]*CacheErrorInfo", rb"mailto:[^\"?]*\"", {"bookworm": ("5.7-2+deb12u3", "5.7-2+deb12u4"), "jammy": ("5.9-0ubuntu0.22.04.2", "5.9-0ubuntu0.22.04.4"),
+                                                                                "noble": ("6.13-0ubuntu0.24.04.1", "6.13-0ubuntu0.24.04.3"), "trixie": ("6.13-2", "6.13-2+deb13u1")}, False),
+    ("squid", "transfer", 0, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"<pre>GET / HTTP/1\.1\n", rb"<pre>GET / HTTP/1\.1\r\n", {"noble": ("6.13-0ubuntu0.24.04.1", "6.13-0ubuntu0.24.04.3"), "trixie": ("6.13-2", "6.13-2+deb13u1")}, True),
+    ("squid", "transfer", 1, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"^HTTP/1\.1 (?:403|503) .*?\nX-Squid-Error:", rb"^HTTP/1\.1 501 .*?\nX-Squid-Error:", {
+        "jammy": ("5.9-0ubuntu0.22.04.7", "5.9-0ubuntu0.22.04.8"), "noble": ("6.14-0ubuntu0.24.04.4", "6.14-0ubuntu0.24.04.5"), "trixie": ("6.13-2+deb13u3", "6.13-2+deb13u4")}, True),
+    ("squid", "gopher", 1, rb"^\nHTTP/1\.1 400 " + WITHIN + rb"\nX-Squid-Error: ERR_INVALID_URL", rb"^HTTP/1\.1 403 .*?\nX-Squid-Error: ERR_ACCESS_DENIED", rb"^HTTP/1\.1 400 .*?\nX-Squid-Error: ERR_INVALID_URL", {"bookworm": ("5.7-2+deb12u4", "5.7-2+deb12u5"), "jammy": ("5.7-0ubuntu0.22.04.1", "5.7-0ubuntu0.22.04.2")}, True),
+    ("mosquitto", "first", "closed", rb"", rb"open", rb"closed", {"bookworm": ("2.0.11-1.2", "2.0.11-1.2+deb12u1"), "jammy": ("2.0.11-1ubuntu1", "2.0.11-1ubuntu1.1")}, False),
+    # Only a server from before the fix signs with GMAC. One that does not can have a setting against it, so that tells nothing.
+    ("samba", "signing", 0, rb"", rb"\x08\x00\x04\x00\x00\x00\x00\x00\x01\x00\x02\x00", rb"(?!)", {"bookworm": ("2:4.17.12+dfsg-0+deb12u4", "2:4.17.12+dfsg-0+deb12u5"), "trixie": ("2:4.22.11+dfsg-0+deb13u1", "2:4.22.11+dfsg-0+deb13u2"),
+                                                                                                     "jammy": ("2:4.15.13+dfsg-0ubuntu1.13", "2:4.15.13+dfsg-0ubuntu1.16"), "noble": ("2:4.19.5+dfsg-4ubuntu9.8", "2:4.19.5+dfsg-4ubuntu9.11")}, True),
+    ("tomcat10", "chunked", 1, rb"^\nHTTP/1\.1 404 \r" + WITHIN + rb"HTTP Status 404", rb"^HTTP/1\.1 404 \r.*?HTTP Status 404", rb"^HTTP/1\.1 400 \r.*?HTTP Status 400", {"bookworm": ("10.1.55-1~deb12u1", "10.1.60-1~deb12u1"),
+     "noble": ("10.1.55-1ubuntu2~24.04.1", "10.1.61~us1-0ubuntu1~24.04.2"), "trixie": ("10.1.55-1~deb13u1", "10.1.60-1~deb13u1")}, True),
+    ("tomcat10", "short", 1, rb"^\n<!doctype html" + WITHIN + rb"HTTP Status 404", rb"^<!doctype html.*?HTTP Status 404", rb"^<!doctype html.*?HTTP Status 400", {"bookworm": ("10.1.34-0+deb12u2", "10.1.52-1~deb12u1"),
+     "noble": ("10.1.16-1", "10.1.55-1ubuntu2~24.04.1"), "trixie": ("10.1.40-1", "10.1.52-1~deb13u1")}, True),
+    ("tomcat10", "range", 1, rb"^\nHTTP/1\.1 200 \r" + WITHIN + rb"\nAccept-Ranges: bytes", rb"^HTTP/1\.1 206 \r", rb"^HTTP/1\.1 200 \r", {"bookworm": ("10.1.6-1+deb12u2", "10.1.34-0+deb12u1"), "noble": ("10.1.16-1", "10.1.55-1ubuntu2~24.04.1")}, True),
+    ("rabbitmq-server", "http /js/tmpl/overview.ejs", None, rb"", rb"<%= vhosts\[i\]\.name %>", rb"\A(?!.*<%= vhosts\[i\]\.name %>).*<%= fmt_string\(vhosts\[i\]\.name\) %>", {"jammy": ("3.9.27-0ubuntu0.1", "3.9.27-0ubuntu0.2"),
+     "noble": ("3.12.1-1ubuntu1", "3.12.1-1ubuntu1.2")}, True),
+    ("rabbitmq-server", "http /js/tmpl/connection.ejs", None, rb"", rb"<%= connection\.peer_cert_issuer %>", rb"<%= fmt_string\(connection\.peer_cert_issuer\) %>", {"jammy": ("3.9.27-0ubuntu0.2", "3.9.27-0ubuntu0.6"),
+     "noble": ("3.12.1-1ubuntu1.2", "3.12.1-1ubuntu1.7")}, True),
+    # The fixed one hangs up here, and silence tells nothing.
+    ("varnish", "two hosts", 1, rb"^\nHTTP/1\.1 400 Bad Request", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"(?!)", {"bookworm": ("7.1.1-1.1", "7.1.1-2+deb12u1")}, True),
+    ("varnish", "no host", 1, rb"^\nHTTP/1\.1 \d" + WITHIN + rb"\nX-Varnish:", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"^HTTP/1\.1 400 Bad Request\r\n\r\n$", {"trixie": ("7.7.0-3+deb13u1", "7.7.0-3+deb13u2")}, True),
+    ("rsync", "refusal", None, rb"", rb"at main\.c\(1150\) \[Receiver=3\.2\.7\]", rb"at main\.c\(11(?:59|68)\) \[Receiver=3\.2\.7\]", {"bookworm": ("3.2.7-1+deb12u4", "3.2.7-1+deb12u5"),
+     "jammy": ("3.2.7-0ubuntu0.22.04.4", "3.2.7-0ubuntu0.22.04.6"), "noble": ("3.2.7-1ubuntu1.2", "3.2.7-1ubuntu1.4")}, True),
+    ("rsync", "refusal", None, rb"", rb"at main\.c\(11(?:50|59)\) \[Receiver=3\.2\.7\]", rb"at main\.c\(1168\) \[Receiver=3\.2\.7\]", {"jammy": ("3.2.7-0ubuntu0.22.04.6", "3.2.7-0ubuntu0.22.04.7"), "noble": ("3.2.7-1ubuntu1.4", "3.2.7-1ubuntu1.5")}, True),
+]
+
+
+def marked(patches, system, ip, answers, out):
+    """Takes away the packages that answer in another way than this server did."""
+    for source, question, number, whole, old, new, where, sure in MARKS:
+        for answer, _, text in answers:
+            said = out.get((ip, {15672: 5672}.get(answer["port"], answer["port"]), source))  # RabbitMQ has its web pages at a port of their own
+            if answer["question"] != question or system not in where or not said or said["kind"] not in ("release", "upstream") or not said.get("group"):
+                continue
+            last, first = where[system]
+            parts = [base64.b64decode(a) for a in answer["answers"]]
+            part = text if number is None else {True: b"closed", False: b"open"}.get(answer.get("closed"), b"") if number == "closed" else parts[number] if number < len(parts) else None
+            if part is None or part == b"" and answer.get("closed") is not False or not re.search(whole, text, re.S):
+                continue
+            before, after = (re.search(x, part, re.S) for x in (old, new))
+            about = patches[system][source]
+            if source == "dovecot" and not any(a["port"] == answer["port"] and re.search(rb"Dovecot \(%s\)" % SYSTEMS[system].title().encode(), t) for a, _, t in answers):
+                sure = False  # from elsewhere or with another greeting. The package of Debian 13 does not name it, so there it is never sure. A container of another release of the same system looks the same
+            if source == "varnish" and answer["port"] != 6081:
+                sure = False  # where others can stand before it, they can repair a broken question
+            same = [v for v in said.get("group" if sure else "weak", said["group"]) if v in {*about["versions"], *about.get("past", []), *about["fixed"].values()} and (older(v, first) if before else older(last, v))]
+            if bool(before) != bool(after) and same:
+                if not sure:
+                    said["weak"] = same
+                    continue
+                missing = {cve: [misses(about, cve, v) for v in same] for cve in about["fixed"]}
+                said.update(how="mark", group=sorted(same), open=set(), likely={c for c, m in missing.items() if all(m)}, maybe={c for c, m in missing.items() if any(m) and not all(m)})
+
+
+# (package, question, services that use it, what comes before the last answer, answer before, answer after, {release: (last before, first after)})
+LIBRARIES = [
+    ("openssl", "library", r"postfix|apache2|nginx", rb"(?s)^\x16\x03\x03.*\x0e\x00\x00\x00$", rb"^\x15\x03\x03\x00\x02\x02\x50", rb"^\x15\x03\x03\x00\x02\x02\x14", {
+        "jammy": ("3.0.2-0ubuntu1.29", "3.0.2-0ubuntu1.30"), "noble": ("3.0.13-0ubuntu3.15", "3.0.13-0ubuntu3.16"), "bookworm": ("3.0.22-1~deb12u1", "3.0.22-1~deb12u2"), "trixie": ("3.5.7-1~deb13u2", "3.5.7-1~deb13u3")}),
+    ("openssl", "library zero", r"postfix|apache2|nginx", rb"^(?:220 |$)", rb"^\x15\x03\x03\x00\x02\x02\x50", rb"^\x15\x03\x03\x00\x02\x02\x2f", {"bookworm": ("3.0.16-1~deb12u1", "3.0.17-1~deb12u2")}),
+    # nginx takes this for HTTP. The new answer is silence, which tells nothing.
+    ("openssl", "library plain", r"postfix|apache2", rb"^(?:220 |$)", rb"^\x15\x03\x03\x00\x02\x02\x16", rb"(?!)", {"trixie": ("3.5.5-1~deb13u2", "3.5.6-1~deb13u2")}),
+]
+
+
+OWN_NAME = {"jammy": rb"Apache/[\d.]+ \(Ubuntu\)", "noble": rb"Postfix \(Ubuntu\)|Apache/[\d.]+ \(Ubuntu\)|nginx/[\d.]+ \(Ubuntu\)",
+            "bookworm": rb"Postfix \(Debian/GNU\)", "trixie": rb"Postfix \(Debian\)"}  # nginx and Postfix of jammy look as in the release before, Apache of Debian can have the same version in two
+
+
+def libraries(patches, system, ip, answers, out):
+    """The library that a service uses for TLS, at port 0. Only services that name this release, or whose exact
+    package is known, count, for a container has its own library; one of the same release looks the same. A service that
+    was not started again still has the old one, so the newest answer counts: this is what runs, not what is installed."""
+    name = OWN_NAME[system]
+    groups = {}
+    for source, question, users, ready, old, new, where in LIBRARIES:
+        seen = set()
+        for answer in (a for a, _, _ in answers if a["question"] == question and system in where):
+            parts = [b""] + [base64.b64decode(a) for a in answer["answers"]]
+            mine = [said for (i, p, s), said in out.items() if i == ip and p == answer["port"] and re.fullmatch(users, s)]
+            named = any(said["kind"] == "exact" and not said.get("shared") for said in mine) or any(a["port"] == answer["port"] and re.search(name, spoken(a)) for a, _, _ in answers) and not any(said.get("unknown") or said["source"] == "postfix" and system != "trixie" and said.get("limits") == (None, None) for said in mine)  # older releases have the same name
+            named = named and not any(a["port"] == answer["port"] and re.search(CACHE, b"\n" + spoken(a)) for a, _, _ in answers)  # the library is that of the program in front
+            if len(parts) < 2 or not re.search(ready, parts[-2]) or not mine or not named:
+                continue
+            if re.search(old, parts[-1]):
+                seen.add("before")
+            elif re.search(new, parts[-1]):
+                seen.add("after")
+        said = release(patches, system, source, None, None) if seen and source in patches[system] else None
+        if said:
+            (last, first), known = where[system], groups.get(source, said["group"])
+            same = [v for v in known if (older(last, v) if "after" in seen else older(v, first))]
+            groups[source] = same or [v for v in said["group"] if older(last, v)] or known  # services with two libraries: the newer one
+    for source, same in groups.items():
+        about, said = patches[system][source], release(patches, system, source, None, None)
+        missing = {cve: [misses(about, cve, v) for v in same] for cve in about["fixed"]}
+        out[ip, 0, source] = dict(said, how="mark", group=sorted(same), likely={c for c, m in missing.items() if all(m)}, maybe={c for c, m in missing.items() if any(m) and not all(m)})
 
 
 def release(patches, system, source, least, below):
     """The known packages of the release within the limits are possible. Lists of security updates do not name all others."""
     about = patches[system][source]
     # Ordinary updates are not in the lists of security updates, so each version that brings a fix counts too, unless it is older than the release.
-    same = [v for v in {*about["versions"], *(f for f in about["fixed"].values() if any(older(v, f) for v in about["versions"]))} if (least is None or not older(upstream(v), least)) and (below is None or older(upstream(v), below))]
+    same = [v for v in {*about["versions"], *about.get("past", []), *(f for f in about["fixed"].values() if any(older(v, f) for v in about["versions"]))} if (least is None or not older(upstream(v), least)) and (below is None or older(upstream(v), below))]
     if not same:
         return None
     missing = {cve: [misses(about, cve, v) for v in same] for cve in about["fixed"]}
     return {"system": system, "source": source, "version": "", "kind": "release", "group": sorted(same), "limits": (least, below), "open": set(),
             "likely": {c for c, m in missing.items() if all(m)}, "maybe": {c for c, m in missing.items() if any(m) and not all(m)}}
+
+
+def direct(answers, port):
+    """Whether Tomcat itself answers at this port. It takes the oldest form of a question, without a version, and most servers that could stand before it do not.
+    An nginx that was told to hide its name does, and nothing shows that."""
+    return not any(a["port"] == port and re.search(PASSED, b"\n" + spoken(a)) for a, _, _ in answers) and any(a["port"] == port and a["question"] == "short" and re.match(rb"(?i)<!doctype html.*?HTTP Status 4", base64.b64decode(a["answers"][0]), re.S) for a, _, _ in answers if a["answers"])
+
+
+def behind(answers):
+    """Ports of an Apache with PHP that no page shows. The packages of PHP forbid names that end in .phps, whether the file is there or not."""
+    state = {(a["port"], a["question"]): re.match(rb"\nHTTP/1\.\d (\d+)", text) for a, _, text in answers if re.search(rb"\nServer: Apache", spoken(a))}
+    return [port for (port, question), found in state.items() if question == "http /lab.phps" and found and found.group(1) == b"403"
+            and state.get((port, "http /lab-not-there")) and state[port, "http /lab-not-there"].group(1) == b"404"]
 
 
 def terrapin(patches, system, ip, answers, out):
@@ -323,7 +560,7 @@ def judge(patches, system, source, version, *others):
     elif "-" in version:
         result["kind"] = "foreign"
     else:
-        same = [v for v in about["versions"] if upstream(v) in others or starts(upstream(v), version)]
+        same = [v for v in {*about["versions"], *about.get("past", [])} if upstream(v) in others or starts(upstream(v), version)]
     if not same:
         return dict(result, unknown=True)
     result["group"] = sorted({version, *others, *same})  # only to check the answer later

@@ -5,6 +5,7 @@
 import base64
 import json
 import sys
+from email.utils import formatdate
 
 import see
 
@@ -16,6 +17,140 @@ SAMBA = b"NTLMSSP\0\2\0\0\0" + bytes(36) + b"\6\1\0\0\0\0\0\x0f" + b"\2\0\2\0A\0
 
 def http(server, more=b""):
     return HTTP + b"Server: " + server + b"\r\n" + more
+
+
+def ask(patches, *answers, time=0):
+    """Answers as (port, question, text)"""
+    return see.read([{"ip": "a", "port": p, "kind": "tcp", "question": q, "time": time, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in answers], patches)
+
+
+def special(patches):
+    """Rules that need the name of the question or a clock. Returns the number of wrong ones."""
+    forbidden, missing = (b"HTTP/1.1 %s\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n" % s for s in (b"403 Forbidden", b"404 Not Found"))
+    ssh = (22, "banner", UBUNTU)
+    php = lambda first, second: ("a", 80, "php8.1") in ask(patches, ssh, (80, "http /lab.phps", first), (80, "http /lab-not-there", second))  # noqa: E731
+    cache = patches["jammy"]["mosquitto"]
+    newest = max(cache["times"][v] for v in cache["fixed"].values() if v in cache["times"])
+    first = min(cache["times"].values())
+    running = (b"\x20\2\0\0", b"\x90\3\0\1\0\x30\x31\0\x13$SYS/broker/versionmosquitto version 2.0.11"), (b"\x20\2\0\0", b"\x90\3\0\1\0\x30\x20\0\x12$SYS/broker/uptime100 seconds")
+    uptime = lambda now, *more: ask(patches, *more, (1883, "version", *running[0]), (1883, "uptime", *running[1]), time=now)["a", 1883, "mosquitto"]  # noqa: E731
+    quoted = b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\n\r\nSTAT uptime 90000000\r\nuptime: 90000000\nLinux a 5.15.0-91-generic #101-Ubuntu SMP\nLinux a 6.1.0-25-amd64 #1 SMP Debian 6.1.106-3 (2024-08-26)\n"
+    quoted = ask(patches, ssh, (80, "http /", quoted), time=newest)
+    system = lambda text: see.kernel({"question": "sysdescr"}, b"0\x04" + text)  # noqa: E731
+    exporter = b'HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\n\r\n# HELP go_gc x\nnode_uname_info{domainname="(none)",machine="x86_64",nodename="a",release="5.15.0-91-generic",sysname="Linux",version="#101-Ubuntu SMP Tue"} 1\n'
+    dovecot = lambda text: ask(patches, ssh, (143, "capability", b"* OK Dovecot (Ubuntu) ready.\r\n" + text))["a", 143, "dovecot"]  # noqa: E731
+    old, new, both = dovecot(b"d OK NOOP\r\ne BAD Missing ')'\r\n"), dovecot(b"d BAD Too many '('\r\ne BAD Too many '('\r\n"), dovecot(b"d OK\r\nd BAD x\r\n")
+    samba = lambda text, *more: ask(patches, *more, (445, "comment", text.encode("utf-16le")))["a", 445, "samba"]  # noqa: E731
+    thirteen = max((v for v in patches["trixie"]["samba"]["versions"] if "+deb13u" in v), key=lambda v: patches["trixie"]["samba"]["times"].get(v, 0)).split(":")[1]
+    full = "Samba %s-Debian-%s" % (see.upstream(thirteen), thirteen)
+    checks = {
+        "PHP behind Apache": php(forbidden, missing), "everything forbidden": not php(forbidden, forbidden), "no PHP": not php(missing, missing),
+        "another web server": not php(forbidden.replace(b"Apache/2.4.52 (Ubuntu)", b"nginx"), missing.replace(b"Apache/2.4.52 (Ubuntu)", b"nginx")),
+        "started before the fixes": bool(uptime(first + see.DAY, ssh)["likely"]), "started today": not uptime(newest + see.DAY, ssh)["likely"],
+        "a clock from before the release": not uptime(first - see.DAY, ssh)["likely"], "started before the fixes, no SSH": not uptime(first + see.DAY)["likely"],
+        "quoted uptime and kernel": not any(port == 0 or said["likely"] or said["open"] for (_, port, _), said in quoted.items() if port != 22),
+        "Dovecot before both fixes": len(old["likely"]) > len(new["likely"]) and not old["open"], "Dovecot after both fixes": not new["likely"] and len(new["maybe"]) < len(old["likely"] | old["maybe"]),
+        "Dovecot with two answers": "how" not in both,
+        "Samba with its package": samba(full, (22, "banner", DEBIAN13))["kind"] == "exact", "Samba from elsewhere": samba("Samba 4.22.8-Debian-4.22.8+dfsg-99", (22, "banner", DEBIAN13))["kind"] != "exact",
+        "Samba of another release": not samba(full, ssh)["open"] and samba(full, ssh)["kind"] != "exact", "Samba alone": not samba("Samba 4.22.8", (22, "banner", DEBIAN13))["open"],
+        "kernel of Debian": system(b"Linux a 6.1.0-25-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.106-3 (2024-08-26) x86_64") == ("6.1.106-3", "generic"),
+        "kernel of Ubuntu": system(b"Linux a 6.8.0-45-generic #45~22.04.1-Ubuntu SMP") == ("6.8.0-45.45~22.04.1", "generic"), "low latency": system(b"Linux a 6.8.0-163-lowlatency #163.1~22.04.1-Ubuntu SMP") == ("6.8.0-163.163.1~22.04.1", "lowlatency"),
+        "kernel without its number": system(b"os:Linux 5.15.0-91-generic x86_64") is None, "kernel of Red Hat": system(b"Linux a 5.14.0-427.el9.x86_64 #1 SMP") is None,
+        "kernel of a monitor": see.kernel({"question": "http /metrics"}, b"\n" + exporter) == ("5.15.0-91.101", "generic"), "the same text on a web page": see.kernel({"question": "http /"}, b"\n" + exporter) is None,
+    }
+    for name, fine in checks.items():
+        print("ok   " if fine else "WRONG", name)
+    return sum(not fine for fine in checks.values())
+
+
+def marks(patches):
+    """Answers that a fix changed, and things that look like them. Returns the number of wrong ones."""
+    ssh = {"jammy": UBUNTU, "noble": b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n", "trixie": DEBIAN13, "bookworm": DEBIAN12}
+
+    def group(system, source, port, question, *parts, more=(), closed=None):
+        raw = [{"ip": "a", "port": p, "kind": "tcp", "question": q, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in ((22, "banner", ssh[system]), *more, (port, question, *parts))]
+        raw[-1].update({} if closed is None else {"closed": closed})
+        said = see.read(raw, patches).get(("a", 0 if source == "openssl" else 5672 if port == 15672 else port, source))
+        return said and {"likely": len(said["likely"]), "mark": said.get("how") == "mark", "weak": "weak" in said, "open": len(said["open"])}
+
+    web = lambda status, server, more=b"": b"HTTP/1.1 %s x\r\nServer: %s\r\n%s\r\nbody" % (status, server, more)  # noqa: E731
+    dns = lambda code: b"\0\x0c\x12\x34\x81" + bytes([code])  # noqa: E731
+    named = [(53, "authors", b"\0\x30\x12\x34\x85\0\0\1\0\1\0\0\0\0\7authors\4bind\0\0\x10\0\3\xc0\x0c\0\x10\0\3\0\0\0\0\0\x0a\x09Evan Hunt")]  # hides its version
+    exim = lambda first, second: group("jammy", "exim4", 25, "literal", b"220 a ESMTP Exim 4.95 Ubuntu Mon\r\n", first, second, b"221 a\r\n")  # noqa: E731
+    nginx = lambda first, second: group("jammy", "nginx", 80, "heads", first, second, more=[(80, "http /", web(b"200", b"nginx/1.18.0 (Ubuntu)"))])  # noqa: E731
+    fine, bad = web(b"200", b"nginx/1.18.0 (Ubuntu)"), web(b"400", b"nginx/1.18.0 (Ubuntu)")
+    squid = lambda first, second: group("jammy", "squid", 3128, "transfer", first, second, more=[(3128, "http /", web(b"400", b"squid/5.9", b"X-Squid-Error: ERR_INVALID_URL 0\r\n"))])  # noqa: E731
+    refused, denied = (web(c, b"squid/5.9", b"X-Squid-Error: %s 0\r\n" % e) for c, e in ((b"501", b"ERR_UNSUP_REQ"), (b"403", b"ERR_ACCESS_DENIED")))
+    postfix = lambda size, last, closed=False: group("trixie", "postfix", 25, "chunk", b"220 a ESMTP Postfix (Debian)\r\n", b"250-a\r\n250-SIZE %s\r\n250 CHUNKING\r\n" % size, b"503 5.5.1 Error: need RCPT command\r\n", last, closed=closed)  # noqa: E731
+    ready, hello = b"220 a ESMTP Postfix (Ubuntu)\r\n", b"\x16\3\3\0\4\x0e\0\0\0"
+    library = lambda alert, banner=ready, more=(), helped=b"500 5.5.2 Error: command not recognized\r\n", system="noble": group(system, "openssl", 25, "library", banner, b"250 a\r\n", b"220 go\r\n", hello, b"\x15\3\3\0\2\2" + alert, more=[(25, "ehlo", banner, b"250 a\r\n", helped), *more])  # noqa: E731
+    other = [(80, "http /", web(b"200", b"Apache/2.4.58 (Ubuntu)")), (80, "library", hello, b"\x15\3\3\0\2\2\x14")]
+    broker = lambda closed: group("jammy", "mosquitto", 1883, "first", b"", more=[(1883, "version", b"\x20\2\0\0", b"\x90\3\0\1\0\x30\x32\0\x13$SYS/broker/versionmosquitto version 2.0.11")], closed=closed)  # noqa: E731
+    bind = lambda question, *codes: (group("jammy", "bind9", 53, question, *map(dns, codes), more=named) or {"mark": None})["mark"]  # noqa: E731
+    mail = lambda greeting, last=b"d OK NOOP completed.\r\n", system="jammy": group(system, "dovecot", 143, "capability", b"* OK [CAPABILITY IMAP4rev1] %s ready.\r\n" % greeting, last)  # noqa: E731
+    icon = lambda control: group("jammy", "squid", 3128, "gopher", control, denied)  # noqa: E731
+    zero = lambda alert, other=None: group("bookworm", "openssl", 25, "library zero", ready.replace(b"Ubuntu", b"Debian/GNU"), b"250 a\r\n", b"220 go\r\n", b"\x15\3\3\0\2\2" + alert,  # noqa: E731
+                                            more=[(25, "ehlo", ready.replace(b"Ubuntu", b"Debian/GNU"), b"250 a\r\n", b"500 5.5.2 x\r\n")] + ([(25, "library", ready.replace(b"Ubuntu", b"Debian/GNU"), b"250 a\r\n", b"220 go\r\n", hello, b"\x15\3\3\0\2\2" + other)] if other else []))
+    extra = lambda n: group("jammy", "bind9", 53, "any", b"\0\x7e\x12\x34\x85\0\0\1\0\4\0\0\0" + bytes([n]) + b"\x09localhost\0\0\xff\0\1", more=named)  # noqa: E731
+    no, yes, unsure = b"501 Syntactically invalid EHLO argument(s)\r\n", b"250-a Hello\r\n", {"mark": False}
+    is_ = lambda said, want: bool(said) and all(said[k] == v for k, v in want.items())  # noqa: E731
+    page, home = b"<!doctype html><title>HTTP Status %s</title>", b"HTTP/1.1 200 \r\n\r\n<title>Apache Tomcat</title><code>/etc/tomcat10/tomcat-users.xml</code>"
+    status = lambda code: b"HTTP/1.1 " + code + b" \r\nDate: x\r\n\r\n" + page % code  # noqa: E731
+    tomcat = lambda question, *parts, first=home, direct=True: group("bookworm", "tomcat10", 8080, question, *parts, more=[(8080, "http /", first)] + [(8080, "short", page % b"404", b"")] * (direct and question != "short"))  # noqa: E731
+    footer = lambda head, *more: group("bookworm", "tomcat10", 8080, "http /lab-not-there", b"HTTP/1.1 404 \r\n" + head + b"\r\n<html><body><h3>Apache Tomcat/10.1.34 (Debian)</h3></body></html>", more=more)  # noqa: E731
+    plain = (8080, "short", page % b"404", b"")
+    rabbit = lambda file, text: group("jammy", "rabbitmq-server", 15672, "http /js/tmpl/%s.ejs" % file, b"HTTP/1.1 200 OK\r\n\r\n" + text, more=[(5672, "header", b"RabbitMQ\x07versionS\0\0\0\x063.9.27")])  # noqa: E731
+    cache = lambda code: b"HTTP/1.1 %s\r\nX-Varnish: 6\r\nVia: 1.1 a (Varnish/7.7)\r\n\r\n" % code  # noqa: E731
+    varnish = lambda *parts, system="trixie", port=6081, question="no host": group(system, "varnish", port, question, *parts, more=[(port, "http /", cache(b"200 OK").replace(b"7.7", b"7.7" if system == "trixie" else b"7.1"))])  # noqa: E731
+    tls = lambda system, port, question, banner, alert, *first: group(system, "openssl", port, question, *first, b"\x15\3\3\0\2\2" + alert, more=[(port, "http /", b"certificate", web(b"200", banner))] if port == 443 else ())  # noqa: E731
+    start = lambda name: (b"220 a ESMTP Postfix (%s)\r\n" % name, b"250 a\r\n", b"220 go\r\n")  # noqa: E731
+    ftp = lambda control, last: group("jammy", "proftpd-dfsg", 21, "quoted", b"220 ProFTPD Server (Debian) [a]\r\n", control, last, more=[(21, "banner", b"220 ProFTPD 1.3.7c Server\r\n")])  # noqa: E731
+    proxy = lambda system, question, *parts: group(system, "squid", 3128, question, *parts, more=[(3128, "http /", web(b"400", b"squid/%s" % (b"6.13" if system == "trixie" else b"5.7"), b"X-Squid-Error: ERR_INVALID_URL 0\r\n"))])  # noqa: E731
+    asked = lambda end: web(b"501", b"squid/6.13", b"X-Squid-Error: ERR_UNSUP_REQ 0\r\n").replace(b"body", b"<pre>GET / HTTP/1.1" + end)  # noqa: E731
+    copy = lambda line: group("jammy", "rsync", 873, "refusal", b"@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n", b"@ERROR: x\nrsync error: syntax or usage error (code 1) at main.c(%s) [Receiver=3.2.7]\n" % line)  # noqa: E731
+    share = lambda kind: group("bookworm", "samba", 445, "signing", b"\x08\0\x04\0\0\0\0\0\x01\0" + kind, more=[(445, "ntlm", b"NTLMSSP\0\2\0\0\0" + b"\0" * 36 + b"\x06\1\0\0\0\0\0\x0f")])  # noqa: E731
+    invalid = web(b"400", b"squid/5.7", b"X-Squid-Error: ERR_INVALID_URL 0\r\n")
+    checks = {
+        "OpenSSL of a container of another system": not any([tls("trixie", 443, "library", b"Apache/2.4.52 (Ubuntu)", b"\x50", hello), tls("trixie", 443, "library", b"Apache/2.4.57 (Debian)", b"\x50", hello), tls("trixie", 443, "library", b"Apache/2.4.72 (Debian)", b"\x50", hello), tls("jammy", 443, "library", b"nginx/1.18.0 (Ubuntu)", b"\x50", hello), tls("jammy", 443, "library", b"Apache/2.4.52 (Ubuntu)\r\nVia: 1.1 varnish", b"\x50", hello),
+                                                             tls("bookworm", 25, "library", b"", b"\x50", *start(b"Ubuntu"), hello), tls("trixie", 25, "library", b"", b"\x50", *start(b"Debian/GNU"), hello), tls("jammy", 25, "library", b"", b"\x50", *start(b"Debian/GNU"), hello)]),
+        "OpenSSL with a broken control": tls("jammy", 443, "library", b"Apache/2.4.52 (Ubuntu)", b"\x50", b"x") is None, "OpenSSL behind a file that two releases have": tls("trixie", 443, "library", b"Apache/2.4.67 (Debian)\r\nLast-Modified: " + formatdate(1780656953, usegmt=True).encode(), b"\x50", hello) is None, "OpenSSL that took text": tls("trixie", 25, "library plain", b"", b"\x16", *start(b"Debian"))["likely"] > 0 and tls("trixie", 25, "library plain", b"", b"\x0a", *start(b"Debian")) is None,
+        "Dovecot of another system": is_(mail(b"Dovecot (Ubuntu)", system="bookworm"), {"mark": False, "likely": 0}), "Dovecot without a name": is_(mail(b"Dovecot", system="trixie"), {"mark": False, "weak": True, "likely": 0}),
+        "Dovecot and a second sign": mail(b"Dovecot (Ubuntu)", b"d BAD x\r\ne BAD Missing x\r\n")["likely"] > mail(b"Dovecot (Ubuntu)", b"d BAD x\r\ne BAD Too many x\r\n")["likely"],
+        "Varnish with two names": is_(varnish(b"HTTP/1.1 400 Bad Request\r\n\r\n", cache(b"404 x").replace(b"7.7", b"7.1"), system="bookworm", question="two hosts"), {"mark": True}), "Varnish with two names and a broken control": is_(varnish(*[cache(b"404 x").replace(b"7.7", b"7.1")] * 2, system="bookworm", question="two hosts"), {"mark": False}),
+        "Varnish behind another server": is_(varnish(cache(b"404 x"), cache(b"404 x"), port=80), {"mark": False}), "Varnish with a broken control": is_(varnish(b"HTTP/1.1 400 Bad Request\r\n\r\n", cache(b"404 x")), {"mark": False}),
+        "ProFTPD before": is_(ftp(b"200 NOOP command successful\r\n", b"200 NOOP command successful\r\n"), {"mark": True}), "ProFTPD with a broken control": is_(ftp(b"500 no\r\n", b"500 no\r\n"), {"mark": False}),
+        "rsync and its lines": [is_(copy(n), {"mark": True}) and copy(n)["likely"] for n in (b"1150", b"1159", b"1168")] == sorted({copy(n)["likely"] for n in (b"1150", b"1159", b"1168")}, reverse=True),
+        "Samba that signs in the new way": share(b"\x02\0")["likely"] > share(b"\x01\0")["likely"],
+        "Squid and the ends of lines with a broken control": is_(proxy("trixie", "transfer", asked(b"\n").replace(b"501", b"400"), b""), {"mark": False}), "Squid and the ends of lines": proxy("trixie", "transfer", asked(b"\n"), b"")["likely"] > proxy("trixie", "transfer", asked(b"\r\n"), b"")["likely"], "Squid and another kind of address": is_(proxy("bookworm", "gopher", invalid, web(b"403", b"squid/5.7", b"X-Squid-Error: ERR_ACCESS_DENIED 0\r\n")), {"mark": True}),
+        "Exim before": is_(exim(no, yes), {"mark": True}) and exim(no, yes)["likely"] > 0, "Exim after": is_(exim(no, no), {"mark": True}), "Exim that takes everything": is_(exim(yes, yes), unsure),
+        "nginx before": is_(nginx(fine, fine), {"mark": False, "weak": True, "open": 0}), "nginx with small buffers": is_(nginx(bad, bad), {"mark": False, "weak": False}),
+        "another server before nginx": is_(nginx(fine, web(b"400", b"cloud")), {"weak": False}),
+        "Squid before": is_(squid(refused, denied), {"mark": True}), "Squid after": is_(squid(refused, refused), {"mark": True}), "Squid without the control": is_(squid(denied, denied), unsure),
+        "Postfix before only helps the guess": is_(postfix(b"10240000", b""), {"mark": False, "weak": True}), "Postfix that hung up": is_(postfix(b"10240000", b"", True), {"weak": False}), "Postfix for big mails": is_(postfix(b"90240000", b""), {"weak": False}),
+        "OpenSSL before": is_(library(b"\x50"), {"mark": True}) and library(b"\x50")["likely"] > 0, "OpenSSL after": is_(library(b"\x14"), {"mark": True, "likely": 0}), "OpenSSL of a Postfix of an older release": not any([library(b"\x50", helped=b""), library(b"\x50", helped=b"502 5.5.2 x\r\n", system="jammy"), library(b"\x50", ready.replace(b"Ubuntu", b"Debian/GNU"), helped=b"502 5.5.2 x\r\n", system="bookworm")]), "another alert": library(b"\x28") is None,
+        "another library": library(b"\x50", b"220 a ESMTP Exim 4.95 Ubuntu Mon\r\n") is None, "OpenSSL of a container": library(b"\x50", b"220 a ESMTP Postfix\r\n") is None,
+        "OpenSSL of a web server": is_(group("jammy", "openssl", 443, "library", hello, b"\x15\3\3\0\2\2\x50", more=[(443, "http /", b"certificate", web(b"200", b"Apache/2.4.52 (Ubuntu)"))]), {"mark": True}),
+        "OpenSSL behind a page about Ubuntu": group("jammy", "openssl", 443, "library", hello, b"\x15\3\3\0\2\2\x50", more=[(443, "http /", b"certificate", web(b"200", b"Apache") + b"(Ubuntu)")]) is None,
+        "one service not started again": is_(library(b"\x50", more=other), {"likely": 0}),
+        "Mosquitto that waits only helps the guess": is_(broker(False), {"mark": False, "weak": True, "likely": 0}), "Mosquitto without that sign": is_(broker(None), {"mark": False, "weak": False}),
+        "BIND before": bind("labels", 0, 0) and bind("chain", 0, 0) and bind("class", 5), "BIND after": bind("labels", 0, 1) and bind("chain", 0, 1) and bind("class", 1), "BIND with a broken control": not bind("chain", 1, 1) and not bind("labels", 1, 0),
+        "Dovecot of Ubuntu": is_(mail(b"Dovecot (Ubuntu)"), {"mark": True}), "Dovecot from elsewhere": is_(mail(b"Dovecot"), {"mark": False, "likely": 0}),
+        "Tomcat before": is_(tomcat("chunked", status(b"404"), status(b"404")), {"mark": True, "open": 0}) and tomcat("chunked", status(b"404"), status(b"404"))["likely"] > 0,
+        "Tomcat after": is_(tomcat("chunked", status(b"404"), status(b"400")), {"mark": True}), "Tomcat behind another server": tomcat("chunked", status(b"404"), web(b"400", b"nginx")) is None,
+        "Tomcat and a short question": tomcat("short", page % b"404", page % b"404")["likely"] > tomcat("short", page % b"404", page % b"400")["likely"], "Tomcat with a broken control": is_(tomcat("short", page % b"400", page % b"400"), {"mark": False}),
+        "Tomcat with a broken control for a part": is_(tomcat("range", b"HTTP/1.1 200 \r\n\r\n", b"HTTP/1.1 206 \r\n\r\n"), {"mark": False}), "Tomcat that refuses all": is_(tomcat("chunked", status(b"400"), status(b"404")), {"mark": False}), "Tomcat and a short question with a broken control": is_(tomcat("short", page % b"400", page % b"404"), {"mark": False}), "Tomcat's page through a cache, with a short page that says the version": is_(footer(b"X-Cache: MISS\r\n", (8080, "short", b"<!doctype html><title>HTTP Status 404</title><h3>Apache Tomcat/10.1.34 (Debian)</h3>", b"")), {"likely": 0, "open": 0}), "Tomcat and a part": is_(tomcat("range", b"HTTP/1.1 200 \r\nAccept-Ranges: bytes\r\n\r\n", b"HTTP/1.1 206 \r\n\r\n"), {"mark": True}), "Tomcat from elsewhere": tomcat("chunked", status(b"404"), status(b"404"), first=b"HTTP/1.1 200 \r\n\r\n<title>Apache Tomcat</title>") is None,
+        "Tomcat behind a cache": tomcat("chunked", status(b"404"), status(b"404"), first=home.replace(b"200 \r\n", b"200 \r\nVia: 1.1 a (Varnish/7.1)\r\n")) is None,
+        "Tomcat's own page": footer(b"", plain)["likely"] > 0, "Tomcat's page through a silent server": is_(footer(b""), {"likely": 0, "open": 0}) and tomcat("chunked", status(b"404"), status(b"404"), direct=False) is None, "Tomcat's page through Varnish": is_(footer(b"Via: 1.1 a (Varnish/7.1)\r\n", plain), {"likely": 0, "open": 0}), "Tomcat's page through nginx": is_(footer(b"Server: nginx\r\n", plain), {"likely": 0, "open": 0}),
+        "RabbitMQ before": rabbit("overview", b"<%= fmt_string(vhosts[i].name) %> <%= vhosts[i].name %>")["likely"] > rabbit("connection", b"<%= connection.peer_cert_issuer %>")["likely"] > 0,
+        "RabbitMQ after": is_(rabbit("connection", b"<%= fmt_string(connection.peer_cert_issuer) %>"), {"mark": True, "likely": 0}), "RabbitMQ with another page": is_(rabbit("overview", b"hello"), {"mark": False}),
+        "Varnish before": is_(varnish(cache(b"404 x"), cache(b"404 x")), {"mark": True}), "Varnish after": is_(varnish(cache(b"404 x"), b"HTTP/1.1 400 Bad Request\r\n\r\n"), {"mark": True, "likely": 0}), "Varnish that hung up": is_(varnish(cache(b"404 x"), b""), {"mark": False}),
+        "OpenSSL with a second sign": is_(zero(b"\x50"), {"mark": True}) and zero(b"\x50")["likely"] > zero(b"\x2f")["likely"], "OpenSSL with signs against each other": is_(zero(b"\x50", b"\x14"), {"likely": 0}),
+        "BIND with more than asked": is_(extra(2), {"mark": True}) and not extra(0)["mark"],
+        "Squid before a web server": not (icon(web(b"403", b"squid/5.7", b"X-Squid-Error: ERR_ACCESS_DENIED 0\r\n")) or {}).get("mark"),
+    }
+    for name, good in checks.items():
+        print("ok   " if good else "WRONG", name)
+    return sum(not good for good in checks.values())
 
 
 def main():
@@ -63,7 +198,7 @@ def main():
         ({22: UBUNTU, 873: b"@RSYNCD: 32.0 sha512\n"}, 873, "rsync", True),  # an update of 3.2.7 brought it to some releases
         ({22: UBUNTU, 80: http(b"nginx")}, 80, "nginx", True), ({22: UBUNTU, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "nginx", False),
     ]
-    wrong = 0
+    wrong = special(patches) + marks(patches)
     for answers, port, source, known in hidden:
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]
         said = see.read(raw, patches).get(("a", port, source))

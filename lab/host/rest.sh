@@ -3,12 +3,12 @@
 # from the network. systemd starts them, as on a real computer. Each keeps the texts it shows by default.
 set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get -qq -y install openssl > /dev/null
+apt-get -qq -y install openssl dns-root-data > /dev/null  # Unbound does not start without the second
 for p in openssh-server exim4-daemon-light lighttpd tomcat10 tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
     influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc \
     freeradius nagios-nrpe-server munin-node git subversion distcc minidlna unbound pdns-server pdns-backend-bind \
     dnsmasq beanstalkd gearman-job-server tgt docker-registry cockpit-ws varnish tinyproxy privoxy firebird3.0-server \
-    dropbear-bin prometheus-node-exporter prometheus zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd \
+    dropbear-bin prometheus-node-exporter prometheus-node-exporter-collectors prometheus zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd \
     mumble-server clamav-daemon spamd spamassassin nut-server coturn pgbouncer transmission-daemon bacula-fd \
     valkey-server apcupsd inn2; do
     apt-cache show "$p" > /dev/null 2>&1 || { echo "$p not in this distribution" >> /lab/skipped; continue; }
@@ -28,6 +28,11 @@ option() { mkdir -p "/etc/systemd/system/$1.service.d"; printf '[Service]\nExecS
 
 edit /etc/exim4/update-exim4.conf.conf "s/^dc_eximconfig_configtype=.*/dc_eximconfig_configtype='internet'/; s/^dc_local_interfaces=.*/dc_local_interfaces='0.0.0.0'/"
 update-exim4.conf 2> /dev/null
+rabbitmq-plugins enable --offline rabbitmq_management > /tmp/out 2>&1 || echo "no web pages of rabbitmq: $(tail -1 /tmp/out)" >> /lab/skipped
+if [ "${1:-no}" = yes ]; then  # Tomcat without its version
+    edit /etc/tomcat10/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'
+    edit /etc/tomcat9/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'
+fi
 edit /etc/nats-server.conf 's/127.0.0.1/0.0.0.0/'
 printf 'ETCD_LISTEN_CLIENT_URLS="http://0.0.0.0:2379"\nETCD_ADVERTISE_CLIENT_URLS="http://127.0.0.1:2379"\n' >> /etc/default/etcd
 edit /etc/kamailio/kamailio.cfg 's/^#\?listen=.*//'

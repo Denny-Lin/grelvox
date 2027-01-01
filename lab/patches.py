@@ -6,12 +6,14 @@ Standard input has the package lists of the lab (folder truth); only their sourc
 {codename: {source: {"fixed": {CVE: version}, "notices": {CVE: version}, "open": [CVE without a fix],
                      "none": [CVE that does not affect it], "versions": [versions that the data names],
                      "past": [versions that this release had], "dates": {date: version}, "built": {build id: version},
+                     "times": {version: when it was made},
                      "pro": {CVE: version that only Ubuntu Pro gets}}}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
 import collections
 import concurrent.futures
+import contextlib
 import email.utils
 import functools
 import io
@@ -57,6 +59,11 @@ DATED = ["apache2", "cups", "tomcat9", "tomcat10", "icecast2", "transmission", "
 BUILT = ["redis", "valkey"]  # their build id comes from the date of the package
 # Sources whose servers show the whole version of the package. The data of Debian does not name all of them.
 SHOWN = ["openssh", "bind9", "mariadb", "mariadb-10.6", "mysql-8.0", "haproxy", "asterisk", "zookeeper", "php8.1", "php8.2", "php8.3", "php8.4"]
+
+# Other services that hide their version, or show only the one of the project: the date of each package tells
+# which ones a computer can have that was last updated at a known time.
+TIMED = ["squid", "exim4", "memcached", "dnsmasq", "samba", "dovecot", "postfix", "rsync", "xrdp", "krb5", "proftpd-dfsg", "git", "pgbouncer", "mosquitto", "postgresql-14",
+         "postgresql-15", "postgresql-16", "postgresql-17", "dropbear", "rabbitmq-server", "openldap", "subversion", "varnish", "unbound", "pdns", "prosody", "zabbix", "linux", "openssl"]
 
 
 def load(url):
@@ -104,7 +111,8 @@ def dates(system, source, versions):
             if found:
                 out = {}
                 for name, date in found:
-                    out.setdefault(int(email.utils.parsedate_to_datetime(date).timestamp()), name)
+                    with contextlib.suppress(ValueError):  # old entries have dates that cannot be read
+                        out.setdefault(int(email.utils.parsedate_to_datetime(date).timestamp()), name)
                 return out
     return {}
 
@@ -214,7 +222,7 @@ def main():
         for source, version in first[system].items():  # the data of Ubuntu also names versions from before the release
             if source in sources:
                 sources[source]["versions"] = {v for v in sources[source]["versions"] if not older(v, version)} | {version}
-        for source in DATED + SHOWN + BUILT:
+        for source in DATED + SHOWN + BUILT + TIMED:
             if source in sources and sources[source]["versions"]:
                 found = dates(system, source, sources[source]["versions"])
                 # A changelog also names versions of older and of test releases. Those were never in this one.
@@ -223,6 +231,7 @@ def main():
                 mine = mine | {v for v in found.values() if number and number in v}
                 found = {date: v for date, v in found.items() if v in mine}
                 sources[source]["past"] = sorted(mine)
+                sources[source]["times"] = {v: date for date, v in found.items()}
                 if source in BUILT:
                     sources[source]["built"] = built(source, found)
                 if source in DATED:

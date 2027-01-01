@@ -6,7 +6,7 @@ set -euo pipefail
 image=$1 name=$2 ip=$3 mode=$4
 docker build -q -t "lab-$image-$mode" - > /dev/null <<END
 FROM lab-$image
-RUN apt-get -qq update && apt-get -qq -y install --no-install-recommends fail2ban nftables > /dev/null
+RUN apt-get -qq update && apt-get -qq -y install --no-install-recommends fail2ban nftables > /dev/null || { command -v fail2ban-client && command -v nft; }  # a broken package from before does not matter
 RUN rm -f /etc/fail2ban/jail.d/* /lab/ready; touch /var/log/auth.log /var/log/mail.log /var/log/vsftpd.log; \
   jail() { command -v \$1 > /dev/null || return 0; shift; for j in "\$@"; do printf "[%s]\nenabled = true\n" \$j; done; }; \
   { printf "[DEFAULT]\nbanaction = nftables-multiport\nbanaction_allports = nftables-allports\nbackend = auto\n"; \

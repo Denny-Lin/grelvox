@@ -10,6 +10,7 @@ import concurrent.futures
 import contextlib
 import json
 import os
+import re
 import socket
 import ssl
 import struct
@@ -21,17 +22,75 @@ HTTP = {80, 631, 2379, 3128, 5000, 6081, 8000, 8080, 8086, 8118, 8200, 8222, 840
 NTLM = b"NTLMSSP\0" + struct.pack("<II", 1, 0xE2088297) + bytes(16) + bytes([10, 0, 0x61, 0x4A, 0, 0, 0, 15])  # asks for the challenge only
 
 # Not for everybody: guards write down the first two; SNMP needs the word "public", which works like a password that
-# everybody knows; a printer may print what comes to port 9100; the filter for spam may learn from the mail.
-SLOW = {(22, "key exchange"), (88, "error"), (161, "sysdescr"), (9100, "http /metrics"), (783, "headers")}
+# everybody knows; a printer may print what comes to port 9100; the filter for spam may learn from the mail;
+# a forbidden page looks like a failed login to fail2ban; rsync names a line of its source code only when it refuses to let us write.
+SLOW = {(22, "key exchange"), (88, "error"), (161, "sysdescr"), (9100, "http /metrics"), (783, "headers"), (873, "refusal"), (80, "http /lab.phps"), (8080, "http /lab.phps"),
+        (80, "heads"), (8080, "heads"), (3128, "transfer"), (3128, "gopher"), (3128, "http /squid-internal-static/icons/SN.png"), (445, "comment")}
 
 
-def smb(command, number, body):
-    head = b"\xfeSMB" + struct.pack("<HHIHHIIQIIQ", 64, 1, 0, command, 1, 0, 0, number, 0, 0, 0) + bytes(16)
+def smb(command, number, body, session=0, tree=0):
+    head = b"\xfeSMB" + struct.pack("<HHIHHIIQIIQ", 64, 1, 0, command, 1, 0, 0, number, 0, tree, session) + bytes(16)
     return struct.pack(">I", len(head + body)) + head + body
 
 
 SMB = [smb(0, 0, struct.pack("<HHHHI", 36, 2, 1, 0, 0) + b"\x11" * 16 + bytes(8) + struct.pack("<HH", 0x0202, 0x0210)),
        smb(1, 1, struct.pack("<HBBIIHHQ", 25, 0, 1, 0, 0, 88, len(NTLM), 0) + NTLM)]
+
+
+# Samba tells everybody the text that describes it. By default that is "Samba" and its version.
+# The steps are those of a computer that lists the shares: a session without a name and a password, then one question.
+NOBODY = b"NTLMSSP\0" + struct.pack("<I", 3) + struct.pack("<HHI", 1, 1, 64) + struct.pack("<HHI", 0, 0, 65) * 5 + struct.pack("<I", 0x20088A05) + b"\0"
+SRVSVC = bytes.fromhex("c84f324b7016d30112785a47bf6ee188 03000000 045d888aeb1cc9119fe808002b104860 02000000".replace(" ", ""))
+
+
+def ids(got):
+    """The numbers of the session and of the share. Later answers can carry another number in the place of the share."""
+    session = tree = 0
+    for answer in map(base64.b64decode, got):
+        if len(answer) >= 68 and answer[4:8] == b"\xfeSMB":
+            session = struct.unpack("<Q", answer[44:52])[0] or session
+            tree = struct.unpack("<I", answer[40:44])[0] if answer[16:18] == b"\3\0" else tree
+    return session, tree
+
+
+def rpc(kind, number, body):
+    return struct.pack("<BBBBIHHI", 5, 0, kind, 3, 16, len(body) + 16, 0, number) + body
+
+
+def pipe(number, got, data):
+    file = next((x[132:148] for x in map(base64.b64decode, got) if x[16:18] == b"\5\0"), b"").ljust(16, b"\0")
+    return smb(11, number, struct.pack("<HHI", 57, 0, 0x11C017) + file + struct.pack("<IIIIIIII", 120, len(data), 0, 120, 0, 4096, 1, 0) + data, *ids(got))
+
+
+def server_info(ip):
+    name = ("\\\\" + ip + "\0").encode("utf-16le")
+    size = len(name) // 2
+    stub = struct.pack("<IIII", 0x20000, size, 0, size) + name + bytes(-len(name) % 4) + struct.pack("<I", 101)
+    return rpc(0, 2, struct.pack("<IHH", len(stub), 0, 21) + stub)
+
+
+def share(ip, got):
+    path = ("\\\\" + ip + "\\IPC$").encode("utf-16le")
+    return smb(3, 3, struct.pack("<HHHH", 9, 0, 72, len(path)) + path, ids(got)[0])
+
+
+# One question of SMB 3.1.1 that offers two ways to sign: GMAC and CMAC
+SIGNING = smb(0, 0, struct.pack("<HHHHI", 36, 1, 1, 0, 0) + b"\x11" * 16 + struct.pack("<IHHH", 104, 2, 0, 0x0311) + bytes(2)
+              + struct.pack("<HHIHHH", 1, 38, 0, 1, 32, 1) + bytes(34) + struct.pack("<HHIHHH", 8, 6, 0, 2, 2, 1))
+
+
+def write_here(ip, got):
+    """Asks to write into the first folder that rsync offers, and sends nothing. By default it refuses.
+    A folder that everybody may write to starts to receive, gets nothing and ends; no file changes. With a greeting
+    text before the list the name is wrong, and the answer is only that there is no such folder."""
+    name = base64.b64decode(got[1]).split(b"\n")[0].split(b"\t")[0].strip()
+    return b"@RSYNCD: 29\n" + name + b"\n--server\n.\n" + name + b"/\n\n" if name and not name.startswith(b"@") else b"#list\n"
+
+
+LATER = [write_here, lambda ip, got: smb(1, 2, struct.pack("<HBBIIHHQ", 25, 0, 1, 0, 0, 88, len(NOBODY), 0) + NOBODY, ids(got)[0]), share,
+         lambda ip, got: smb(5, 4, struct.pack("<HBBIQQIIIIIHHII", 57, 0, 0, 2, 0, 0, 0x12019F, 0, 7, 1, 0, 120, 12, 0, 0) + "srvsvc".encode("utf-16le"), *ids(got)),
+         lambda ip, got: pipe(5, got, rpc(11, 1, struct.pack("<HHIIHH", 4280, 4280, 0, 1, 0, 1) + SRVSVC)),
+         lambda ip, got: pipe(6, got, server_info(ip))]
 
 
 def der(tag, *items):
@@ -58,13 +117,45 @@ ANONYMOUS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NRPE encrypts without a c
 ANONYMOUS.check_hostname, ANONYMOUS.verify_mode, ANONYMOUS.maximum_version = False, ssl.CERT_NONE, ssl.TLSVersion.TLSv1_2
 ANONYMOUS.set_ciphers("ADH:AECDH:ALL:@SECLEVEL=0")
 MQTT = bytes([0x10, 20]) + b"\x00\x04MQTT\x04\x02\x00\x3c\x00\x08" + os.urandom(4).hex().encode()  # a used name would throw out its owner
-SYS = bytes([0x82, 24, 0, 1]) + b"\x00\x13$SYS/broker/version\x00"
+SYS, UPTIME = (bytes([0x82, len(t) + 5, 0, 1, 0, len(t)]) + t + b"\0" for t in (b"$SYS/broker/version", b"$SYS/broker/uptime"))
 POSTGRES = struct.pack(">II", 8, 4 << 16)  # asks for protocol 4.0; the refusal names the line of the source code
 
 
-def dns(name, tcp):
-    q = b"\x12\x34\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" + b"".join(bytes([len(x)]) + x for x in name.split(b".")) + b"\x00\x00\x10\x00\x03"
+def dns(name, tcp, kind=b"\x00\x10\x00\x03"):
+    q = b"\x12\x34\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" + b"".join(bytes([len(x)]) + x for x in name.split(b".")) + b"\x00" + kind
     return struct.pack(">H", len(q)) + q if tcp else q
+
+
+# The library behind TLS. After the first answer of the server comes a message that is too short. It is
+# refused before anything is decrypted; a fix of OpenSSL changed the way to refuse it.
+EXT = lambda kind, body: struct.pack(">HH", kind, len(body)) + body  # noqa: E731
+
+
+def hello(*ciphers):
+    more = EXT(10, b"\0\2\0\x17") + EXT(11, b"\1\0") + EXT(13, b"\0\x0c\4\3\5\3\4\1\5\1\x08\4\x08\5") + EXT(0xFF01, b"\0")
+    body = b"\3\3" + b"lab." * 8 + b"\0" + struct.pack(">H", 2 * len(ciphers)) + struct.pack(">%dH" % len(ciphers), *ciphers) + b"\1\0" + struct.pack(">H", len(more)) + more
+    return b"\x16\3\1" + struct.pack(">H", len(body) + 4) + b"\1" + len(body).to_bytes(3, "big") + body
+
+
+POINT = bytes.fromhex("046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")  # the base point of P-256
+SHORT = [hello(0xC02F, 0xC02B, 0xC030, 0xC02C), bytes.fromhex("16030300461000004241") + POINT + bytes.fromhex("1403030001011603030010") + bytes(16)]
+
+
+# A key for TLS 1.3 that is all zeros, which every server has to refuse, and a greeting without any TLS
+ZERO = EXT(10, b"\0\4\0\x1d\0\x17") + EXT(13, b"\0\x0e\4\3\5\3\4\1\5\1\x08\4\x08\5\x08\7") + EXT(43, b"\2\3\4") + EXT(51, struct.pack(">HHH", 36, 29, 32) + bytes(32))
+ZERO = b"\3\3" + b"lab." * 8 + b"\0\0\6\x13\1\x13\2\x13\3\1\0" + struct.pack(">H", len(ZERO)) + ZERO
+ZERO = b"\x16\3\1" + struct.pack(">H", len(ZERO) + 4) + b"\1" + len(ZERO).to_bytes(3, "big") + ZERO
+LATE = {993: 143, 995: 110, 465: 25}  # asked last, and not at all where the other port of the same server answered
+LIBRARY = lambda *first: [("library", [*first, *SHORT]), ("library zero", [*first, ZERO]), ("library plain", [*first, b"EHLO lab.test\r\n"])]  # noqa: E731
+
+
+# Questions with something odd in them that a fix refuses. Before each stands almost the same one without the odd part.
+# They are about a name in the class CH, which BIND answers to everybody, so it never writes down that it refused a stranger.
+AUTHORS = lambda records: struct.pack(">HHHHHH", 0x1234, 0, 1, 0, 0, records) + b"\7authors\4bind\0" + struct.pack(">HH", 16, 3)  # noqa: E731
+CHAIN = [struct.pack(">HHHIHBBBB", 0xC000 + place, 16, 3, 0, 4, 3, 97, 97, 97) for place in (12, 30, 46, 62)]  # each name points to the one before
+SIGNED = lambda labels: AUTHORS(1) + struct.pack(">BHHIHHBBIIIH", 0, 46, 3, 0, 85, 16, 13, labels, 0, 0x70000000, 0x60000000, 1) + b"\1a\0" + bytes(64)  # noqa: E731
+ODD = [(name, [struct.pack(">H", len(q)) + q for q in both]) for name, both in {
+    "chain": (AUTHORS(3) + b"".join(CHAIN[:3]), AUTHORS(4) + b"".join(CHAIN)), "labels": (SIGNED(1), SIGNED(0))}.items()]
 
 
 def nrpe():
@@ -86,22 +177,44 @@ def winrm(ip):
     return b"POST /wsman HTTP/1.1\r\nHost: %s\r\nAuthorization: Negotiate %s\r\nContent-Length: 0\r\n\r\n" % (ip.encode(), base64.b64encode(NTLM))
 
 
+def line(first, *heads):
+    return b"\r\n".join([first, b"Host: lab.invalid", b"User-Agent: lab", b"Connection: close", *heads, b"", b""])
+
+
+# Two requests of the same size: few long lines, then a thousand short ones. For Squid a name that cannot exist.
+HEADS = ("heads", [line(b"GET / HTTP/1.1", *[b"a: " + b"b" * 995] * 4), "again", line(b"GET / HTTP/1.1", *[b"a:"] * 1000)])
+# Three pairs for Tomcat: a body in pieces with HTTP/1.0, HEAD without a version of HTTP, and a part of a page for HEAD.
+TOMCAT = [("chunked", [line(b"GET /lab-not-there HTTP/1.1", b"Transfer-Encoding: chunked") + b"0\r\n\r\n", "again", line(b"GET /lab-not-there HTTP/1.0", b"Transfer-Encoding: chunked") + b"0\r\n\r\n"]),
+          ("short", [b"GET /lab-not-there\r\n", "again", b"HEAD /lab-not-there\r\n"]), ("range", [line(b"HEAD / HTTP/1.1"), "again", line(b"HEAD / HTTP/1.1", b"Range: bytes=0-0")])]
+VARNISH = [("two hosts", [b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\nHost: lab.invalid\r\n\r\n", b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\n\r\n"]),
+           ("no host", [line(b"GET http://lab.invalid/lab-not-there HTTP/1.1"), "again", line(b"GET http:///lab-not-there HTTP/1.1")])]
+# Asked only when an earlier answer at the same port shows that the program is there. A web server before Tomcat would write these down as bad.
+ONLY = {"literal": rb"Exim", "chunk": rb"Postfix", **dict.fromkeys((n for n, _ in TOMCAT), rb"(?is)\A(?!.*\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"), **dict.fromkeys((n for n, _ in VARNISH), rb"\(Varnish/|\nX-Varnish:"),
+        "http /js/tmpl/connection.ejs": rb"RabbitMQ", "http /js/tmpl/overview.ejs": rb"RabbitMQ"}
+MORE = {80: [HEADS, *TOMCAT, *VARNISH], 8080: [HEADS, *TOMCAT], 6081: VARNISH,
+        3128: [("transfer", [line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: lab"), "again", line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: identity")]),
+               ("gopher", [line(b"GET / HTTP/1.1"), "again", line(b"GET gopher://lab.invalid/ HTTP/1.1")])]}
+
+
 def http(path):
     return lambda ip: b"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: lab\r\nAccept: */*\r\nConnection: close\r\n\r\n" % (path, ip.encode())
 
 
+SAFE_WEB = [("http " + p.decode(), ["tls", http(p)]) for p in (b"/", b"/lab-not-there", b"/icons/README.html", b"/icons/ubuntu-logo.png", b"/icons/openlogo-75.png")]
+IMAP = [None, b"a CAPABILITY\r\n", b"b ID NIL\r\n", b"d NOOP ((a))\r\n", b"e NOOP " + b"(" * 300 + b"\r\n", b"c LOGOUT\r\n"]
 # port: [(name of the question, what to send in turn; None waits for the other side first)]
 TCP = {
-    21: [("banner", [None, b"SYST\r\n", b"FEAT\r\n", b"HELP\r\n", b"QUIT\r\n"])], 2121: [("banner", [None, b"SYST\r\n", b"FEAT\r\n", b"HELP\r\n", b"QUIT\r\n"])],
+    21: [("banner", [None, b"SYST\r\n", b"FEAT\r\n", b"HELP\r\n", b"QUIT\r\n"]), ("quoted", [None, b"NOOP\r\n", b'"NOOP"\r\n', b"QUIT\r\n"])], 2121: [("banner", [None, b"SYST\r\n", b"FEAT\r\n", b"HELP\r\n", b"QUIT\r\n"])],
     22: [("banner", [None]), ("key exchange", [None, b"SSH-2.0-lab\r\n"])], 2222: [("banner", [None])],
     23: [("banner", [None, b"\xff\xfc\x18\xff\xfc\x20\xff\xfc\x23\xff\xfc\x27\xff\xfc\x1f\xff\xfc\x21\xff\xfc\x22\xff\xfc\x01\xff\xfd\x03"])],
-    25: [("ehlo", [None, b"EHLO lab.test\r\n", b"HELP\r\n", b"QUIT\r\n"])],
-    53: [("version", [dns(b"version.bind", True)]), ("authors", [dns(b"authors.bind", True)])], 5301: [("version", [dns(b"version.bind", True)])], 5302: [("version", [dns(b"version.bind", True)])],
-    110: [("capa", [None, b"CAPA\r\n", b"QUIT\r\n"])], 143: [("capability", [None, b"a CAPABILITY\r\n", b"b ID NIL\r\n", b"c LOGOUT\r\n"])],
+    25: [("ehlo", [None, b"EHLO lab.test\r\n", b"HELP\r\n", b"QUIT\r\n"]), ("literal", [None, b"EHLO [300.1.1.1]\r\n", b"EHLO [010.1.1.1]\r\n", b"QUIT\r\n"]), ("chunk", [None, b"EHLO lab.test\r\n", b"BDAT 0 LAST\r\n", b"BDAT 20000000 LAST\r\n"]),
+         *LIBRARY(None, b"EHLO lab.test\r\n", b"STARTTLS\r\n")],
+    53: [("version", [dns(b"version.bind", True)]), ("authors", [dns(b"authors.bind", True)]), ("class", [dns(b"localhost", True, b"\0\1\0\xfe")]), ("any", [dns(b"localhost", True, b"\0\xff\0\1")]), *ODD], 5301: [("version", [dns(b"version.bind", True)])], 5302: [("version", [dns(b"version.bind", True)])],
+    110: [("capa", [None, b"CAPA\r\n", b"QUIT\r\n"])], 143: [("capability", IMAP)],
     119: [("banner", [None, b"CAPABILITIES\r\n", b"QUIT\r\n"])],
-    88: [("error", [kerberos(b"LAB-NOT-THERE")])], 389: [("rootdse", [LDAP]), ("monitor", [MONITOR])], 445: [("ntlm", SMB)],
-    783: [("ping", [b"PING SPAMC/1.2\r\n\r\n"]), ("headers", [b"HEADERS SPAMC/1.2\r\nContent-length: %d\r\n\r\n%s" % (len(MAIL), MAIL)])], 873: [("greeting", [None])],
-    1883: [("version", [MQTT, SYS])], 2181: [("srvr", [b"srvr"]), ("envi", [b"envi"])],
+    88: [("error", [kerberos(b"LAB-NOT-THERE")])], 389: [("rootdse", [LDAP]), ("monitor", [MONITOR])], 445: [("ntlm", SMB), ("signing", [SIGNING]), ("comment", SMB + LATER[1:])],
+    783: [("ping", [b"PING SPAMC/1.2\r\n\r\n"]), ("headers", [b"HEADERS SPAMC/1.2\r\nContent-length: %d\r\n\r\n%s" % (len(MAIL), MAIL)])], 873: [("greeting", [None]), ("refusal", [None, b"@RSYNCD: 29\n#list\n", "again", None, write_here])],
+    1883: [("version", [MQTT, SYS]), ("uptime", [MQTT, UPTIME]), ("first", [b"\xc0"])], 2181: [("srvr", [b"srvr"]), ("envi", [b"envi"])],
     3306: [("greeting", [None])], 3310: [("version", [b"zVERSION\0"])], 3389: [("ntlm", [RDP, "tls", CREDSSP])],
     3493: [("ver", [b"VER\n", b"LOGOUT\n"])], 3690: [("greeting", [None])],
     4222: [("info", [None])], 4730: [("version", [b"version\n"])], 4949: [("version", [None, b"version\n", b"quit\n"])],
@@ -112,11 +225,13 @@ TCP = {
     6379: [("info", [b"INFO server\r\n", b"QUIT\r\n"])], 6432: [("startup", [POSTGRES])], 6600: [("banner", [None])],
     6667: [("version", [None, b"NICK lab\r\nUSER lab 0 * :lab\r\n", b"VERSION\r\n", b"QUIT\r\n"])],
     10050: [("version", [b"ZBXD\x01\x0d\x00\x00\x00\x00\x00\x00\x00agent.version"])],
-    11211: [("version", [b"version\r\n", b"quit\r\n"])], 11300: [("stats", [b"stats\r\n", b"quit\r\n"])],
+    11211: [("version", [b"version\r\n", b"stats\r\n", b"quit\r\n"])], 11300: [("stats", [b"stats\r\n", b"quit\r\n"])],
+    443: [*SAFE_WEB, *LIBRARY()], 8443: [*SAFE_WEB, *LIBRARY()], 993: [("capability", ["tls", *IMAP])], 995: [("capa", ["tls", None, b"CAPA\r\n", b"QUIT\r\n"])],
+    465: [("ehlo", ["tls", None, b"EHLO lab.test\r\n", b"HELP\r\n", b"QUIT\r\n"]), *LIBRARY()], 636: [("rootdse", ["tls", LDAP])],
     1433: [("prelogin", [TDS])], 5985: [("ntlm", [winrm])], 135: [("banner", [None])],
 }
-PATHS = {631: [b"/", b"/cups.css"], 2379: [b"/version"], 5000: [b"/v2/"], 8086: [b"/ping"], 9090: [b"/version"], 9091: [b"/api/v1/status/buildinfo"], 9092: [b"/transmission/rpc", b"/transmission/web/index.html"],
-         9095: [b"/", b"/cockpit/static/login.css", b"/cockpit/login"], 9100: [b"/metrics"], 8000: [b"/status-json.xsl", b"/style.css"], 8080: [b"/", b"/lab-not-there"], 80: [b"/", b"/lab-not-there", b"/icons/README.html", b"/icons/ubuntu-logo.png", b"/icons/openlogo-75.png"], 8404: [b"/"], 8118: [b"http://config.privoxy.org/"], 3128: [b"/", b"/squid-internal-static/icons/SN.png"]}
+PATHS = {15672: [b"/", b"/js/tmpl/connection.ejs", b"/js/tmpl/overview.ejs"], 631: [b"/", b"/cups.css"], 2379: [b"/version"], 5000: [b"/v2/"], 8086: [b"/ping"], 9090: [b"/version"], 9091: [b"/api/v1/status/buildinfo"], 9092: [b"/transmission/rpc", b"/transmission/web/index.html"],
+         9095: [b"/", b"/cockpit/static/login.css", b"/cockpit/login"], 9100: [b"/metrics"], 8000: [b"/status-json.xsl", b"/style.css"], 8080: [b"/", b"/lab-not-there", b"/lab.phps"], 80: [b"/", b"/lab-not-there", b"/lab.phps", b"/icons/README.html", b"/icons/ubuntu-logo.png", b"/icons/openlogo-75.png"], 8404: [b"/"], 8118: [b"http://config.privoxy.org/"], 3128: [b"/", b"/squid-internal-static/icons/SN.png"]}
 SIP = b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/UDP lab;branch=z9hG4bK1;rport\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nContact: <sip:lab@lab>\r\nMax-Forwards: 5\r\nContent-Length: 0\r\n\r\n"
 UDP = {
     53: ("version", dns(b"version.bind", False)), 5301: ("version", dns(b"version.bind", False)), 5302: ("version", dns(b"version.bind", False)),
@@ -130,7 +245,7 @@ UDP = {
 
 def read(sock, wait):
     out, end = b"", time.time() + wait
-    while time.time() < end and len(out) < 60000:
+    while time.time() < end and len(out) < 1000000:
         sock.settimeout(max(0.05, end - time.time()))
         try:
             data = sock.recv(8192)
@@ -144,9 +259,17 @@ def read(sock, wait):
 
 
 def tcp(ip, port, name, steps):
-    got, sock = [], socket.create_connection((ip, port), 4)
+    got, closed, sock = [], False, socket.create_connection((ip, port), 4)
     with contextlib.closing(sock):
         for step in steps:
+            if step == "again":
+                sock.close()
+                try:
+                    sock = socket.create_connection((ip, port), 4)
+                except OSError:
+                    closed = None  # nobody looked; the first answers still count
+                    break
+                continue
             if step in ("tls", "anonymous tls"):
                 sock.settimeout(5)
                 try:
@@ -157,9 +280,28 @@ def tcp(ip, port, name, steps):
                 got.append(base64.b64encode(sock.getpeercert(True) or b"").decode())
                 continue
             if step is not None:
-                sock.sendall(step(ip) if callable(step) else step)
+                try:
+                    sock.sendall(step(ip, got) if step in LATER else step(ip) if callable(step) else step)
+                except OSError:
+                    if not got:
+                        raise
+                    break
             got.append(base64.b64encode(read(sock, 6)).decode())
-    return {"ip": ip, "port": port, "kind": "tcp", "question": name, "answers": got}
+        with contextlib.suppress(OSError, ValueError):
+            if closed is not None:
+                sock.settimeout(0.1)
+                closed = not sock.recv(1)
+    return {"ip": ip, "port": port, "kind": "tcp", "question": name, "time": int(time.time()), "answers": got, "closed": closed}
+
+
+def needed(port, name, out):
+    """Strict guards count each visit to a mail server that ends without a login, and five are too many. So there nothing is asked twice."""
+    seen = lambda at, pattern: any(re.search(pattern, base64.b64decode(x), re.S) for a in out if a["port"] == at for x in a.get("answers", []))  # noqa: E731
+    if name in ONLY:
+        return seen(port, ONLY[name])
+    if name.startswith("library") and port in (25, 465):  # only Postfix names its release, and nobody uses an answer without that
+        return seen(port, {"library": rb"Postfix \((?:Ubuntu|Debian)", "library zero": rb"Postfix \(Debian/GNU\)", "library plain": rb"Postfix \(Debian\)"}[name])
+    return not (port in LATE and seen(LATE[port], rb"Dovecot|^220 |^\+OK|^\* OK"))
 
 
 def udp(ip, port):
@@ -173,10 +315,10 @@ def udp(ip, port):
 
 def one_host(line):
     ip, out = line.split()[0], []
-    for port in TCP_PORTS:
-        questions = [("http " + p.decode(), [http(p)]) for p in PATHS.get(port, [b"/"])] if port in HTTP | set(PATHS) else TCP.get(port, [("banner", [None])])
+    for port in sorted(TCP_PORTS, key=lambda p: p in LATE):
+        questions = [("http " + p.decode(), [http(p)]) for p in PATHS.get(port, [b"/"])] + MORE.get(port, []) if port in HTTP | set(PATHS) else TCP.get(port, [("banner", [None])])
         for name, steps in questions:
-            if (port, name) in SKIP:
+            if (port, name) in SKIP or not needed(port, name, out):
                 continue
             try:
                 out.append(tcp(ip, port, name, steps))
