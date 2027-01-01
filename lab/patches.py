@@ -5,7 +5,8 @@
 Standard input has the package lists of the lab (folder truth); only their sources are kept. Output:
 {codename: {source: {"fixed": {CVE: version}, "notices": {CVE: version}, "open": [CVE without a fix],
                      "none": [CVE that does not affect it], "versions": [versions that the data names],
-                     "past": [versions in the changelog], "dates": {date: version}}}}
+                     "past": [versions that this release had], "dates": {date: version},
+                     "pro": {CVE: version that only Ubuntu Pro gets}}}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
@@ -15,6 +16,7 @@ import email.utils
 import functools
 import io
 import json
+import lzma
 import os
 import re
 import sys
@@ -27,6 +29,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from order import older  # noqa: E402
 
 UBUNTU = {"Ubuntu:22.04:LTS": "jammy", "Ubuntu:24.04:LTS": "noble"}
+PRO = {"Ubuntu:Pro:22.04:LTS": "jammy", "Ubuntu:Pro:24.04:LTS": "noble"}
+# The list of all packages on the day after the release of Debian.
+RELEASED = {"bookworm": "20230611T000000Z", "trixie": "20250810T000000Z"}
 OSV = "https://security-metadata.canonical.com/osv/osv-all.tar.xz"
 USN = "https://usn.ubuntu.com/usn-db/database.json.bz2"
 DEBIAN = "https://security-tracker.debian.org/tracker/data/json"
@@ -37,7 +42,7 @@ def fetch(url):
 
 
 def empty():
-    return {"fixed": {}, "notices": {}, "open": [], "none": [], "versions": set()}
+    return {"fixed": {}, "notices": {}, "pro": {}, "open": [], "none": [], "versions": set()}
 
 
 # Sources whose files a web server shows by default. Files that the build made carry the date of the
@@ -99,6 +104,19 @@ def dates(system, source, versions):
     return {}
 
 
+def released(day, wanted):
+    """{source: version} of Debian on one day"""
+    system = next(s for s, d in RELEASED.items() if d == day)
+    data = load("https://snapshot.debian.org/archive/debian/%s/dists/%s/main/source/Sources.xz" % (day, system))
+    out = {}
+    for block in lzma.decompress(data).decode("utf-8", "replace").split("\n\n"):
+        name, version = (re.search(r"^%s: (.*)$" % key, block, re.M) for key in ("Package", "Version"))
+        if name and version and name.group(1) in wanted:
+            out[name.group(1)] = version.group(1)
+    print(system, "had", len(out), "of the wanted packages on", day)
+    return out
+
+
 def postgres_lines():
     """{main version: {line of the refusal in the source code: [versions]}}"""
     def one(tag):
@@ -131,6 +149,9 @@ def main():
             newest = max(newest, entry.get("modified", ""))
             for one in entry.get("affected", []):
                 system, source = UBUNTU.get(one["package"]["ecosystem"]), one["package"]["name"]
+                if one["package"]["ecosystem"] in PRO and source in wanted:
+                    for fix in [e["fixed"] for r in one.get("ranges", []) for e in r["events"] if "fixed" in e]:
+                        out[PRO[one["package"]["ecosystem"]]][source]["pro"][entry["id"][7:]] = fix
                 if system is None or source not in wanted:
                     continue
                 about, cve = out[system][source], entry["id"][7:]
@@ -169,11 +190,18 @@ def main():
                     mine["versions"].add(fix)
                 else:
                     mine["open"].append(cve)
+    first = {system: released(day, wanted) for system, day in RELEASED.items()}
     for system, sources in out.items():
         for source in DATED + SHOWN:
             if source in sources and sources[source]["versions"]:
                 found = dates(system, source, sources[source]["versions"])
-                sources[source]["past"] = sorted(set(found.values()))
+                # A changelog also names versions of older and of test releases. Those were never in this one.
+                mine = sources[source]["versions"]
+                if system in first:
+                    number = {"bookworm": "deb12", "trixie": "deb13"}[system]
+                    mine = mine | {first[system].get(source)} | {v for v in found.values() if number in v}
+                found = {date: v for date, v in found.items() if v in mine}
+                sources[source]["past"] = sorted(mine - {None})
                 if source in DATED:
                     sources[source]["dates"] = found
                 print(system, source, len(found), "versions in the changelog")

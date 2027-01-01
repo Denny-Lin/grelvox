@@ -1,0 +1,52 @@
+"""Programs that do not come from the distribution must never count as its packages.
+
+  python3 lab/test_see.py PATCHES
+"""
+import base64
+import json
+import sys
+
+import see
+
+HTTP = b"HTTP/1.1 200 OK\r\n"
+UBUNTU, DEBIAN12, DEBIAN13 = (b"SSH-2.0-OpenSSH_%s\r\n" % v for v in (b"8.9p1 Ubuntu-3ubuntu0.1", b"9.2p1 Debian-2+deb12u3", b"10.0p2 Debian-7"))
+
+
+def http(server, more=b""):
+    return HTTP + b"Server: " + server + b"\r\n" + more
+
+
+def main():
+    patches = json.load(open(sys.argv[1]))
+    stamp, version = max((int(d), v) for d, v in patches["jammy"]["apache2"]["dates"].items())
+    import email.utils
+    date = b"Last-Modified: " + email.utils.formatdate(stamp, usegmt=True).encode() + b"\r\n"
+    good = [  # answers by port, port and source that must be exact
+        ({22: UBUNTU}, 22, "openssh"), ({22: DEBIAN12}, 22, "openssh"), ({22: DEBIAN13}, 22, "openssh"),
+        ({80: http(b"Apache", date)}, 80, "apache2"),
+    ]
+    bad = [  # answers by port, port and source that must not be exact and must have no sure CVE
+        ({22: DEBIAN12, 3306: b"J\0\0\0\n5.5.5-10.11.3-MariaDB-1:10.11.3+maria~deb12\0"}, 3306, "mariadb"),
+        ({22: DEBIAN13, 3306: b"J\0\0\0\n11.8.2-MariaDB-ubu2404\0"}, 3306, "mariadb"),
+        ({22: UBUNTU, 3306: b"J\0\0\0\n8.0.36-28\0"}, 3306, "mysql-8.0"), ({22: UBUNTU, 3306: b"J\0\0\0\n8.0.42\0"}, 3306, "mysql-8.0"),
+        ({22: b"SSH-2.0-OpenSSH_8.2p1 Ubuntu-4\r\n"}, 22, "openssh"), ({22: b"SSH-2.0-OpenSSH_9.9p1 Debian-3\r\n"}, 22, "openssh"),
+        ({22: b"SSH-2.0-OpenSSH_9.3p1 Ubuntu-1ubuntu3\r\n"}, 22, "openssh"),
+        ({22: UBUNTU, 80: HTTP + b"X-Powered-By: PHP/8.1.29-1+ubuntu22.04.1+deb.sury.org+1\r\n"}, 80, "php8.1"),
+        ({22: UBUNTU, 80: http(b"nginx", date)}, 80, "apache2"), ({22: UBUNTU, 80: http(b"Apache", b"Age: 9\r\n" + date)}, 80, "apache2"),
+        ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "apache2"), ({22: UBUNTU, 6379: b"redis_version:6.0.16\r\n"}, 6379, "redis"),
+        ({22: UBUNTU, 80: http(b"Apache/2.4.52")}, 80, "apache2"),
+    ]
+    wrong = 0
+    for cases, wanted in ((good, True), (bad, False)):
+        for answers, port, source in cases:
+            raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]
+            said = see.read(raw, patches).get(("a", port, source), {"kind": "none", "open": set(), "system": None})
+            exact = said["kind"] == "exact"
+            fine = exact if wanted else not exact and not said["open"]
+            wrong += not fine
+            print("ok   " if fine else "WRONG", source, said["kind"], said["system"], len(said["open"]), list(answers.values())[-1][:60])
+    sys.exit(wrong > 0)
+
+
+if __name__ == "__main__":
+    main()

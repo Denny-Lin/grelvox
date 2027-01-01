@@ -4,7 +4,8 @@
 
 PATCHES comes from patches.py, each WORK is the folder "work" of a scan. A CVE counts as missing when an
 update of the distribution fixes it and the installed package is older. "Unclear" are CVEs where the two
-sources of Ubuntu disagree. CVEs that a scanner names and that no update fixes yet are counted apart ("no fix").
+sources of Ubuntu disagree. CVEs that a scanner names and that no update fixes yet, or only Ubuntu Pro, are
+counted apart ("no fix").
 "raw" (see.py) uses the same patch data as this check. So its numbers show how well it recognises packages,
 and they cannot show mistakes in the data of the distributions. Only TCP services are in the table, because
 the other scanners got no UDP ports. vulners does not say how sure it is; all that it names is "maybe".
@@ -70,7 +71,7 @@ def truths(work, patches):
                 second = {c for c, v in about["notices"].items() if "esm" not in v and older(version, v)} if system in ("jammy", "noble") else first
                 # A notice is only a second opinion where it speaks about the CVE at all.
                 unclear = {c for c in first ^ second if c in about["notices"] and c in about["fixed"]} | (second - set(about["fixed"]))
-                out.setdefault((name, port), {})[source] = (version, first - unclear, unclear, set(about["open"]))
+                out.setdefault((name, port), {})[source] = (version, first - unclear, unclear, set(about["open"]) | {c for c, v in about.get("pro", {}).items() if c not in about["fixed"] and older(version, v)})
     return out
 
 

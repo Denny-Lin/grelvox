@@ -20,7 +20,7 @@ V = r"(\d[\w.+~:-]*)"
 RULES = [
     ({22, 2222}, rb"SSH-2.0-OpenSSH_([\w.]+ (?:Ubuntu|Debian)-[\w.+~]+)", "openssh"), ({22, 2222}, rb"SSH-2.0-OpenSSH_([\w.]+)", "openssh"),
     ({22, 2222}, rb"SSH-2.0-dropbear_([\w.]+)", "dropbear"),
-    ({3306}, rb"5\.5\.5-([\d.]+-MariaDB-[\w.+~]+)", "mariadb"), ({3306}, rb"\n([\d.]+-MariaDB-[\w.+~]+)", "mariadb"),
+    ({3306}, rb"5\.5\.5-([\d.]+-MariaDB-[\w.+~:]+)", "mariadb"), ({3306}, rb"\n([\d.]+-MariaDB-[\w.+~:]+)", "mariadb"),
     ({3306}, rb"\n(\d+\.\d+\.\d+(?:-[\w.+~]+)?)\0", "mysql-{0}.{1}"),
     ({53, 5301, 5302}, rb"unbound ([\d.]+)", "unbound"), ({53, 5301, 5302}, rb"PowerDNS Authoritative Server ([\d.]+)", "pdns"),
     ({53, 5301, 5302}, rb"dnsmasq-([\d.]+)", "dnsmasq"), ({53, 5301, 5302}, rb"[\x04-\x60](9\.\d+\.\d+[\w.+~-]*)", "bind9"),
@@ -131,9 +131,12 @@ def read(raw, patches):
         best = votes.most_common(2)
         system = best[0][0] if best and (len(best) == 1 or best[0][1] > best[1][1]) else None
         system = system if system in proof else None
-        for answer, versions, _ in answers:
+        for answer, versions, text in answers:
             for source, version in versions:
-                out[ip, answer["port"], source] = judge(patches, system, source, package(version))
+                said = judge(patches, system, source, package(version))
+                if said["kind"] == "upstream" and not (system and re.search(SYSTEMS[system].encode(), text, re.I)):
+                    cautious(said)
+                out[ip, answer["port"], source] = said
         for answer, versions, text in answers:
             # The date of a file names the package exactly; where the server also shows a version, both must agree.
             for home, source, version in dated(patches, text):
@@ -145,20 +148,30 @@ def read(raw, patches):
                     if source.startswith("postgresql-"):
                         same = patches.get("postgres lines", {}).get(source[11:], {}).get(line.group(1).decode())
                         if same:
-                            out[ip, answer["port"], source] = dict(judge(patches, system, source, *same), how="line")
+                            out[ip, answer["port"], source] = dict(cautious(judge(patches, system, source, *same)), how="line")
     return out
+
+
+def cautious(said):
+    """Without the name of the system in the same answer, the program may come from elsewhere (a container)."""
+    said["maybe"] |= said["open"]
+    said["open"] = set()
+    return said
 
 
 def dated(patches, text):
     """[(system, source, version)] for the dates of files (Last-Modified) that are the date of a package, newest last"""
     out, stamps = [], set()
+    server = re.search(rb"\nServer: ([A-Za-z]+)", text)
+    if re.search(rb"\n(Age|Via|X-Cache|X-Varnish): ", text):
+        return out  # the file may come from another computer
     for date in set(re.findall(rb"Last-Modified: ([^\r\n]+)", text)):
         with contextlib.suppress(ValueError, TypeError):
             stamps.add(int(email.utils.parsedate_to_datetime(date.decode()).timestamp()))
     for stamp in map(str, sorted(stamps)):
         for system in SYSTEMS:
             for source, about in patches.get(system, {}).items():
-                if stamp in about.get("dates", {}):
+                if stamp in about.get("dates", {}) and (not server or server.group(1).decode().lower() in source):
                     out.append((system, source, about["dates"][stamp]))
     return out
 
