@@ -17,6 +17,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+import ask
 import see
 from order import older
 
@@ -74,7 +75,7 @@ def truths(work, patches):
                 if not fits(source, wanted.get(role, wanted.get("", ""))):
                     continue
                 about = patches[system].get(source, {"fixed": {}, "notices": {}, "open": []})
-                first = {c for c, v in about["fixed"].items() if older(version, v)}
+                first = {c for c in about["fixed"] if see.misses(about, c, version)}
                 second = {c for c, v in about["notices"].items() if "esm" not in v and older(version, v)} if system in ("jammy", "noble") else first
                 # A notice is only a second opinion where it speaks about the CVE at all.
                 unclear = {c for c in first ^ second if c in about["notices"] and c in about["fixed"]} | (second - set(about["fixed"]))
@@ -115,7 +116,7 @@ def answers(work, patches):
     path = os.path.join(work, "raw.json")
     if os.path.exists(path):
         for row, slow, hints in ROWS:
-            for (ip, port, _), said in see.read([a for a in json.load(open(path)) if slow or (a["port"], a["question"]) not in see.SLOW], patches).items():
+            for (ip, port, _), said in see.read([a for a in json.load(open(path)) if slow or (a["port"], a["question"]) not in ask.SLOW], patches).items():
                 for kind in ("maybe", "likely", "open") if hints or said["kind"] != "release" else ():
                     out[row][names[ip], port].update({c: kind for c in said[kind]})
     return out
@@ -140,6 +141,9 @@ def main():
                 if said:
                     real = see.plain(version)
                     right = see.plain(said["version"]) == real if kind in ("exact", "unlisted") else within(version, *said["limits"]) if kind == "release" else see.upstream(version) in map(see.upstream, said["group"]) if said.get("how") == "line" else see.starts(see.upstream(version), see.upstream(said["version"] + "-0"))
+                    right = right and said["system"] in (CODENAMES[host[:3]], None)
+                    if said.get("how") == "key exchange":
+                        right = right and see.plain(version) in map(see.plain, said["group"])
                     kind += " (%s)" % said["how"] if "how" in said else ""
                     kind += "" if right else " WRONG"
                 kinds[protocol, re.sub(r"[\d.]+$", "N", source) if source not in ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0") else source][kind] += 1
@@ -166,7 +170,7 @@ def main():
     print("\nWhat a service shows without a login (number of computers)")
     for (protocol, source), count in sorted(kinds.items()):
         print("  %-14s %-26s %s" % (protocol, source, ", ".join("%s %d" % x for x in count.items())))
-    columns = ["services", "missing", "open right", "open wrong", "open no fix", "open unclear", "likely right", "likely wrong", "likely no fix", "maybe right", "maybe wrong", "maybe no fix", "maybe unclear", "not named"]
+    columns = ["services", "missing", "open right", "open wrong", "open no fix", "open unclear", "likely right", "likely wrong", "likely no fix", "likely unclear", "maybe right", "maybe wrong", "maybe no fix", "maybe unclear", "not named"]
     print("\n%-11s %-13s " % ("", "") + " ".join("%13s" % c for c in columns))
     total = collections.defaultdict(collections.Counter)
     for (scanner, protocol), row in sorted(table.items()):

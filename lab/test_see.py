@@ -10,6 +10,8 @@ import see
 
 HTTP = b"HTTP/1.1 200 OK\r\n"
 UBUNTU, DEBIAN12, DEBIAN13 = (b"SSH-2.0-OpenSSH_%s\r\n" % v for v in (b"8.9p1 Ubuntu-3ubuntu0.1", b"9.2p1 Debian-2+deb12u3", b"10.0p2 Debian-7"))
+# The start of the answer of Samba 4.15.5: the version 6.1 (build 0, revision 15) and then the names
+SAMBA = b"NTLMSSP\0\2\0\0\0" + bytes(36) + b"\6\1\0\0\0\0\0\x0f" + b"\2\0\2\0A\0\4\0\2\0\0\0\3\0\2\0a\0"
 
 
 def http(server, more=b""):
@@ -35,10 +37,14 @@ def main():
         ({22: UBUNTU, 80: http(b"nginx", date)}, 80, "apache2"), ({22: UBUNTU, 80: http(b"Apache", b"Age: 9\r\n" + date)}, 80, "apache2"),
         ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "apache2"), ({22: UBUNTU, 6379: b"redis_version:6.0.16\r\n"}, 6379, "redis"),
         ({22: UBUNTU, 80: http(b"Apache/2.4.52")}, 80, "apache2"),
+        ({22: b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n", 80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"), ({80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"),
+        ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 80: http(b"Apache/2.4.62 (Amazon Linux)", b"\r\nPackages for Debian")}, 80, "apache2"),
+        ({80: http(b"Apache/2.4.62 (Unix)", b"\r\nPackages for Debian")}, 80, "apache2"), ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Unix)")}, 80, "apache2"),
+        ({22: DEBIAN12, 80: http(b"Apache/2.4.57 (Debian)", b"X-Powered-By: PHP/8.2.7\r\n")}, 80, "php8.2"),
     ]
     hidden = [  # answers by port, port and source of a program that hides its version, and whether the system is known
         ({22: UBUNTU, 873: b"@RSYNCD: 31.0\n"}, 873, "rsync", True), ({873: b"@RSYNCD: 31.0\n"}, 873, "rsync", False),
-        ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 873: b"@RSYNCD: 31.0\n"}, 873, "rsync", False), ({22: UBUNTU, 143: b"* OK Dovecot ready.\r\n"}, 143, "dovecot", True),
+        ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 873: b"@RSYNCD: 31.0\n"}, 873, "rsync", False), ({22: UBUNTU, 445: SAMBA}, 445, "samba", True), ({445: SAMBA}, 445, "samba", False), ({22: UBUNTU, 143: b"* OK Dovecot ready.\r\n"}, 143, "dovecot", True),
         ({22: UBUNTU, 873: b"@RSYNCD: 32.0 sha512\n"}, 873, "rsync", False),  # this release never had it: from elsewhere
         ({22: UBUNTU, 80: http(b"nginx")}, 80, "nginx", True), ({22: UBUNTU, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "nginx", False),
     ]
@@ -52,9 +58,11 @@ def main():
     for cases, wanted in ((good, True), (bad, False)):
         for answers, port, source in cases:
             raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]
-            said = see.read(raw, patches).get(("a", port, source), {"kind": "none", "open": set(), "system": None})
+            said = see.read(raw, patches).get(("a", port, source), {"kind": "none", "open": set(), "likely": set(), "system": None})
             exact = said["kind"] == "exact"
             fine = exact if wanted else not exact and not said["open"]
+            if not wanted and not any(a in (UBUNTU, DEBIAN12, DEBIAN13) for a in answers.values()):
+                fine = fine and not said["likely"]  # nothing proves the release
             wrong += not fine
             print("ok   " if fine else "WRONG", source, said["kind"], said["system"], len(said["open"]), list(answers.values())[-1][:60])
     sys.exit(wrong > 0)

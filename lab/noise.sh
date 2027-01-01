@@ -15,7 +15,7 @@ for port in $(tr , ' ' < lab/ports); do
     sleep 2
     since=$(date +%s); before=$(files)
     echo "$port" > "work/port-$host"; echo 9 > "work/udp-$host"
-    python3 lab/ask.py "work/one-$host" "work/port-$host" "work/udp-$host" > /dev/null
+    python3 lab/ask.py "work/one-$host" "work/port-$host" "work/udp-$host" --slow > /dev/null
     sleep 2
     text=$(logs "$since"; LC_ALL=C comm -13 <(echo "$before") <(files) | sed 's/^/FILE /')
     echo "$host $port: $(grep -c . <<< "$text") lines, $(grep -c "^FILE" <<< "$text") of them in files, $(grep -ciE 'error|warn|fail|invalid|refused|denied|attack|abuse|illegal' <<< "$text") look like a warning: $(grep -iE 'error|warn|fail|invalid|refused|denied|attack|abuse|illegal' <<< "$text" | head -1 | cut -c1-140)"

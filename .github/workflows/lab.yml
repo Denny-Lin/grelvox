@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [web, more, rest, exam, exam-more, second, second-more, second-rest]
+        role: [web, more, rest, exam, exam-more, second, second-more, second-rest, other, other-more]
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     continue-on-error: true
@@ -43,7 +43,7 @@ jobs:
       - name: Raw answers
         if: always()
         run: |
-          time python3 lab/ask.py work/hosts lab/ports lab/ports-udp > work/raw.json
+          time python3 lab/ask.py work/hosts lab/ports lab/ports-udp --slow > work/raw.json
           python3 -c "import json; a = json.load(open('work/raw.json')); print(len(a), 'questions,', sum(any(x.get('answers', [])) for x in a), 'answered')"
       - name: Get the scanners
         if: always()
@@ -199,7 +199,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          python lab/ask.py work/hosts lab/ports-windows lab/ports-udp > work/raw.json
+          python lab/ask.py work/hosts lab/ports-windows lab/ports-udp --slow > work/raw.json
           export PATH="$PATH:/c/Program Files (x86)/Nmap"
           nmap --unprivileged -Pn -n -sT -sV --script vulners,banner,rdp-ntlm-info,ms-sql-info,ms-sql-ntlm-info,http-ntlm-info,smb-protocols,smb2-security-mode,smb-os-discovery -p "$(cat lab/ports-windows)" -oX work/nmap.xml -oN work/nmap.txt "$(cut -d' ' -f1 work/hosts)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

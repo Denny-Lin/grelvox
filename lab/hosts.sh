@@ -58,16 +58,21 @@ u22r-s1     ubuntu:jammy-20220428    20240215 no  second-rest
 u24r-s1     ubuntu:noble-20240423    20250601 no  second-rest
 d12r-s1     debian:bookworm-20230904 20250110 no  second-rest
 d13r-s1     debian:trixie-20250811   20260110 no  second-rest
+d11-x1      debian:bullseye          now      no  other
+u20-x1      ubuntu:focal             now      no  other
+d11m-x1     debian:bullseye          now      no  other-more
+u20m-x1     ubuntu:focal             now      no  other-more
 '
 # The computers "exam" and "exam-more" are for a test with computers that the rules of see.py were not made with. The rules for
 # programs that hide their version came after that test; "second" has other dates, for a second test with the final rules.
+# "other" has releases that are not in the patch data: no CVE may be sure or likely there.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
 mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second)$/web/; s/^(exam|second)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|other)$/web/; s/^(exam|second|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"

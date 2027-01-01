@@ -1,8 +1,9 @@
 """Asks every open port of the lab one short question per protocol and keeps the raw answers.
 
-  python3 lab/ask.py HOSTS PORTS UDP-PORTS > raw.json
+  python3 lab/ask.py HOSTS PORTS UDP-PORTS [--slow] > raw.json
 
-One connection per question, no login, no password. HOSTS has lines "address name".
+One connection per question, no login, no password. HOSTS has lines "address name". The questions in SLOW are
+asked only with --slow.
 """
 import base64
 import concurrent.futures
@@ -18,6 +19,10 @@ import zlib
 
 HTTP = {80, 631, 2379, 3128, 5000, 6081, 8000, 8080, 8086, 8118, 8200, 8222, 8404, 8888, 9090, 9092, 9095, 9100, 15672}
 NTLM = b"NTLMSSP\0" + struct.pack("<II", 1, 0xE2088297) + bytes(16) + bytes([10, 0, 0x61, 0x4A, 0, 0, 0, 15])  # asks for the challenge only
+
+# Not for everybody: guards write down the first two; SNMP needs the word "public", which works like a password that
+# everybody knows; a printer may print what comes to port 9100; the filter for spam may learn from the mail.
+SLOW = {(22, "key exchange"), (88, "error"), (161, "sysdescr"), (9100, "http /metrics"), (783, "headers")}
 
 
 def smb(command, number, body):
@@ -171,13 +176,15 @@ def one_host(line):
     for port in TCP_PORTS:
         questions = [("http " + p.decode(), [http(p)]) for p in PATHS.get(port, [b"/"])] if port in HTTP | set(PATHS) else TCP.get(port, [("banner", [None])])
         for name, steps in questions:
+            if (port, name) in SKIP:
+                continue
             try:
                 out.append(tcp(ip, port, name, steps))
             except OSError as error:
                 if isinstance(error, ConnectionRefusedError):
                     break
                 out.append({"ip": ip, "port": port, "kind": "tcp", "question": name, "error": str(error)})
-    for port in (p for p in UDP_PORTS if p in UDP):
+    for port in (p for p in UDP_PORTS if p in UDP and (p, UDP[p][0]) not in SKIP):
         try:
             out.append(udp(ip, port))
         except OSError as error:
@@ -187,5 +194,6 @@ def one_host(line):
 
 if __name__ == "__main__":
     TCP_PORTS, UDP_PORTS = ([int(x) for x in open(f).read().split(",")] for f in sys.argv[2:4])
+    SKIP = set() if "--slow" in sys.argv else SLOW
     with concurrent.futures.ThreadPoolExecutor(20) as pool:
         json.dump([a for part in pool.map(one_host, open(sys.argv[1]).read().splitlines()) for a in part], sys.stdout, indent=0)
