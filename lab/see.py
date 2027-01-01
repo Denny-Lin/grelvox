@@ -175,17 +175,15 @@ def started(answer, text, source, about):
     return begun if begun >= min(about.get("made", {}).values(), default=begun + 1) else None  # older than the release: a wrong clock
 
 
-def kernel(answer, text):
-    """(package, flavour) of the kernel that runs, or None. In a container it is the one of the computer below."""
-    place = UNAMES.get(answer["question"])
-    if not place or answer["question"] == "http /metrics" and not re.search(PAGES["prometheus-node-exporter"], text, re.S):
-        return None
-    found = re.search(place, text)
-    said = b" ".join(found.groups()) if found else b""
-    debian, ubuntu = (re.search(pattern, said) for pattern in (DEBIAN_KERNEL, UBUNTU_KERNEL))
-    if debian:
-        return debian.group(1).decode(), "generic"
-    return ((b"%s.%s" % ubuntu.group(1, 3)).decode(), ubuntu.group(2).decode()) if ubuntu else None
+def kernels(answer, text):
+    """{(package, flavour)} of the kernel that runs, with no package for one that is not read here. In a container it is the one of the computer below."""
+    place, out = UNAMES.get(answer["question"]), set()
+    if place and (answer["question"] != "http /metrics" or re.search(PAGES["prometheus-node-exporter"], text, re.S)):
+        for found in re.finditer(place, text):
+            said = b" ".join(found.groups())
+            debian, ubuntu = (re.search(pattern, said) for pattern in (DEBIAN_KERNEL, UBUNTU_KERNEL))
+            out.add((debian.group(1).decode(), "generic") if debian else ((b"%s.%s" % ubuntu.group(1, 3)).decode(), ubuntu.group(2).decode()) if ubuntu else ("", said.decode("latin1")))
+    return out
 
 
 def line_up(about):
@@ -223,7 +221,7 @@ def guess(patches, system, about_host):
             spans = {(max(a, made), min(b, following)) for a, b in spans for _, made, following in line if max(a, made) <= min(b, following)}
         plans.append((patches[system].get(source, {}), said, line))
     plans = [(about, said, line, [v for v, made, following in line if any(made <= b and a <= following for a, b in spans)]) for about, said, line in plans]
-    if not spans or any(line and not fits for _, _, line, fits in plans):
+    if not spans or any(line and not fits and "through" not in said for _, said, line, fits in plans):
         return  # its packages are from different times
     for about, said, line, fits in plans:
         known = said.get("weak", fits)  # an answer that a setting can change too
@@ -235,9 +233,17 @@ def guess(patches, system, about_host):
             said["guess fixed"] = {c for c, m in missing.items() if not any(m)}
 
 
+def built(about, text):
+    """The package of Redis or Valkey that was built with the number in the answer"""
+    number = re.search(rb"\nredis_build_id:([0-9a-f]{8,16})\r", text)
+    return about.get("built", {}).get(number.group(1).decode()) if number else None
+
+
 def through(answer, source):
     """Whether the answer shows that it can be passed on from another computer"""
     head = b"\n" + spoken(answer)
+    if head.startswith(b"\nSIP/"):
+        return False  # an answer about telephony repeats the "Via" of the question
     return bool(re.search(CACHE, head) or family(source) == "php" and re.search(rb"(?i)\nServer: (?!Apache)", head))
 
 
@@ -266,10 +272,12 @@ def read(raw, patches):
         votes, proof, words, dates = collections.Counter(), set(), set(), set()  # proof: an exact package. dates: the date of one. words: only the name of the system
         own = direct(answers)
         foreign = any(re.search(OTHERS, text) for _, _, text in answers)
-        for answer, _, text in answers:
+        for answer, versions, text in answers:
             for system, source, version in dated(patches, spoken(answer)):
                 votes[system] += 50
                 dates.add(system)
+                speak[system].add((answer["port"], family(source)))
+            for system, source in ((s, x) for s in SYSTEMS for x in ("redis", "valkey") if (x, upstream(built(patches.get(s, {}).get(x, {}), text) or "")) in versions):
                 speak[system].add((answer["port"], family(source)))
         for answer, versions, text in answers:
             for source, version in versions:
@@ -327,9 +335,8 @@ def read(raw, patches):
                 if home == system and all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source)):
                     said = dict(judge(patches, system, source, version), how="date")
                     out[ip, answer["port"], source] = said if confirmed and same[source] == 1 else dict(cautious(said), kind=said["kind"] if confirmed else "unsure", shared=same[source] > 1)  # other releases can have this date
-            number = re.search(rb"\nredis_build_id:([0-9a-f]{8,16})\r", text)
-            for source in ("redis", "valkey") if number and system else ():
-                version = patches[system].get(source, {}).get("built", {}).get(number.group(1).decode())
+            for source in ("redis", "valkey") if system else ():
+                version = built(patches[system].get(source, {}), text)
                 if version and (source, upstream(version)) in versions:
                     said = dict(judge(patches, system, source, version), how="build")
                     out[ip, answer["port"], source] = said if confirmed else dict(cautious(said), kind="unsure")  # another release can have the same package
@@ -366,15 +373,21 @@ def read(raw, patches):
                         begun = started(answer, text, source, about)
                         late = {c for c in said["maybe"] if begun and about["made"].get(about["fixed"].get(c), 0) > begun}  # some get it before its day
                         said.update(likely=said["likely"] | late, maybe=said["maybe"] - late)
+            running = {True: set(), False: set()}  # {whether another server brought it: kernels}
             for answer, _, text in answers:
-                version, flavour = kernel(answer, text) or (None, None)
-                for source in patches[system] if version else ():
+                # Some servers in front only write the names in the head in small letters.
+                passed = answer["question"] == "http /metrics" and (re.search(PASSED, b"\n" + spoken(answer)) or b"\nContent-Type:" not in spoken(answer))
+                running[bool(passed)] |= kernels(answer, text)
+            own = running[False]
+            for version, flavour in sorted(own or running[True]):
+                for source in patches[system]:
                     fits = source == "linux" or source.startswith("linux-hwe") if flavour == "generic" else re.sub(r"-[\d.]+$", "", source) == "linux-" + flavour
                     if fits and version in {*patches[system][source]["versions"], *patches[system][source].get("past", [])}:
                         said = judge(patches, system, source, version)
                         said.update(open=set(), likely=said["open"] | said["likely"])  # a kernel can be patched while it runs
-                        if answer["question"] == "http /metrics" and re.search(PASSED, b"\n" + spoken(answer)):  # perhaps of a computer behind this one
+                        if len(own) != 1:  # of a computer behind this one, or one of several
                             said.update(likely=set(), maybe=said["likely"] | said["maybe"], through=True)
+                            said["maybe"] |= out.get((ip, 0, source), said)["maybe"]
                         out[ip, 0, source] = said
         if not confirmed:  # an exact package may be in a container: it says nothing about the other services
             for (i, _, _), said in out.items():

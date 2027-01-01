@@ -292,7 +292,7 @@ TCP = {
     5222: [("stream", [b"<?xml version='1.0'?><stream:stream to='lab.test' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' version='1.0'>"])],
     5432: [("startup", [POSTGRES])], 749: [("flavour", [FLAVOUR])], 5666: [("version", ["anonymous tls", nrpe()])], 3551: [("status", [b"\x00\x06status"])], 9418: [("error", [b"002agit-upload-pack /\0host=lab\0\0version=2\0"])],
     64738: [("version", ["tls", None])], 5672: [("header", [b"AMQP\x00\x00\x09\x01"])], 5901: [("security", [None, b"RFB 003.008\n"])],
-    5070: [("options", [b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/TCP lab;branch=z9hG4bK1\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nMax-Forwards: 5\r\nContent-Length: 0\r\n\r\n"])],
+    5070: [("options", [b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/TCP lab;branch=z9hG4bK1\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nMax-Forwards: 0\r\nContent-Length: 0\r\n\r\n"])],
     6379: [("info", [b"INFO server\r\n", b"QUIT\r\n"])], 6432: [("startup", [POSTGRES])], 6600: [("banner", [None])],
     6667: [("version", [None, b"NICK lab\r\nUSER lab 0 * :lab\r\n", b"VERSION\r\n", b"QUIT\r\n"])],
     10050: [("version", [b"ZBXD\x01\x0d\x00\x00\x00\x00\x00\x00\x00agent.version"])],
@@ -303,7 +303,7 @@ TCP = {
 }
 PATHS = {15672: [b"/", b"/js/tmpl/connection.ejs", b"/js/tmpl/overview.ejs"], 631: [b"/", b"/cups.css"], 2379: [b"/version"], 5000: [b"/v2/"], 8086: [b"/ping"], 9090: [b"/version"], 9091: [b"/api/v1/status/buildinfo"], 9092: [b"/transmission/rpc", b"/transmission/web/index.html"],
          9095: [b"/", b"/cockpit/static/login.css", b"/cockpit/login"], 9100: [b"/metrics"], 8000: [b"/status-json.xsl", b"/style.css"], 8080: [b"/", b"/lab-not-there", b"/lab.phps"], 80: [b"/", b"/lab-not-there", b"/lab.phps", b"/icons/README.html", b"/icons/ubuntu-logo.png", b"/icons/openlogo-75.png"], 8404: [b"/"], 8118: [b"http://config.privoxy.org/"], 3128: [b"/", b"/squid-internal-static/icons/SN.png"]}
-SIP = b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/UDP lab;branch=z9hG4bK1;rport\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nContact: <sip:lab@lab>\r\nMax-Forwards: 5\r\nContent-Length: 0\r\n\r\n"
+SIP = b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/UDP lab;branch=z9hG4bK1;rport\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nContact: <sip:lab@lab>\r\nMax-Forwards: 0\r\nContent-Length: 0\r\n\r\n"
 UDP = {
     53: ("version", dns(b"version.bind", False)), 5301: ("version", dns(b"version.bind", False)), 5302: ("version", dns(b"version.bind", False)),
     69: ("read", b"\x00\x01lab-not-there\x00octet\x00"), 111: ("dump", bytes.fromhex("1234567800000000000000020001 86a00000000200000004".replace(" ", "")) + bytes(16)),

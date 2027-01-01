@@ -95,7 +95,8 @@ def special(patches):
     uptime = lambda now, *more: ask(patches, *more, (1883, "version", *running[0]), (1883, "uptime", *running[1]), time=now)["a", 1883, "mosquitto"]  # noqa: E731
     quoted = b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\n\r\nSTAT uptime 90000000\r\nuptime: 90000000\nLinux a 5.15.0-91-generic #101-Ubuntu SMP\nLinux a 6.1.0-25-amd64 #1 SMP Debian 6.1.106-3 (2024-08-26)\n"
     quoted = ask(patches, ssh, (80, "http /", quoted), time=newest)
-    system = lambda text: see.kernel({"question": "sysdescr"}, b"0\x04" + text)  # noqa: E731
+    runs = lambda question, text: next((k for k in see.kernels({"question": question}, text) if k[0]), None)  # noqa: E731
+    system = lambda text: runs("sysdescr", b"0\x04" + text)  # noqa: E731
     exporter = b'HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\n\r\n# HELP go_gc x\nnode_uname_info{domainname="(none)",machine="x86_64",nodename="a",release="5.15.0-91-generic",sysname="Linux",version="#101-Ubuntu SMP Tue"} 1\n'
     dovecot = lambda text: ask(patches, ssh, (143, "capability", b"* OK Dovecot (Ubuntu) ready.\r\n" + text))["a", 143, "dovecot"]  # noqa: E731
     old, new, both = dovecot(b"d OK NOOP\r\ne BAD Missing ')'\r\n"), dovecot(b"d BAD Too many '('\r\ne BAD Too many '('\r\n"), dovecot(b"d OK\r\nd BAD x\r\n")
@@ -115,7 +116,7 @@ def special(patches):
         "kernel of Debian": system(b"Linux a 6.1.0-25-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.106-3 (2024-08-26) x86_64") == ("6.1.106-3", "generic"),
         "kernel of Ubuntu": system(b"Linux a 6.8.0-45-generic #45~22.04.1-Ubuntu SMP") == ("6.8.0-45.45~22.04.1", "generic"), "low latency": system(b"Linux a 6.8.0-163-lowlatency #163.1~22.04.1-Ubuntu SMP") == ("6.8.0-163.163.1~22.04.1", "lowlatency"),
         "kernel without its number": system(b"os:Linux 5.15.0-91-generic x86_64") is None, "kernel of Red Hat": system(b"Linux a 5.14.0-427.el9.x86_64 #1 SMP") is None,
-        "kernel of a monitor": see.kernel({"question": "http /metrics"}, b"\n" + exporter) == ("5.15.0-91.101", "generic"), "the same text on a web page": see.kernel({"question": "http /"}, b"\n" + exporter) is None,
+        "kernel of a monitor": runs("http /metrics", b"\n" + exporter) == ("5.15.0-91.101", "generic"), "the same text on a web page": runs("http /", b"\n" + exporter) is None,
     }
     for name, fine in checks.items():
         print("ok   " if fine else "WRONG", name)
@@ -412,7 +413,13 @@ def times(patches):
         "a computer that sends nonsense": nonsense(patches) < 12,
         "a page with the dates of many files": [("a", 80, "apache2") in ask(patches, (22, "banner", spring), (80, "http /", HTTP + june + b"".join(b"Last-Modified: Thu, 01 Jan 2026 10:00:%02d GMT\r\n" % n for n in range(more)))) for more in (3, 50)] == [True, False],
         "a build without a revision": ask(patches, (9100, "http /metrics", kernel.replace(b"node_uname", b'node_exporter_build_info{goversion="go1.22.2",revision="",version="1.3.1"} 1\nnode_uname')))["a", 9100, "prometheus-node-exporter"]["version"] == "1.3.1",
-        "the kernel behind another server": [(said["likely"] != set(), said.get("through")) for more in (b"", b"Server: nginx\r\n", b"Via: 1.1 a\r\n") for said in [ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel.replace(HTTP, HTTP + more)))["a", 0, "linux"]]] == [(True, None), (False, True), (False, True)],
+        "the kernel behind another server": [(said["likely"] != set(), said.get("through")) for page in (kernel, kernel.replace(HTTP, HTTP + b"Server: nginx\r\n"), kernel.replace(HTTP, HTTP + b"Via: 1.1 a\r\n"), kernel.replace(b"Content-Type", b"content-type")) for said in [ask(patches, (22, "banner", spring), (9100, "http /metrics", page))["a", 0, "linux"]]] == [(True, None)] + [(False, True)] * 3,
+        "several kernels": [any(said["likely"] for (_, port, _), said in ask(patches, (22, "banner", spring), *((9100 + n, "http /metrics", kernel.replace(b"5.15.0-91", b"5.15.0-" + name[0]).replace(b"#101", b"#" + name[1])) for n, name in enumerate(names))).items() if port == 0)
+                            for old, new, first, strange in [((b"91", b"101"), (b"100", b"110"), (b"25", b"25"), (b"999", b"999"))] for names in ((old,), (new,), (old, old), (old, new), (new, old), (old, new, old), (old, new, new), (old, new, first), (old, strange), (strange, old), (old, (b"91.el9", b"1")))] == [True] * 3 + [False] * 8,
+        "two kernels in one page": ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel + kernel.split(b"# HELP go_gc x")[1].replace(b"5.15.0-91", b"5.15.0-100").replace(b"#101", b"#110")))["a", 0, "linux"]["likely"] == set(),
+        "the same kernel from two sides": [ask(patches, (22, "banner", spring), *pages)["a", 0, "linux"].get("through") for own in [(9100, "http /metrics", kernel)] for other in [(9101, "http /metrics", kernel.replace(HTTP, HTTP + b"Via: 1.1 a\r\n"))] for pages in ((own, other), (other, own))] == [None, None],
+        "telephony and a build tell the time": ["guess" in ask(patches, *pages, (6081, "http /", HTTP + b"Server: nginx/1.24.0 (Ubuntu)\r\n\r\n")).get(("a", 6081, "nginx"), {}) for phone in [(5060, "options", b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP lab\r\nServer: Asterisk PBX 20.6.0~dfsg+~cs6.13.40431414-2build5\r\n\r\n")]
+                                                for build in [(6379, "info", b"$9\r\nvalkey_version:7.2.8\r\nredis_build_id:%s\r\n" % next(k for k, v in patches["noble"]["valkey"]["built"].items() if v == "7.2.8+dfsg1-0ubuntu0.24.04.2").encode())] for quoted in [(80, "http /", HTTP + b"\r\n\r\n" + build[2])] for other in [(6379, "info", build[2].replace(b"7.2.8", b"7.0.1"))] for pages in ((phone,), (phone, build), (phone, quoted), (phone, other))] == [False, True, False, False],
         "what is left of long answers": [sum(map(len, see.shorter({"question": q, "answers": ["A" * 400000] * n})["answers"])) <= 88000 for q, n in (("x", 1), ("x", 7))] == [True, True],
         "a whole offer": [see.offered(x) for x in (b"mlkem768 rsa-sha2-512", b"diffie-hellman ssh-ed25519", b"rsa-sha2-512 mlkem768", b"mlkem768", b"rsa-sha2-512")] == [True, True, False, False, False],
         "a package for subscribers": infer("1", esm=["1+esm1"]) == infer("1") and infer("1", esm=["2+esm1"]) == ({"two"}, set()),
