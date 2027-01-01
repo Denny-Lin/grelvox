@@ -1227,7 +1227,8 @@ static void guess(struct state *s, struct said **list, size_t n_list)
 
 /* ---- all together ---- */
 
-/* Which release it is: each exact package has 100 votes, a date 50, a name 5, a version of the project 3. */
+/* Which release it is: each exact package has 100 votes, a date 50, a name 5, a version of the project 3. The SSH server
+ * at port 22 has 10,000. */
 struct votes {
 	int of[SYSTEMS];
 	bool voted[SYSTEMS], proof[SYSTEMS], dates[SYSTEMS], words[SYSTEMS];
@@ -1286,7 +1287,7 @@ static int which_release(struct state *s, struct votes *votes)
 {
 	struct pool *pool = s->pool;
 	bool foreign = false;
-	int best = -1;
+	int best = -1, tied = 0;
 	bool tie = false;
 
 	for (size_t i = 0; i < s->n_seen; i++) {
@@ -1335,7 +1336,9 @@ static int which_release(struct state *s, struct votes *votes)
 		if (best < 0 || votes->of[system] > votes->of[best])
 			best = system;
 	}
-	s->v.torn = tie && votes->of[best] >= 50;
+	for (int system = 0; tie && system < SYSTEMS; system++)
+		tied += votes->of[system] == votes->of[best] && votes->proof[system];
+	s->v.torn = tied > 1; /* two releases can also share the date of a file */
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 
@@ -1377,6 +1380,34 @@ static bool confirm(struct state *s)
 		if (fitting[weight])
 			return true;
 	}
+	return false;
+}
+
+/* Whether something here comes from another release: an exact package that only that one has, or an SSH server with a
+ * package that the chosen one never had. Then a part of it is a container or another computer, and nobody knows which. */
+static bool is_mixed(struct state *s)
+{
+	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++)
+		for (size_t k = 0; k < s->seen[i].n_shown; k++) {
+			const char *source = s->seen[i].shown[k].source, *version = package(s->pool, s->seen[i].shown[k].version), *short_form;
+			bool mine = false, theirs = false;
+
+			if (!strchr(version, '-'))
+				continue;
+			short_form = plain(s->pool, version);
+			for (int system = 0; system < SYSTEMS; system++) {
+				const struct source *about = source_of(s->data, system, source);
+				bool here = false;
+
+				for (size_t v = 0; about && v < about->n_versions; v++)
+					here = here || same_words(about->versions[v].plain, short_form) || (system == s->v.system && same_words(source, "openssh") && same_words(stem(s->pool, about->versions[v].name), stem(s->pool, version)));
+				for (size_t v = 0; about && v < about->n_past; v++)
+					here = here || same_words(about->past[v].plain, short_form);
+				*(system == s->v.system ? &mine : &theirs) |= here;
+			}
+			if (!mine && (theirs || (same_words(source, "openssh") && !has(OTHERS, s->seen[i].text))))
+				return true;
+		}
 	return false;
 }
 
@@ -1515,13 +1546,14 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	struct votes votes = {0};
 	size_t n_own, n_list = 0;
 	const int *own;
-	bool confirmed, whole, proof;
+	bool confirmed, whole, proof, apart;
 	struct said **list;
 
 	s.seen = read_answers(pool, answers, n, &s.n_seen);
 	own = direct(&s, &n_own);
 	s.v.system = which_release(&s, &votes);
 	confirmed = confirm(&s);
+	apart = is_mixed(&s);
 	proof = s.v.system >= 0 && (votes.proof[s.v.system] || (confirmed && votes.dates[s.v.system]));
 	say_shown(&s, confirmed, own, n_own);
 	if (s.v.system >= 0) {
@@ -1545,7 +1577,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	for (size_t i = 0; i < s.v.n; i++) {
 		struct said *said = &s.v.said[i];
 
-		if (!confirmed) /* an exact package may be in a container: it says nothing about the other services */
+		if (!confirmed || apart) /* an exact package may be in a container: it says nothing about the other services */
 			for (size_t f = 0; said->about && f < said->about->n_fixes; f++)
 				if (said->level[f] == LIKELY)
 					said->level[f] = MAYBE;
@@ -1557,7 +1589,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	if (s.v.system < 0 || !votes.n_voices[s.v.system])
 		return s.v;
 	/* Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only for its own port. */
-	whole = (proof && confirmed) || are_apart(pool, votes.voices[s.v.system], votes.n_voices[s.v.system]);
+	whole = !apart && ((proof && confirmed) || are_apart(pool, votes.voices[s.v.system], votes.n_voices[s.v.system]));
 	list = take(pool, s.v.n * sizeof(*list));
 	for (size_t i = 0; i < s.v.n; i++) {
 		bool speaks = false;

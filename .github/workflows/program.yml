@@ -108,7 +108,7 @@ jobs:
               ports=(); [ -z "$try" ] || ports=(-p "$(cat lab/ports),$(cat lab/ports-udp)")
               code=0; time ./grelvox -q --data data/patches.json.gz --level $level --save $to/raw$try.json -o $to/result$try.json "${ports[@]}" -iL work/ips > $to/text$try.txt || code=$?
               echo "level $level$try ends with $code"; tail -1 $to/text$try.txt
-              [ $code = 0 ] || { echo "WRONG: ends with $code"; bad=1; }
+              echo $code > $to/code$try  # truth.py looks whether it fits
             done
             python3 tests/truth.py data/patches.json level$level work || bad=1
             python3 tests/same.py tests/dump data/patches.json $to/raw.json $to/raw-lab.json || { echo "WRONG: differs from the lab on level $level"; bad=1; }

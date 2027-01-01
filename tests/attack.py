@@ -6,10 +6,12 @@ It must end soon, with little memory, with good JSON and without signs that chan
 """
 import base64
 import email.utils
+import gzip
 import json
 import os
 import random
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,6 +57,28 @@ def changed(seed):
     return out
 
 
+def listed():
+    """Lists that somebody else wrote"""
+    for option in ("-iL", "--excludefile"):
+        path = os.path.join(FOLDER, "list")
+        with open(path, "wb") as file:
+            file.write(b"a\x1b[31mX/\xc2\x9b31m/y\n")
+        said = subprocess.run([sys.argv[1], option, path, "127.0.0.1", "--dry-run"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if b"\x1b" in said.stderr + said.stdout or b"\xc2\x9b" in said.stderr + said.stdout:
+            return "strange signs on the screen with " + option
+    return None
+
+
+def packed():
+    """3 GB of nothing in a file of 3 MB"""
+    path = os.path.join(FOLDER, "packed.gz")
+    with gzip.open(path, "wb", compresslevel=1) as file:
+        for _ in range(300):
+            file.write(b" " * 10000000)
+    done = subprocess.run([sys.argv[1], "-q", "--data", sys.argv[2], "--recheck", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    return None if done.returncode == 2 and b"too big" in done.stderr else "ends with %d: %s" % (done.returncode, done.stderr[:300])
+
+
 def run(name, answers, data=None, seconds=15, text=None):
     """None, or what is wrong"""
     path, result = os.path.join(FOLDER, name + ".json"), os.path.join(FOLDER, name + "-result.json")
@@ -90,10 +114,11 @@ tests = {
     "signs for the screen": lambda: run("signs", [answer(22, ssh, ip="\x1b]0;x\x07\""), answer(80, head(b"Server: nginx/1.18.0\x1b[2J"), ip="\x1b]0;x\x07\"", question="\x1b[2J", error="\x1b[2J")]),
     "strange patch data": lambda: run("odd-data", [answer(22, ssh), answer(1883, b"\0\x12$SYS/broker/uptime999999999999 seconds", time=9e18)], data=os.path.join(FOLDER, "odd")),
     "strange times": lambda: run("times", [answer(22, ssh, time=t) for t in (-9e300, 9e300, 9e18, -1)]),
+    "signs in a list of addresses": listed,
     "no list": lambda: run("no-list", None, text='{"ip": 3}'),
     "a text that ends too early": lambda: run("early", None, text='[{"ip": "192.0.2.1", "port": 22, "ki'),
     "too many answers of one computer": lambda: run("answers", None, text=json.dumps([answer(1 + i % 65535, ssh) for i in range(20000)])),
-    "packed a thousand times": lambda: run("packed", None, text="["+" " * 400000000),
+    "packed a thousand times": packed,
     "too many values": lambda: run("values", None, text="[" + "0," * 11000000 + "0]"),
     "very deep": lambda: run("deep", None, text="[" * 2000000),
     **{"changed answers %d" % i: (lambda i=i: run("changed%d" % i, changed(i))) for i in range(40)},
@@ -110,4 +135,5 @@ print("most memory: %.0f MB" % most)
 if most > 1500:
     print("WRONG too much memory")
     bad += 1
+shutil.rmtree(FOLDER)
 sys.exit(bad > 0)

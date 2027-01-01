@@ -12,15 +12,25 @@
 
 const char *remove_if_dying;
 
+void clean(char *from)
+{
+	for (; *from; from++)
+		if ((unsigned char)*from < 32 || *from == 127)
+			*from = '?';
+		else if ((unsigned char)from[0] == 0xc2 && (unsigned char)from[1] >= 0x80 && (unsigned char)from[1] < 0xa0) /* the same signs in UTF-8 */
+			from[0] = from[1] = '?';
+}
+
 void die(const char *format, ...)
 {
+	char line[2000];
 	va_list args;
 
 	va_start(args, format);
-	fputs("grelvox: ", stderr);
-	vfprintf(stderr, format, args);
-	fputc('\n', stderr);
+	vsnprintf(line, sizeof(line), format, args);
 	va_end(args);
+	clean(line);
+	fprintf(stderr, "grelvox: %s\n", line);
 	if (remove_if_dying)
 		unlink(remove_if_dying);
 	exit(remove_if_dying ? 3 : 2);

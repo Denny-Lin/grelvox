@@ -15,6 +15,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import score  # noqa: E402
 import see  # noqa: E402
 
+# The news server turns visitors away while the computer has too much to do, as here, and the program has to say so.
+BUSY = "port 119 refuses at the moment"
+
 patches = json.load(open(sys.argv[1]))
 total = collections.Counter()
 for work in sys.argv[3:]:
@@ -49,7 +52,11 @@ for work in sys.argv[3:]:
                 mine = said.get((host, port, source), {})
                 count["missing"] += len(missing)
                 count.update(mine.get(c, "not named") for c in missing)
-        unfinished = [names[h["host"]] + ": " + h["not_finished_because"] for h in result["hosts"] if not h["finished"]]
+        unfinished = [names[h["host"]] + ": " + h["not_finished_because"] for h in result["hosts"] if not h["finished"] and h["not_finished_because"] != BUSY]
+        code = os.path.join(here, name.replace("result", "code").replace(".json", ""))
+        if open(code).read().split() != ["0" if all(h["finished"] for h in result["hosts"]) else "3"]:
+            print("WRONG", label, "ends with", open(code).read())
+            total["wrong end"] += 1
         silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]]
         total["silent or not finished"] += len(unfinished) + len(silent)
         print(os.path.basename(work), label, dict(count) if count is not total else "", "unfinished:", unfinished, "no answer:", silent)
@@ -59,7 +66,7 @@ if total["missing"]:
     print("%s: sure %.1f %%, with inferred %.1f %%" % (sys.argv[2], 100 * sure / total["missing"], 100 * (sure + total["inferred"]) / total["missing"]))
 found = total["certain"] + total["likely"] + total["inferred"]
 faults = {"a wrong certain or likely one": total["wrong certain"] + total["wrong likely"], "too many wrong inferred ones": total["wrong inferred"] * 100 > found, "no result": total["no file"], "nothing to compare": not total["missing"],
-          "finds too little": found * 2 < total["missing"], "silent or not finished": total["silent or not finished"]}
+          "finds too little": found * 2 < total["missing"], "silent or not finished": total["silent or not finished"], "the number at the end does not fit": total["wrong end"]}
 for name, there in faults.items():
     if there:
         print("WRONG:", name)

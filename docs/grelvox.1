@@ -105,6 +105,8 @@ The exact package is known, and it misses the repair.
 .TP
 .B LIKELY
 The exact package is not known, but each package that fits the answers misses the repair.
+The SSH server at port 22 decides which release the computer has. If that port leads to a container or another computer, and
+nothing else shows it, this can be wrong.
 .TP
 .B INFERRED
 Other services show when the computer was last updated, and the repair came later. This is wrong if a program was installed
@@ -114,7 +116,7 @@ alone, is held back, runs in a container or on a computer behind this one.
 Some packages that fit have the repair, some do not. Look on the computer itself.
 .TP
 .B NOT FINISHED
-A service stopped answering, refused or broke off, sent too much, or ports were left out because a firewall dropped the first ones or because more than 1000 were open. The same word stands at a name without an address, and when you stop the program. A few silent ports alone are only counted ("No answer at 2 ports"). This does not mean that the computer is safe.
+A service said nothing, stopped answering, refused, broke off or sent too much, or ports were left out because a firewall dropped the first ones or because 1000 or more were open. The same word stands at a name without an address, and when you stop the program. A few silent ports alone are only counted ("No answer at 2 ports"). This does not mean that the computer is safe.
 .SH EXIT STATUS
 .TP
 .B 0

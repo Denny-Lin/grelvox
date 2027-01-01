@@ -146,8 +146,7 @@ static void read_target(struct targets *t, const char *from)
 	char end;
 
 	from = copy(&t->pool, from, strlen(from)).p;
-	for (char *at = (char *)from; *at; at++) /* it can stand in a list of somebody else, and comes onto the screen */
-		*at = (unsigned char)*at < 32 || *at == 127 ? '?' : *at;
+	clean((char *)from); /* it can stand in a list of somebody else, and comes onto the screen */
 	if (strchr(from, '%'))
 		die("%s: an address with a zone is not possible", from);
 	if (read_network(from, &network)) {

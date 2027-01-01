@@ -52,7 +52,7 @@ A small example:
 | Certainty | Meaning |
 |---|---|
 | `certain` | The exact package is known, and it misses the repair. |
-| `likely` | The exact package is not known, but each package that fits the answers misses the repair. |
+| `likely` | The exact package is not known, but each package that fits the answers misses the repair. The SSH server at port 22 decides the release; if that port leads to a container or another computer and nothing else shows it, this can be wrong. |
 | `inferred` | Other services show when the computer was last updated, and the repair came later. This is wrong if a program was installed alone, is held back, runs in a container or on a computer behind this one. |
 | `maybe` | Some packages that fit have the repair, some do not. |
 
@@ -64,7 +64,7 @@ A small example:
 | `answered` | `false`: nothing at this address answered. Maybe there is no computer, maybe a firewall drops everything. |
 | `system` | For example `Ubuntu 22.04`; `null` if it is not known. Then nothing can be judged. |
 | `updated_after`, `updated_before` | Between these times the computer was probably updated for the last time; `null` if it is not known |
-| `finished` | `false`: a service stopped answering, refused or broke off, or ports were left out (`not_finished_because` tells which). **This does not mean that the computer is safe.** `null`: kept answers from a file that does not say it |
+| `finished` | `false`: a service said nothing, stopped answering, refused, broke off or sent too much, or ports were left out (`not_finished_because` tells which). **This does not mean that the computer is safe.** `null`: kept answers from a file that does not say it |
 | `not_finished_because` | The reason, for people |
 | `silent_ports` | How many ports with TCP gave no answer at all, as behind a firewall that drops. What is there stays unknown. A few of them alone do not set `finished` to `false`. |
 | `silent_udp_ports` | The same for questions with UDP. Closed ports often say nothing there. |
@@ -93,4 +93,4 @@ The texts in `version` and `name` come from the network. Treat them as untrusted
 `--save FILE` keeps the raw answers, and `--recheck FILE` judges them again, for example with newer patch data. It is a
 list with one entry for each question: `ip`, `port`, `kind` (`tcp` or `udp`), `question`, `time`, `answers` (Base64) and
 `closed` (whether the service hung up), or `error`. One more entry for each computer, with `"kind": "host"`, says what was not asked. This file can hold names of computers, people and folders that the services show.
-Share it with care. A file can have at most 5 million values, which is enough for about 10,000 computers.
+Share it with care. `--recheck` reads at most 300 MB (unpacked) and 5 million values, which is enough for a few thousand computers. For more, save each network to its own file.

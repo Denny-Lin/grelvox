@@ -268,14 +268,14 @@ static bool in_a_page(struct pool *pool, struct bytes got, bool only_head)
 		return false;
 	if (!find("\\r?\\n\\r?\\n", got, 0, &match))
 		return true;
-	if (only_head)
+	if (only_head || has("\\AHTTP/1\\.[01] (?:1\\d\\d|204|304)\\b", got)) /* without a body */
 		return false;
 	{
 		struct bytes head = {got.p, match.from[0]}, body = {got.p + match.to[0], got.n - match.to[0]};
 
 		if (find("(?i)\\nContent-Length: *(\\d{1,9})", head, 0, &match))
 			return body.n < strtoul(group(pool, head, &match, 1), NULL, 10);
-		return has("(?i)\\nTransfer-Encoding: *chunked", head) && !has("(?:\\A|\\n)0\\r\\n", body);
+		return has("(?i)\\nTransfer-Encoding: *chunked", head) && !has("(?:\\A|\\n)0+[ \\t]*(?:;[^\\n]*)?\\r\\n", body);
 	}
 }
 
@@ -303,13 +303,13 @@ static bool is_half(struct pool *pool, struct bytes got, bool only_head, bool gr
 }
 
 /* What comes until the other side is quiet for a moment. Where an answer is clearly not whole, it waits longer.
- * "greets": nobody has asked anything yet. "half": the answer never became whole. "flows": it was still coming. */
+ * "greets": nobody has asked anything yet. "half": the answer never became whole. "flows": the connection was still open. */
 static struct bytes listen_to(struct pool *pool, struct line *line, double seconds, bool only_head, bool greets, bool *half, bool *flows)
 {
 	struct pool mine = {0}; /* an answer that grows leaves its smaller copies behind */
 	struct text out = {.pool = &mine};
 	struct bytes whole;
-	double last = now() + seconds, end = last, latest = 0;
+	double last = now() + seconds, end = last;
 	char piece[8192];
 	bool longer = false;
 
@@ -338,7 +338,6 @@ static struct bytes listen_to(struct pool *pool, struct line *line, double secon
 		put(&out, piece, (size_t)n);
 		got = (struct bytes){out.p, out.n};
 		*half = is_half(pool, got, only_head, greets);
-		latest = now();
 		if (greets && *half && !longer) { /* Postfix can let a visitor wait for 6 seconds after the first line, to see who cannot wait */
 			longer = true;
 			last += 4;
@@ -347,7 +346,7 @@ static struct bytes listen_to(struct pool *pool, struct line *line, double secon
 		if (end > last || *half)
 			end = last;
 	}
-	*flows = *half && now() >= last && latest + 1 > last;
+	*flows = *half && now() >= last;
 	whole = copy(pool, out.p, out.n);
 	drop(&mine);
 	return whole;
@@ -358,7 +357,7 @@ static struct bytes listen_to(struct pool *pool, struct line *line, double secon
 /* A service that is full or blocks us says so. */
 static bool refuses(struct bytes answer)
 {
-	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|(?:been|are|is) (?:temporarily )?(?:banned|blocked))", (struct bytes){answer.p, answer.n < 20000 ? answer.n : 20000}) || has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 )|is blocked because of many connection errors|Too many connections", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
+	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|(?:been|are|is) (?:temporarily )?(?:banned|blocked))", (struct bytes){answer.p, answer.n < 20000 ? answer.n : 20000}) || has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |-DENIED |-ERR max number of clients)|is blocked because of many connection errors|Too many (?:open )?connections|Too many security failures|max connections \\(\\d+\\) reached", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
 }
 
 /* Programs at these ports say nothing to somebody who only connects: rpcbind, distcc, apcupsd and others. Printers listen at 9100. */
@@ -400,33 +399,39 @@ static bool is_overloaded(const struct answer *answer)
 	return false;
 }
 
-static bool says_nothing(const struct answer *answer)
+/* The certificate comes first and is no answer. */
+static bool says_nothing(const struct question *question, const struct answer *answer)
 {
-	for (size_t i = 0; i < answer->n; i++)
+	for (size_t i = question->steps[0].kind == TLS || question->steps[0].kind == ANONYMOUS_TLS; i < answer->n; i++)
 		if (answer->parts[i].n && !has("\\Ano TLS: ", answer->parts[i]))
 			return false;
 	return true;
 }
 
-/* A news server can be silent after its greeting, and nobody has to answer the last words. */
+/* An IRC server can be silent while it looks for the name of the visitor, and nobody has to answer the last words. */
 static bool may_end(int port, const struct question *question, size_t i)
 {
-	return !is_talk(question) || i + 1 >= question->n || port == 119;
+	return !is_talk(question) || i + 1 >= question->n || port == 6667;
 }
 
-#define TOO_LONG "sends a page that takes too long"
+#define TOO_LONG "sends a page that is too long"
 
-/* NULL, or what is wrong with the answer to step "i". "spoke": something came on this connection before. */
+/* NULL, or what is wrong with the answer to step "i". "spoke": something came
+ * before, on this connection or for a greeting on the one before. */
 static const char *fault_of(int port, const struct question *question, size_t i, struct bytes got, bool half, bool flows, bool spoke)
 {
 	struct match match;
 
-	if (refuses(got) || (question->steps[i].kind == WAIT && has("\\A(?:5\\d\\d[ -]|\\* BYE|-ERR)", got)))
+	if (refuses(got) || (question->steps[i].kind == WAIT && has("\\A(?:[45]\\d\\d[ -]|\\* BYE|-ERR)|\\n(?:421|554)[ -]", got)))
 		return "refuses at the moment";
 	if (stop_all)
 		return NULL;
+	if ((got.n >= ANSWER_LIMIT || (half && flows)) && got.n && starts_with(got.p, "HTTP/") && find("\\r?\\n\\r?\\n", got, 0, &match))
+		return TOO_LONG;
+	if (got.n >= ANSWER_LIMIT)
+		return "sends too much";
 	if (half)
-		return got.n >= ANSWER_LIMIT ? NULL : flows && starts_with(got.p, "HTTP/") && find("\\r?\\n\\r?\\n", got, 0, &match) ? TOO_LONG : "stopped in the middle of an answer";
+		return spoke && is_talk(question) && i + 1 == question->n ? NULL : "stopped in the middle of an answer";
 	return !got.n && spoke && !may_end(port, question, i) ? "no longer answers" : NULL;
 }
 
@@ -436,7 +441,7 @@ static const char *ask(struct pool *pool, const char *ip, int port, const struct
 	struct line line = {fd, NULL};
 	int error = 0;
 	const char *trouble = NULL;
-	bool spoke = false;
+	bool spoke = false, ever = false;
 
 	*out = (struct answer){.ip = ip, .port = port, .question = question->name, .time = time(NULL), .parts = take(pool, (question->n + 1) * sizeof(*out->parts)), .has_closed = true};
 	if (line.fd < 0)
@@ -488,8 +493,9 @@ static const char *ask(struct pool *pool, const char *ip, int port, const struct
 		struct bytes *got = &out->parts[out->n++];
 
 		*got = listen_to(pool, &line, 6, only_head, greets, &half, &flows);
-		trouble = fault_of(port, question, i, *got, half, flows, spoke);
+		trouble = fault_of(port, question, i, *got, half, flows, spoke || (greets && ever));
 		spoke = spoke || got->n;
+		ever = ever || got->n;
 		if (half && !refuses(*got))
 			*got = before_break(*got, greets);
 		if (half || trouble)
@@ -559,14 +565,14 @@ static bool ask_door(struct round *r, size_t d, const struct answer *before, siz
 		trouble = ask(pool, r->host->ip, door->port, &all.in[i], door->fd, r->options, &out[n]);
 		door->fd = -1;
 		/* Some servers, such as Gearman, now and then lose the first words of a visitor. */
-		if (!trouble && n == n_before && !may_be_silent(door->port) && all.in[i].steps[0].kind == SEND && says_nothing(&out[n]) && !stop_all)
+		if (!trouble && n == n_before && !may_be_silent(door->port) && all.in[i].steps[0].kind == SEND && says_nothing(&all.in[i], &out[n]) && !stop_all)
 			trouble = ask(pool, r->host->ip, door->port, &all.in[i], -1, r->options, &out[n]);
 		n++;
 		pthread_mutex_lock(&r->lock);
 		for (size_t k = 0; k < out[n - 1].n; k++)
 			r->size += out[n - 1].parts[k].n;
 		pthread_mutex_unlock(&r->lock);
-		if (!trouble && says_nothing(&out[n - 1]) && !stop_all) {
+		if (!trouble && says_nothing(&all.in[i], &out[n - 1]) && !stop_all) {
 			if (n == n_before + 1 && !may_be_silent(door->port))
 				trouble = has("\\Ano TLS: ", out[n - 1].n ? out[n - 1].parts[0] : BYTES("")) ? "speaks no TLS with us" : out[n - 1].closed == 1 ? "hangs up at once" : "says nothing";
 			else if (spoke && needs_an_answer(&all.in[i]))
@@ -575,7 +581,7 @@ static bool ask_door(struct round *r, size_t d, const struct answer *before, siz
 		if (!trouble && spoke && !overloaded && is_overloaded(&out[n - 1]))
 			trouble = "refuses at the moment";
 		overloaded = overloaded || is_overloaded(&out[n - 1]);
-		spoke = spoke || !says_nothing(&out[n - 1]);
+		spoke = spoke || !says_nothing(&all.in[i], &out[n - 1]);
 		if (trouble && !strcmp(trouble, TOO_LONG)) { /* it does want to answer */
 			if (slow)
 				continue;

@@ -58,6 +58,7 @@ bool has(const char *pattern, struct bytes in);
 char *group(struct pool *pool, struct bytes in, const struct match *match, int number);
 
 extern const char *remove_if_dying; /* a file that is not ready yet */
+void clean(char *words); /* takes out signs that change the screen */
 void die(const char *format, ...) __attribute__((format(printf, 1, 2), noreturn));
 bool starts_with(const char *words, const char *begin);
 double now(void); /* seconds of a clock that nobody can set */

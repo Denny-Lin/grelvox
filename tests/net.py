@@ -9,6 +9,7 @@ import concurrent.futures
 import json
 import os
 import resource
+import shutil
 import signal
 import socket
 import ssl
@@ -129,6 +130,18 @@ def endless(peer, state):
     while True:
         peer.sendall(b"5\r\nhello\r\n")
         time.sleep(0.2)
+
+
+def behind_tls(peer, state):
+    """A good web server until it gets told to be silent"""
+    while True:
+        data = peer.recv(65536)
+        if not data or "mute" in state:
+            time.sleep(0.3)
+            return
+        if b"GET" in data:
+            peer.sendall(web)
+        return
 
 
 def takes_time(peer, state):
@@ -268,6 +281,10 @@ def ports_of(one):
     return {s["port"] for h in one["json"]["hosts"] for s in h["services"] if s["port"]}
 
 
+def why(one):
+    return host(one)["not_finished_because"] or ""
+
+
 def host(one):
     return one["json"]["hosts"][0]
 
@@ -293,7 +310,7 @@ resource.setrlimit(resource.RLIMIT_NOFILE, (min(8192, resource.getrlimit(resourc
 serve(2222, lines(ssh + b"\r\n", {}))
 serve(8080, lines(b"", {b"GET": web, b"OPTIONS": web, b"HEAD": web}, ends=True))
 serve(11211, lines(b"", {b"version": b"VERSION 1.6.14\r\n", b"stats": b"STAT pid 1\r\nEND\r\n"}))
-serve(8443, lines(b"", {b"GET": web}, ends=True), TLS)
+serve(8443, behind_tls, TLS)
 serve(6001, lines([ssh, b"3\r\n"], {}))  # 0.13, and the 3 comes late
 serve(6002, lines([ssh, b"3"], {}))  # never ends
 serve(6003, lines(b"what is this\r\n", {}))
@@ -358,9 +375,11 @@ def talk_badly():
     OPEN[2121]["late"] = True
     late, greeted = run("-p", "2121", HERE), OPEN[2121]["got"]
     talks = {}
-    for name, words in {"mute": b"220 (vsFTPd 3.0.5)\r\n", "refusal": b"554 5.7.1 blocked using a list\r\n", "bye": b"* BYE Access denied\r\n"}.items():
+    for name, words in {"mute": b"220 (vsFTPd 3.0.5)\r\n", "refusal": b"554 5.7.1 blocked using a list\r\n", "bye": b"* BYE Access denied\r\n", "later": b"220-hello\r\n421 all lines are busy\r\n", "load": b"400 load at 99, try later\r\n"}.items():
         OPEN[2121].update(mode=words, got=b"")
         talks[name] = run("-p", "2121", HERE), OPEN[2121]["got"]
+    OPEN[8443]["mute"] = True
+    talks["tls"] = run("-p", "8443", HERE), OPEN[8443]["visits"]
     return late, greeted, talks
 
 
@@ -384,6 +403,9 @@ with open(os.path.join(FOLDER, "container.json"), "w") as file:  # Ubuntu 24.04 
     json.dump([kept(22, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n"), kept(2222, ssh + b"\r\n"), kept(8080, php + b"\r\n\r\n", "http /")], file)
 with open(os.path.join(FOLDER, "two.json"), "w") as file:
     json.dump([kept(2222, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n"), kept(2223, ssh + b"\r\n")], file)
+with open(os.path.join(FOLDER, "forwarded.json"), "w") as file:  # Debian 12, and port 22 leads to a container of Ubuntu
+    json.dump([kept(22, ssh + b"\r\n"), kept(2222, b"SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /")], file)
+forwarded = run("--recheck", os.path.join(FOLDER, "forwarded.json"))
 inner, two = run("--recheck", os.path.join(FOLDER, "container.json")), run("--recheck", os.path.join(FOLDER, "two.json"))
 everything = subprocess.run([sys.argv[1], "--dry-run", "-p", "-", "192.0.2.1"], stdout=subprocess.PIPE).stdout
 new = os.path.join(FOLDER, "new.json")
@@ -436,36 +458,38 @@ tests = {
     "every answer is kept": {a["port"] for a in good["raw"]} == {0, 2222, 8080, 8443, 11211},
     "bad servers end in time": bad["seconds"] < 25 and bad["json"]["complete"],
     "a flood is cut": all(len(x) < 2000000 for a in bad["raw"] for x in a.get("answers", [])),
-    "a silent, a closing and a refusing service are not finished": bad["code"] == 3 and all("port %d" % p in host(bad)["not_finished_because"] for p in (5432, 4222, 3493)) and "NOT FINISHED" in bad["text"],
+    "a silent, a closing and a refusing service are not finished": bad["code"] == 3 and all("port %d" % p in why(bad) for p in (5432, 4222, 3493)) and "NOT FINISHED" in bad["text"],
     "closed ports are no fault": host(done["none"])["answered"] and host(done["none"])["finished"],
     "a version in two parts": later and later < certain and host(done["split"])["services"][0]["version"] == "8.9p1-3ubuntu0.13",
     "a version without an end is none": not done["endless"]["json"]["findings"] and not host(done["endless"])["services"],
     "an unknown program is named": host(done["strange"])["unknown_ports"] == [6003] and "6003" in done["strange"]["text"],
     "half a version is none": {(f["source_package"], f["certainty"]) for f in done["halves"]["json"]["findings"] if f["port"] in HALVES and f["certainty"] in ("certain", "likely")} == set()
-        and not any(s["source_package"].startswith("php") and "ubuntu" in s["version"] for s in host(done["halves"])["services"]) and all("port %d stopped in the middle" % port in host(done["halves"])["not_finished_because"] for port in HALVES),
+        and not any(s["source_package"].startswith("php") and "ubuntu" in s["version"] for s in host(done["halves"])["services"]) and all("port %d stopped in the middle" % port in why(done["halves"]) for port in HALVES),
     "a port that breaks off at once is open": host(done["resets"])["open_ports"] == [2223, *RESETS] and host(done["resets"])["unknown_ports"] == [*RESETS],
     "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES),
     "it waits until the greeting is whole": not OPEN[2121].get("early") and late["code"] == 3 and b"SYST" in greeted and host(done["patient"])["finished"],
     "it asks once more where nothing came": host(done["loses"])["finished"] and OPEN[4730]["visits"] == 2 and done["loses"]["code"] == 0,
     "healthy servers with odd manners are finished": host(done["healthy"])["finished"] and done["healthy"]["code"] == 0 and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"]),
-    "a server that stops in the middle of the talk": "no longer answers" in host(talks["mute"][0])["not_finished_because"] and talks["mute"][1] == b"SYST\r\n" and talks["mute"][0]["code"] == 3,
-    "a refusal instead of a greeting": all("refuses" in host(talks[n][0])["not_finished_because"] and not talks[n][1] and talks[n][0]["code"] == 3 for n in ("refusal", "bye")),
-    "a page without an end does not hide the others": host(done["stream"])["not_finished_because"] == "port 3128 sends a page that takes too long" and OPEN[3128]["visits"] > 1 and ports_of(done["stream"]) == {3128},
+    "a server that stops in the middle of the talk": "no longer answers" in why(talks["mute"][0]) and talks["mute"][1] == b"SYST\r\n" and talks["mute"][0]["code"] == 3,
+    "a refusal instead of a greeting": all("refuses" in why(talks[n][0]) and not talks[n][1] and talks[n][0]["code"] == 3 for n in ("refusal", "bye", "later", "load")),
+    "a page without an end does not hide the others": why(done["stream"]) == "port 3128 sends a page that is too long" and OPEN[3128]["visits"] > 1 and ports_of(done["stream"]) == {3128},
     "the SSH at port 22 tells the system, not a container": host(inner)["system"] == "Ubuntu 24.04" and any(f["port"] == 22 and f["certainty"] == "certain" for f in inner["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] in ("certain", "likely") for f in inner["json"]["findings"]),
+    "where port 22 leads to a container, the rest is not judged by it": any(f["port"] == 22 and f["certainty"] == "certain" for f in forwarded["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] != "maybe" for f in forwarded["json"]["findings"]),
+    "silence behind TLS": "port 8443 says nothing" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "only Ubuntu" not in two["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"} == {f["cve"] for f in done["halves"]["json"]["findings"] if f["certainty"] == "certain"} != set(),
-    "too many open ports are not finished": done["many"]["code"] == 3 and host(done["many"])["untried_ports"] == len(MANY) - len(host(done["many"])["open_ports"]) > 0 and "more than" in host(done["many"])["not_finished_because"],
+    "too many open ports are not finished": done["many"]["code"] == 3 and host(done["many"])["untried_ports"] == len(MANY) - len(host(done["many"])["open_ports"]) > 0 and "more than" in why(done["many"]),
     "silent ports are counted": host(few)["silent_ports"] == 10 and host(few)["silent_udp_ports"] == 2 == len(few_heard) and host(few)["finished"] and "No answer at 10 ports" in few["text"],
-    "level 1 stops at 14 silent ports": host(wall)["silent_ports"] == 14 and host(wall)["untried_ports"] > 0 and not wall_heard and wall["code"] == 3 and "ports were not tried" in host(wall)["not_finished_because"],
-    "UDP counts there too": host(narrow)["silent_ports"] == 12 and len(narrow_heard) == 2 and narrow["code"] == 3 and "2 questions with UDP were left out" in host(narrow)["not_finished_because"],
+    "level 1 stops at 14 silent ports": host(wall)["silent_ports"] == 14 and host(wall)["untried_ports"] > 0 and not wall_heard and wall["code"] == 3 and "ports were not tried" in why(wall),
+    "UDP counts there too": host(narrow)["silent_ports"] == 12 and len(narrow_heard) == 2 and narrow["code"] == 3 and "2 questions with UDP were left out" in why(narrow),
     "no SNMP on level 1": not snmp_heard,
     "level 2 tries all": host(wide)["silent_ports"] == len(SILENT) and host(wide)["untried_ports"] == 0 and wide["code"] == 0,
-    "two refusals are enough": "so nothing more was asked" in host(refusing)["not_finished_because"] and refusing["code"] == 3 and OPEN[9092]["visits"] == 1,
-    "the second port of a server that refuses": both is None or "so port 993 was not asked" in host(both)["not_finished_because"],
+    "two refusals are enough": "so nothing more was asked" in why(refusing) and refusing["code"] == 3 and OPEN[9092]["visits"] == 1,
+    "the second port of a server that refuses": both is None or "so port 993 was not asked" in why(both),
     "a port that closes is not finished": done["once"]["code"] == 3 and not host(done["once"])["finished"],
-    "also when judged again": again["code"] == 3 and host(again)["not_finished_because"] == host(done["once"])["not_finished_because"],
+    "also when judged again": again["code"] == 3 and why(again) == why(done["once"]),
     "asks with UDP": len(OPEN["udp", 3478]["got"]) >= 20 and any(a["kind"] == "udp" and a["answers"] for a in done["udp"]["raw"]),
     "keeps the pace": done["paced"]["seconds"] > 3.5,
     "a name without an address is not finished": done["name"]["code"] == 3 and [h["finished"] for h in done["name"]["json"]["hosts"]] == [False, True] or [h["finished"] for h in done["name"]["json"]["hosts"]] == [True, False],
@@ -483,5 +507,6 @@ for name, fine in tests.items():
 print("good %.1f s, bad %.1f s" % (good["seconds"], bad["seconds"]))
 if not tests["no fault in memory, no message"]:
     print("\n".join(one["errors"][:3000] for one in done.values()))
+shutil.rmtree(FOLDER)
 sys.stdout.flush()
 os._exit(not all(tests.values()))

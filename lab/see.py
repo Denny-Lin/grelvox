@@ -321,6 +321,18 @@ def read(raw, patches):
         if fitting:
             confirmed = fitting[max(fitting)] == {True}
             system = system if confirmed else None
+        # Something here comes from another release: an exact package that only that one has, or an SSH server with a package
+        # that the chosen one never had. Then a part of it is a container or another computer, and nobody knows which.
+        apart = False
+        for _, versions, text in answers:
+            for source, version in versions:
+                version = package(version)
+                if system and "-" in version:
+                    have = {s: patches.get(s, {}).get(source, {}) for s in SYSTEMS}
+                    homes = {s for s, about in have.items() if plain(version) in {plain(v) for v in [*about.get("versions", []), *about.get("past", [])]}}
+                    if source == "openssh" and stem(version) in {stem(v) for v in have[system].get("versions", [])}:
+                        homes.add(system)
+                    apart = apart or system not in homes and bool(homes or source == "openssh" and not re.search(OTHERS, text))
         if confirmed:
             proof.update({system} & dates)
         for answer, versions, text in answers:
@@ -396,7 +408,7 @@ def read(raw, patches):
                             said.update(likely=set(), maybe=said["likely"] | said["maybe"], through=True)
                             said["maybe"] |= out.get((ip, 0, source), said)["maybe"]
                         out[ip, 0, source] = said
-        if not confirmed:  # an exact package may be in a container: it says nothing about the other services
+        if not confirmed or apart:  # an exact package may be in a container: it says nothing about the other services
             for (i, _, _), said in out.items():
                 if i == ip:
                     said["maybe"] |= said["likely"]
@@ -410,7 +422,7 @@ def read(raw, patches):
         # Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only for its own port.
         ports = {port for port, _ in speak[system]}
         programs = [{port for port, program in speak[system] if program == name} for name in {name for _, name in speak[system]}]
-        whole = system in proof and confirmed or any(not a & b for a in programs for b in programs)
+        whole = not apart and (system in proof and confirmed or any(not a & b for a in programs for b in programs))
         if ports:
             guess(patches, system, [(port, s, said) for (i, port, s), said in out.items() if i == ip and (whole or port in ports)])
     return out

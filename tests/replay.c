@@ -1,5 +1,5 @@
 /* Gives kept answers of healthy computers to the part of the program that decides whether a server broke off, refused or
- * no longer answers. None of them did.
+ * no longer answers. None of them did. What needs a clock or several questions is not looked at here: see tests/net.py.
  *
  *   tests/replay raw.json... */
 #include "../src/net.c"
@@ -7,7 +7,7 @@
 /* These did, and the lab knows it. */
 static bool is_known(const struct answer *answer, struct bytes got)
 {
-	return answer->port == 119 && starts_with(got.p, "502 "); /* INN that does not want to talk */
+	return answer->port == 119 && (starts_with(got.p, "502 ") || starts_with(got.p, "400 load at ")); /* INN, on a computer with too much to do */
 }
 
 static size_t look(struct pool *pool, const struct answer *answer, const struct question *question, size_t *parts)
@@ -33,7 +33,9 @@ static size_t look(struct pool *pool, const struct answer *answer, const struct 
 		if (!fault && greets && !got.n && answer->port != 6667 && i + 1 < question->n)
 			fault = "would get no more questions";
 		spoke = spoke || got.n;
-		if (fault && !is_known(answer, got)) {
+		if (fault && is_known(answer, got))
+			break; /* the program asks no more */
+		if (fault) {
 			printf("WRONG %s port %d %s, step %zu: %s\n", answer->ip, answer->port, question->name, i + 1, fault);
 			bad++;
 		}
