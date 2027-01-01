@@ -71,7 +71,7 @@ HINTS = [
 
 # A page can quote anything, so only the head of a web answer counts, except in these pages that the programs make themselves.
 PAGES = {
-    "haproxy": rb"\r\n\r\n(?:[0-9a-fA-F]+\r\n)?<!DOCTYPE[^>]*>\s*<html><head><title>Statistics Report for HAProxy", "tomcat{0}": rb"<h3>Apache Tomcat/[\d.]+[^<]*</h3></body></html>\s*$",
+    "haproxy": rb"\r\n\r\n(?:[0-9a-fA-F]+\r\n)?<!DOCTYPE[^>]*>\s*<html><head><title>Statistics Report for HAProxy(?: on [^<]{1,80})?</title>", "tomcat{0}": rb"<h3>Apache Tomcat/[\d.]+[^<]*</h3></body></html>\s*$",
     "etcd": rb'\r\n\r\n\{"etcdserver":', "prometheus-node-exporter": rb"Content-Type: text/plain.*\r\n\r\n(?:[0-9a-fA-F]+\r\n)?# HELP ",
 }
 
@@ -135,7 +135,10 @@ def package(version):
 def spoken(answer):
     """What the server itself says: of a web page only the head, for a page can be about anything."""
     parts = [base64.b64decode(a) for a in answer.get("answers", [])]
-    return b"\n".join(p.split(b"\r\n\r\n")[0] if p.startswith(b"HTTP/") else p for p in parts)
+    web = answer.get("question", "").startswith("http") or any(re.match(rb"\s*(?:HTTP/|<)", p) for p in parts) and not any(p.startswith(b"<?xml") for p in parts)
+    if web:  # without a status line there is no head
+        parts = [re.split(rb"\r?\n\r?\n", p)[0] if p.startswith(b"HTTP/") else b"" for p in parts]
+    return b"\n".join(parts)
 
 
 def read(raw, patches):
@@ -199,7 +202,7 @@ def read(raw, patches):
             for home, source, version in dated(patches, spoken(answer)):
                 if home == system and all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source)):
                     said = dict(judge(patches, system, source, version), how="date")
-                    out[ip, answer["port"], source] = said if same[source] == 1 else cautious(said)  # two releases have this date
+                    out[ip, answer["port"], source] = said if confirmed and same[source] == 1 else dict(cautious(said), kind=said["kind"] if confirmed else "unsure")  # other releases can have this date
             line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
             if line and system:
                 for source in patches[system]:
@@ -279,7 +282,7 @@ def cautious(said):
 
 
 def stem(version):
-    """The package without the number of its update: 9.2p1-2+deb12u3 -> 9.2p1-2+deb12u, 8.9p1-3ubuntu0.6 -> 8.9p1-3ubuntu0"""
+    """The package without the number of its update: 9.2p1-2+deb12u3 -> 9.2p1-2, 8.9p1-3ubuntu0.6 -> 8.9p1-3ubuntu0"""
     return re.sub(r"\+deb\d+u\d+$|(?<=ubuntu\d)\.\d+$|(?<=ubuntu\d\d)\.\d+$", "", plain(version))
 
 
@@ -287,7 +290,7 @@ def dated(patches, text):
     """[(system, source, version)] for the dates of files (Last-Modified) that are the date of a package, newest last"""
     out, stamps = [], set()
     server = re.search(rb"\nServer: ([A-Za-z]+)", text)
-    if re.search(rb"\n(Age|Via|X-Cache|X-Varnish): ", text):
+    if re.search(rb"(?i)\n(Age|Via|X-Cache|X-Varnish): ", text):
         return out  # the file may come from another computer
     for date in set(re.findall(rb"Last-Modified: ([^\r\n]+)", text)):
         with contextlib.suppress(ValueError, TypeError):
