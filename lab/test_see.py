@@ -6,12 +6,13 @@ import base64
 import json
 import re
 import socket
+import struct
 import sys
 import threading
 from email.utils import formatdate
 
 import see
-from ask import RULE, SHARES, SLOW, TCP, needed, open_new, read_here, tcp, write_here
+from ask import PADDING, RULE, SHARES, SLOW, TCP, needed, open_new, read_here, tcp, write_here
 
 HTTP = b"HTTP/1.1 200 OK\r\n"
 UBUNTU, DEBIAN12, DEBIAN13 = (b"SSH-2.0-OpenSSH_%s\r\n" % v for v in (b"8.9p1 Ubuntu-3ubuntu0.1", b"9.2p1 Debian-2+deb12u3", b"10.0p2 Debian-7"))
@@ -26,6 +27,24 @@ def http(server, more=b""):
 def ask(patches, *answers, time=0):
     """Answers as (port, question, text)"""
     return see.read([{"ip": "a", "port": p, "kind": "tcp", "question": q, "time": time, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in answers], patches)
+
+
+
+def wishes(question):
+    """[(number, options, places of the wish for an even length)] for each question with EDNS"""
+    data, out = question[1][1], []
+    while data:
+        size = struct.unpack(">H", data[:2])[0]
+        q, data = data[2:2 + size], data[2 + size:]
+        assert q[2:4] == b"\1\0" or not q[11]  # a question, not an answer
+        if q[11]:  # has EDNS
+            options = q[12 + 15 + 11:]
+            kinds = []
+            while options:
+                kind, length = struct.unpack(">HH", options[:4])
+                kinds, options = kinds + [kind], options[4 + length:]
+            out.append((struct.unpack(">H", q[:2])[0], len(kinds), [n for n, kind in enumerate(kinds) if kind == 12]))
+    return out
 
 
 GOT = []
@@ -104,7 +123,7 @@ def marks(patches):
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": q, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in ((22, "banner", ssh[system]), *more, (port, question, *parts))]
         raw[-1].update({} if closed is None else {"closed": closed})
         said = see.read(raw, patches).get(("a", 0 if source == "openssl" else 5672 if port == 15672 else port, source))
-        return said and {"likely": len(said["likely"]), "mark": said.get("how") == "mark", "weak": "weak" in said, "open": len(said["open"])}
+        return said and {"likely": len(said["likely"]), "mark": said.get("how") == "mark", "weak": "weak" in said, "open": len(said["open"]), "group": said.get("group")}
 
     web = lambda status, server, more=b"": b"HTTP/1.1 %s x\r\nServer: %s\r\n%s\r\nbody" % (status, server, more)  # noqa: E731
     dns = lambda code: b"\0\x0c\x12\x34\x81" + bytes([code])  # noqa: E731
@@ -124,6 +143,13 @@ def marks(patches):
     icon = lambda control: group("jammy", "squid", 3128, "gopher", control, denied)  # noqa: E731
     zero = lambda alert, other=None: group("bookworm", "openssl", 25, "library zero", ready.replace(b"Ubuntu", b"Debian/GNU"), b"250 a\r\n", b"220 go\r\n", b"\x15\3\3\0\2\2" + alert,  # noqa: E731
                                             more=[(25, "ehlo", ready.replace(b"Ubuntu", b"Debian/GNU"), b"250 a\r\n", b"500 5.5.2 x\r\n")] + ([(25, "library", ready.replace(b"Ubuntu", b"Debian/GNU"), b"250 a\r\n", b"220 go\r\n", hello, b"\x15\3\3\0\2\2" + other)] if other else []))
+    local = lambda number, options=b"", size=1232, flags=b"\x85\x80", life=10800: (lambda q: struct.pack(">H", len(q)) + q)(  # noqa: E731
+        struct.pack(">H", number) + flags + bytes.fromhex("0001000100000001096c6f63616c686f73740000010001c00c00010001") + struct.pack(">IH", life, 4) + b"\x7f\0\0\1\0\0\x29" + struct.pack(">HIH", size, 0, len(options)) + options)
+    short, even = local, lambda number, **other: local(number, b"\0\x0c\1\x9a" + bytes(410), **other)  # without and with an even length, as in the real answers
+    named_ = lambda version: b"\0\x3a\x12\x34\x85\0\0\1\0\1\0\0\0\0\x07version\x04bind\0\0\x10\0\3\xc0\x0c\0\x10\0\3\0\0\0\0\0\x0f\x0eunbound " + version  # noqa: E731
+    unbound = lambda last, system="noble", version=b"1.19.2", none=short(0x1235), first=even(0x1236), now=None, named=None: group(system, "unbound", 853, "padding", b"certificate", (named or named_(now or version)) + none + first + last, more=[(853, "version", b"certificate", named_(version))])  # noqa: E731
+    packages = lambda *args: (unbound(*args) or {}).get("group")  # noqa: E731
+    noble, trixie = (sorted({*patches[r]["unbound"]["versions"], *patches[r]["unbound"].get("past", [])}) for r in ("noble", "trixie"))
     extra = lambda n: group("jammy", "bind9", 53, "any", b"\0\x7e\x12\x34\x85\0\0\1\0\4\0\0\0" + bytes([n]) + b"\x09localhost\0\0\xff\0\1", more=named)  # noqa: E731
     no, yes, unsure = b"501 Syntactically invalid EHLO argument(s)\r\n", b"250-a Hello\r\n", {"mark": False}
     is_ = lambda said, want: bool(said) and all(said[k] == v for k, v in want.items())  # noqa: E731
@@ -212,6 +238,17 @@ def marks(patches):
         "RabbitMQ after": is_(rabbit("connection", b"<%= fmt_string(connection.peer_cert_issuer) %>"), {"mark": True, "likely": 0}), "RabbitMQ with another page": is_(rabbit("overview", b"hello"), {"mark": False}),
         "Varnish before": is_(varnish(cache(b"404 x"), cache(b"404 x")), {"mark": True}), "Varnish after": is_(varnish(cache(b"404 x"), b"HTTP/1.1 400 Bad Request\r\n\r\n"), {"mark": True, "likely": 0}), "Varnish that hung up": is_(varnish(cache(b"404 x"), b""), {"mark": False}),
         "OpenSSL with a second sign": is_(zero(b"\x50"), {"mark": True}) and zero(b"\x50")["likely"] > zero(b"\x2f")["likely"], "OpenSSL with signs against each other": is_(zero(b"\x50", b"\x14"), {"likely": 0}),
+        "Unbound before": packages(even(0x1237)) == [v for v in noble if v[15:] in ("", ".1", ".2", ".3", ".4", ".5", ".6", ".7")], "Unbound after": packages(short(0x1237)) == [v for v in noble if v[15:] in (".8", ".9", ".10", ".12")],
+        "Unbound of Debian 13 before": packages(even(0x1237), "trixie", b"1.22.0") == ["1.22.0-2", "1.22.0-2+deb13u1", "1.22.0-2+deb13u2"], "Unbound of Debian 13 after": packages(short(0x1237), "trixie", b"1.22.0") == ["1.22.0-2+deb13u3"],
+        "Unbound that never does it": is_(unbound(short(0x1237), first=short(0x1236)), {"mark": False}), "a program that always does it": is_(unbound(even(0x1237), none=even(0x1235)), {"mark": False}),
+        "Unbound with half an answer": not any(unbound(x)["mark"] for x in (b"", even(0x1237)[:-9], short(0x1237)[:-2], b"x" + even(0x1237), even(0x1237) + b"x", short(0x1237) + b"x", even(0x1237)[:-1] + b"x")), "Unbound of a later version": packages(short(0x1237), "trixie", b"1.26.1") == ["1.26.1-0+deb13u1"],
+        "a filter before Unbound": not any(unbound(even(0x1237, **x), first=even(0x1236, **x), none=short(0x1235, **x))["mark"] for x in ({"size": 4096}, {"flags": b"\x81\x80"}, {"life": 300})),
+        "one answer of a filter": not any(unbound(even(0x1237, **x))["mark"] for x in ({"size": 4096}, {"flags": b"\x81\x80"}, {"life": 300})), "Unbound behind other bytes": is_(unbound(even(0x1237), named=b"\0\0" + named_(b"1.19.2")), {"mark": False}),
+        "Unbound with the version of another release": not any((unbound(even(0x1237), r, v) or unsure)["mark"] for r, v in (("noble", b"1.22.0"), ("trixie", b"1.19.2"), ("trixie", b"1.26.1"))),
+        "Unbound of a release without the fix": is_(unbound(even(0x1237), "bookworm", b"1.17.1"), {"mark": False}),
+        "Unbound in another order": is_(unbound(even(0x1236), first=even(0x1237)), {"mark": False}), "two Unbounds at one address": is_(unbound(even(0x1237), now=b"1.22.0"), {"mark": False}),
+        "the question for Unbound": wishes(PADDING) == [(0x1235, 0, []), (0x1236, 100, [99]), (0x1237, 101, [100])] and PADDING[1][0] == "tls" and PADDING in TCP[853],
+        "the question only for Unbound": [needed(853, "padding", [{"port": p, "answers": [base64.b64encode(x).decode()]}]) for p, x in ((853, b"unbound 1.19.2"), (853, b"dnsdist 1.9"), (5301, b"unbound 1.19.2"))] == [True, False, False],
         "BIND with more than asked": is_(extra(2), {"mark": True}) and not extra(0)["mark"],
         "Squid before a web server": not (icon(web(b"403", b"squid/5.7", b"X-Squid-Error: ERR_ACCESS_DENIED 0\r\n")) or {}).get("mark"),
     }

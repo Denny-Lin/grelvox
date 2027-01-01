@@ -30,7 +30,7 @@ RULES = [
     ({22, 2222}, rb"SSH-2.0-dropbear_([\w.]+)", "dropbear"),
     ({3306}, rb"5\.5\.5-([\d.]+-MariaDB-[\w.+~:]+)", "mariadb"), ({3306}, rb"\n([\d.]+-MariaDB-[\w.+~:]+)", "mariadb"),
     ({3306}, rb"\n(\d+\.\d+\.\d+(?:-[\w.+~]+)?)\0", "mysql-{0}.{1}"),
-    ({53, 5301, 5302}, rb"unbound ([\d.]+)", "unbound"), ({53, 5301, 5302}, rb"PowerDNS Authoritative Server ([\d.]+)", "pdns"),
+    ({53, 853, 5301, 5302}, rb"unbound ([\d.]+)", "unbound"), ({53, 5301, 5302}, rb"PowerDNS Authoritative Server ([\d.]+)", "pdns"),
     ({53, 5301, 5302}, rb"dnsmasq-([\d.]+)", "dnsmasq"), ({53, 5301, 5302}, rb"[\x04-\x60](9\.\d+\.\d+[\w.+~-]*)", "bind9"),
     (None, rb"(?i)X-Powered-By: PHP/([\w.+~-]+)", "php{0}.{1}"), (None, rb"Server: Apache/([\d.]+)", "apache2"), (None, rb"Server: nginx/([\d.]+)", "nginx"),
     (None, rb"Server: lighttpd/([\d.]+)", "lighttpd"), (None, rb"Apache Tomcat/([\d.]+)", "tomcat{0}"), (None, rb"Server: CUPS/([\d.]+)", "cups"),
@@ -358,6 +358,10 @@ WITHIN = rb"(?:(?!\nHTTP/1\.|(?<!\r)\n<!doctype).)*?"  # not beyond the first an
 RULED = (rb"\A(?:.{4})?(?:\x04\0\0\(.{4})?[\x1e\x20]\0\0\nUnknown filter rule: `?lab rule'?\n.\0\0\nrsync error: syntax or usage error \(code 1\) at exclude\.c\(%s\) "
          rb"\[sender=%s\]\n(?:\x04\0\0\]\x01\0\0\0)?\Z")
 REFUSED = rb"\A(?:.{4})?\x1b\0\0\x08ERROR: module is read only\n.\0\0\x08rsync error: syntax or usage error \(code 1\) at main\.c\(%s\) \[Receiver=3\.2\.7\]\n\Z"
+# The whole answer of Unbound about localhost, for other programs make theirs even too: 54 bytes without any option, or 468 with zeros
+LOCAL = rb"\x12%s\x85\x80\x00\x01\x00\x01\x00\x00\x00\x01\x09localhost\x00\x00\x01\x00\x01\xc0\x0c\x00\x01\x00\x01\x00\x00\x2a\x30\x00\x04\x7f\x00\x00\x01\x00\x00\x29\x04\xd0\x00\x00\x00\x00"
+SHORT, LONG = rb"\x00\x36" + LOCAL + rb"\x00\x00", rb"\x01\xd4" + LOCAL + rb"\x01\x9e\x00\x0c\x01\x9a\x00{410}"
+EVEN = rb"^\x00.\x124.{0,60}unbound %s" + SHORT % rb"5" + LONG % rb"6"
 MARKS = [
     ("dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", {"bookworm": ("1:2.3.19.1+dfsg1-2.1+deb12u1", "1:2.3.19.1+dfsg1-2.1+deb12u3"), "trixie": ("1:2.4.1+dfsg1-6+deb13u2", "1:2.4.1+dfsg1-6+deb13u4"),
                                                                      "jammy": ("1:2.3.16+dfsg1-3ubuntu2.6", "1:2.3.16+dfsg1-3ubuntu2.7"), "noble": ("1:2.3.21+dfsg1-2ubuntu6.1", "1:2.3.21+dfsg1-2ubuntu6.3")}, True),
@@ -372,6 +376,9 @@ MARKS = [
                                                                                "noble": ("1:9.18.39-0ubuntu0.24.04.5", "1:9.18.39-0ubuntu0.24.04.7"), "trixie": ("1:9.20.23-1~deb13u1", "1:9.20.26-1~deb13u1")}, True),
     ("bind9", "chain", 1, rb"^\n" + DNS_FINE[1:], DNS_FINE, rb"^..\x124.[\x01\x11\x81\x91]", {"jammy": ("1:9.18.39-0ubuntu0.22.04.7", "1:9.18.39-0ubuntu0.22.04.8"), "noble": ("1:9.18.39-0ubuntu0.24.04.8", "1:9.18.39-0ubuntu0.24.04.9"),
                                                                               "trixie": ("1:9.20.29-1~deb13u1", "1:9.20.30-1~deb13u1")}, True),
+    # All answers come together: the version, one without the wish, and two with it.
+    ("unbound", "padding", 1, rb"", EVEN % rb"1\.19\.2" + LONG % rb"7" + rb"$", EVEN % rb"1\.19\.2" + SHORT % rb"7" + rb"$", {"noble": ("1.19.2-1ubuntu3.7", "1.19.2-1ubuntu3.8")}, True),
+    ("unbound", "padding", 1, rb"", EVEN % rb"1\.22\.0" + LONG % rb"7" + rb"$", EVEN % rb"1\.2[26]\.\d" + SHORT % rb"7" + rb"$", {"trixie": ("1.22.0-2+deb13u2", "1.22.0-2+deb13u3")}, True),
     ("exim4", "literal", 2, rb"^\n220[^\n]*\n+501", rb"^250", rb"^501", {"bookworm": ("4.96-15+deb12u2", "4.96-15+deb12u3"), "jammy": ("4.95-4ubuntu2.2", "4.95-4ubuntu2.4")}, True),
     ("proftpd-dfsg", "quoted", 2, rb"\n200 NOOP", rb"^200 NOOP", rb"^500", {"bookworm": ("1.3.8+dfsg-4+deb12u2", "1.3.8+dfsg-4+deb12u3"), "jammy": ("1.3.7c+dfsg-1build1", "1.3.7c+dfsg-1ubuntu0.1")}, True),
     ("postfix", "chunk", 3, rb"SIZE 10240000\r.*\n503 5\.5\.1", rb"^$", rb"^503 5\.5\.1", {"trixie": ("3.10.5-1~deb13u1", "3.10.11-0+deb13u1")}, False),

@@ -187,6 +187,19 @@ ODD = [(name, [struct.pack(">H", len(q)) + q for q in both]) for name, both in {
     "chain": (AUTHORS(3) + b"".join(CHAIN[:3]), AUTHORS(4) + b"".join(CHAIN)), "labels": (SIGNED(1), SIGNED(0))}.items()]
 
 
+def padded(number, before, wish=True):
+    """Asks for the address of localhost, with empty options and then the wish for an answer of even length (RFC 7830)."""
+    options = struct.pack(">HH", 65001, 0) * before + struct.pack(">HH", 12, 0) * wish
+    q = struct.pack(">6H", number, 0x100, 1, 0, 0, 1) + b"\x09localhost\0\0\1\0\1\0" + struct.pack(">HHIH", 41, 1232, 0, len(options)) + options
+    return struct.pack(">H", len(q)) + q
+
+
+# A fixed Unbound reads only the first 100 options (CVE-2026-41292). The wish stands at place 100, then at 101. Before that
+# comes the version, in the same connection, so that most often one server answers all, and a question without the wish: some
+# programs make every answer even.
+PADDING = ("padding", ["tls", dns(b"version.bind", True) + padded(0x1235, 0, False) + padded(0x1236, 99) + padded(0x1237, 100)])
+
+
 def nrpe():
     """Asks for the version, which NRPE tells every address that may ask."""
     body = lambda crc: struct.pack(">HHIH", 2, 1, crc, 0) + b"_NRPE_CHECK".ljust(1024, b"\0") + b"\0\0"
@@ -229,7 +242,7 @@ TOMCAT = [("chunked", [line(b"GET /lab-not-there HTTP/1.1", b"Transfer-Encoding:
 VARNISH = [("two hosts", [b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\nHost: lab.invalid\r\n\r\n", b"GET /lab-not-there HTTP/1.1\r\nHost: lab.invalid\r\n\r\n"]),
            ("no host", [line(b"GET http://lab.invalid/lab-not-there HTTP/1.1"), "again", line(b"GET http:///lab-not-there HTTP/1.1")])]
 # Asked only when an earlier answer at the same port shows that the program is there. A web server before Tomcat would write these down as bad.
-ONLY = {"allowed": rb"\AHTTP/1\.1 (?:(?!\r?\n\r?\n).)*?\nServer: Apache/2\.4\.(?:2[89]|[3-9]\d|\d{3})\b", "literal": rb"Exim", "chunk": rb"Postfix", **dict.fromkeys((n for n, _ in TOMCAT), rb"(?is)\A(?!.*\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"), **dict.fromkeys((n for n, _ in VARNISH), rb"\(Varnish/|\nX-Varnish:"),
+ONLY = {"padding": rb"unbound \d", "allowed": rb"\AHTTP/1\.1 (?:(?!\r?\n\r?\n).)*?\nServer: Apache/2\.4\.(?:2[89]|[3-9]\d|\d{3})\b", "literal": rb"Exim", "chunk": rb"Postfix", **dict.fromkeys((n for n, _ in TOMCAT), rb"(?is)\A(?!.*\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"), **dict.fromkeys((n for n, _ in VARNISH), rb"\(Varnish/|\nX-Varnish:"),
         "http /js/tmpl/connection.ejs": rb"RabbitMQ", "http /js/tmpl/overview.ejs": rb"RabbitMQ"}
 MORE = {80: [ALLOWED, HEADS, *TOMCAT, *VARNISH], 8080: [ALLOWED, HEADS, *TOMCAT], 6081: VARNISH,
         3128: [("transfer", [line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: lab"), "again", line(b"GET http://lab.invalid/ HTTP/1.1", b"Transfer-Encoding: identity")]),
@@ -250,6 +263,7 @@ TCP = {
     25: [("ehlo", [None, b"EHLO lab.test\r\n", b"HELP\r\n", b"QUIT\r\n"]), ("literal", [None, b"EHLO [300.1.1.1]\r\n", b"EHLO [010.1.1.1]\r\n", b"QUIT\r\n"]), ("chunk", [None, b"EHLO lab.test\r\n", b"BDAT 0 LAST\r\n", b"BDAT 20000000 LAST\r\n"]),
          *LIBRARY(None, b"EHLO lab.test\r\n", b"STARTTLS\r\n")],
     53: [("version", [dns(b"version.bind", True)]), ("authors", [dns(b"authors.bind", True)]), ("class", [dns(b"localhost", True, b"\0\1\0\xfe")]), ("any", [dns(b"localhost", True, b"\0\xff\0\1")]), *ODD], 5301: [("version", [dns(b"version.bind", True)])], 5302: [("version", [dns(b"version.bind", True)])],
+    853: [("version", ["tls", dns(b"version.bind", True)]), PADDING],
     110: [("capa", [None, b"CAPA\r\n", b"QUIT\r\n"])], 143: [("capability", IMAP)],
     119: [("banner", [None, b"CAPABILITIES\r\n", b"QUIT\r\n"])],
     88: [("service", [service(b"LAB-NOT-THERE")]), ("error", [kerberos(b"LAB-NOT-THERE")])], 389: [("rootdse", [LDAP]), ("monitor", [MONITOR])], 445: [("ntlm", SMB), ("signing", [SIGNING]), ("comment", SMB + SHARES)],

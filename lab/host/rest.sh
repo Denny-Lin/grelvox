@@ -47,7 +47,8 @@ mkdir -p /srv/git /srv/svn; svnadmin create /srv/svn/lab 2> /dev/null; git init 
 unit git "/usr/bin/git daemon --reuseaddr --base-path=/srv/git"
 unit svn "/usr/bin/svnserve -d --foreground -r /srv/svn"
 edit /etc/default/distcc 's/^STARTDISTCC=.*/STARTDISTCC="true"/; s/^ALLOWEDNETS=.*/ALLOWEDNETS="172.30.0.0\/24"/; s/^LISTENER=.*/LISTENER=""/'
-put /etc/unbound/unbound.conf.d/lab.conf <<< $'server:\n port: 5301\n interface: 0.0.0.0\n access-control: 0.0.0.0/0 allow'
+openssl req -x509 -newkey rsa:2048 -nodes -days 3000 -subj /CN=lab.test -keyout /etc/unbound/lab.key -out /etc/unbound/lab.pem 2> /dev/null; chown unbound /etc/unbound/lab.key
+put /etc/unbound/unbound.conf.d/lab.conf <<< $'server:\n port: 5301\n interface: 0.0.0.0\n interface: 0.0.0.0@853\n tls-port: 853\n tls-service-key: /etc/unbound/lab.key\n tls-service-pem: /etc/unbound/lab.pem\n access-control: 0.0.0.0/0 allow'
 [ -d /etc/powerdns ] && printf 'local-address=0.0.0.0\nlocal-port=5302\n' > /etc/powerdns/pdns.d/lab.conf
 put /etc/dnsmasq.d/lab.conf <<< $'port=53\nbind-interfaces\nno-resolv'
 systemctl disable systemd-resolved unbound-resolvconf > /dev/null 2>&1
