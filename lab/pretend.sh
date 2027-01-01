@@ -6,7 +6,7 @@ from=$1
 say() {  # unit, name of the program, facility, text
     logger -p "$3.info" -t "$2[99]" "$4"
     group=$(systemctl show -p ControlGroup --value "$1")
-    [ -z "$group" ] || ( echo $BASHPID > "/sys/fs/cgroup$group/cgroup.procs"; echo "$4" | systemd-cat -t "${2%%/*}" )
+    [ -z "$group" ] || ( echo $BASHPID > "/sys/fs/cgroup$group/cgroup.procs"; (echo "$4"; sleep 2) | systemd-cat -t "${2%%/*}" )  # too short a life and the journal misses the unit
 }
 for i in $(seq "$3"); do
     if [ "$2" = sshd ]; then
