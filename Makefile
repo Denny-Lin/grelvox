@@ -30,6 +30,7 @@ check: grelvox tests/dump tests/questions
 	python3 tests/questions.py tests/questions
 ifdef DATA
 	python3 tests/net.py ./grelvox $(DATA)
+	python3 tests/attack.py ./grelvox $(DATA)
 endif
 ifdef ANSWERS
 	python3 tests/same.py tests/dump $(DATA) $(ANSWERS)

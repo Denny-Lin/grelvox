@@ -26,8 +26,7 @@ struct answer *read_answers_file(struct pool *pool, const char *path, size_t *n)
 		if (!ip || !kind || !question || !port || port->kind != NUMBER || port->number < 1 || port->number > 65535)
 			die("%s: entry %zu is not an answer", path, i + 1);
 		*to = (struct answer){.ip = ip, .port = (int)port->number, .udp = !strcmp(kind, "udp"), .question = question, .error = words_at(from, "error"), .closed = -1};
-		if (time && time->kind == NUMBER)
-			to->time = (int64_t)time->number;
+		to->time = time_of(time);
 		to->has_closed = closed != NULL;
 		if (closed && closed->kind == BOOLEAN)
 			to->closed = closed->number != 0;

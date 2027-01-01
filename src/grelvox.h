@@ -127,6 +127,7 @@ struct data {
 	const char *date; /* of the newest entry, or NULL */
 };
 
+int64_t time_of(const struct json *number);
 void load_data(struct data *data, const char *path);
 struct source *source_of(const struct data *data, int system, const char *name);
 const char *plain(struct pool *pool, const char *version);
@@ -239,6 +240,7 @@ struct host {
 	size_t n;
 	bool alive, single; /* single: the user named it, and not only its network */
 	bool unsure; /* only for kept answers: nobody wrote down whether everything was asked */
+	bool endless; /* more open ports than any computer has: something before it answers for all */
 	int *open; /* the open TCP ports */
 	size_t n_open, silent, untried; /* silent: ports without an answer; untried: ports that were left out after them */
 	const char *unfinished; /* NULL: everything was asked */

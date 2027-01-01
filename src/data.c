@@ -112,16 +112,16 @@ const char *upstream(struct pool *pool, const char *version)
 const char *plain(struct pool *pool, const char *version)
 {
 	struct bytes from = bytes(bare(version));
+	struct text out = {.pool = pool};
 	struct match match;
+	size_t at = 0;
 
-	while (find("[+~.](?:ds|dfsg)[\\d.]*(?=-|$)", from, 0, &match)) {
-		struct text out = {.pool = pool};
-
-		put(&out, from.p, match.from[0]);
-		put(&out, from.p + match.to[0], from.n - match.to[0]);
-		from = done(&out);
+	while (find("[+~.](?:ds|dfsg)[\\d.]*(?=-|$)", from, at, &match)) {
+		put(&out, from.p + at, match.from[0] - at);
+		at = match.to[0];
 	}
-	return from.p;
+	put(&out, from.p + at, from.n - at);
+	return done(&out).p;
 }
 
 struct bytes read_file(struct pool *pool, const char *path)
@@ -162,6 +162,12 @@ static struct version *read_versions(struct pool *pool, const struct json *from,
 	return out;
 }
 
+/* Seconds since 1970, or 0 for anything that is no usual time */
+int64_t time_of(const struct json *number)
+{
+	return number && number->kind == NUMBER && number->number > 0 && number->number < 1e11 ? (int64_t)number->number : 0;
+}
+
 /* {version: time} */
 static struct day *read_days(struct pool *pool, const struct json *from, size_t *n)
 {
@@ -173,7 +179,7 @@ static struct day *read_days(struct pool *pool, const struct json *from, size_t 
 	out = take(pool, from->n * sizeof(*out));
 	for (size_t i = 0; i < from->n; i++)
 		if (from->in[i].kind == NUMBER || from->in[i].kind == NOTHING)
-			out[(*n)++] = (struct day){from->names[i].p, from->in[i].kind == NUMBER ? (int64_t)from->in[i].number : 0};
+			out[(*n)++] = (struct day){from->names[i].p, time_of(&from->in[i])};
 	return out;
 }
 

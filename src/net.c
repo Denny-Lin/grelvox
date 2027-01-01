@@ -27,6 +27,7 @@
 #define ANSWER_LIMIT 1000000
 #define KEPT 32 /* open connections of one computer that wait for their first question */
 #define FRESH 4 /* seconds: a connection that waited longer may be closed by the other side soon */
+#define MANY 1000 /* open ports: no computer has so many, something answers for all of them */
 #define DEAD 1000 /* silent ports of a computer that never answered, after which it is left alone on every level */
 
 volatile bool stop_all;
@@ -266,7 +267,9 @@ static bool in_a_page(struct pool *pool, struct bytes got, bool only_head)
 /* What comes until the other side is quiet for a moment. Where an answer is clearly not whole, it waits longer. */
 static struct bytes listen_to(struct pool *pool, struct line *line, double seconds, bool only_head)
 {
-	struct text out = {.pool = pool};
+	struct pool mine = {0}; /* an answer that grows leaves its smaller copies behind */
+	struct text out = {.pool = &mine};
+	struct bytes whole;
 	double last = now() + seconds, end = last;
 	char piece[8192];
 	bool closed = false;
@@ -304,7 +307,9 @@ static struct bytes listen_to(struct pool *pool, struct line *line, double secon
 	if (!closed && out.n < ANSWER_LIMIT && in_a_line((struct bytes){out.p, out.n}))
 		while (out.n && out.p[out.n - 1] != '\n')
 			out.n--;
-	return done(&out);
+	whole = copy(pool, out.p, out.n);
+	drop(&mine);
+	return whole;
 }
 
 /* ---- one question ---- */
@@ -508,7 +513,7 @@ static void find_doors(struct host *host, const int *ports, size_t n, const stru
 	} waits[AT_ONCE];
 	struct pollfd polls[AT_ONCE];
 
-	while ((next < n || open) && !stop_all && !ours) {
+	while ((next < n || open) && !stop_all && !ours && *n_doors < MANY) {
 		double first = now() + 1;
 
 		while (next < n && open + (options->level < 2 ? *silent : 0) < limit && (host->alive || open + *silent < DEAD)) {
@@ -587,6 +592,7 @@ static void find_doors(struct host *host, const int *ports, size_t n, const stru
 	while (open)
 		close(polls[--open].fd);
 	host->untried = n - next;
+	host->endless = *n_doors >= MANY && host->untried;
 	if (ours)
 		host->unfinished = words(&host->pool, "this computer cannot reach it: %s", strerror(ours));
 }
@@ -599,7 +605,7 @@ static size_t ask_udp(struct host *host, const int *ports, size_t n, size_t room
 		int fd, port;
 		const char *name;
 		struct text text;
-		double end;
+		double end, last; /* the time limits: after the last piece, and for all */
 	} *all = take(&host->pool, n * sizeof(*all));
 	size_t sent = 0, left = 0;
 	double last = 0;
@@ -619,9 +625,12 @@ static size_t ask_udp(struct host *host, const int *ports, size_t n, size_t room
 		}
 		room -= !open;
 		pace(options->rate);
-		fd = begin(host->ip, ports[i], SOCK_DGRAM);
-		if (fd < 0)
+		for (double end = now() + 30; (fd = begin(host->ip, ports[i], SOCK_DGRAM)) < 0 && no_room(errno) && now() < end && !stop_all;)
+			rest(0.2);
+		if (fd < 0) {
+			left++;
 			continue;
+		}
 		if (send(fd, question.steps[0].data.p, question.steps[0].data.n, 0) < 0) {
 			close(fd);
 			continue;
@@ -631,6 +640,7 @@ static size_t ask_udp(struct host *host, const int *ports, size_t n, size_t room
 		all[sent].port = ports[i];
 		all[sent].name = question.name;
 		all[sent].text.pool = &host->pool;
+		all[sent].last = last;
 		all[sent++].end = last;
 	}
 	for (bool waiting = sent > 0; waiting && !stop_all;) {
@@ -667,8 +677,8 @@ static size_t ask_udp(struct host *host, const int *ports, size_t n, size_t room
 			put(&all[which[i]].text, piece, (size_t)got);
 			if (all[which[i]].text.n > ANSWER_LIMIT)
 				all[which[i]].end = 0;
-			else if (now() + 0.7 < all[which[i]].end)
-				all[which[i]].end = now() + 0.7;
+			else
+				all[which[i]].end = now() + 0.7 < all[which[i]].last ? now() + 0.7 : all[which[i]].last;
 		}
 	}
 	for (size_t i = 0; i < sent; i++) {
@@ -708,7 +718,7 @@ void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports
 	host->open = take(pool, r.n * sizeof(*host->open));
 	for (size_t i = 0; i < r.n; i++) {
 		host->open[host->n_open++] = r.doors[i].port;
-		for (size_t k = 0; k < r.n; k++)
+		for (size_t k = 0; same_server(r.doors[i].port) && k < r.n; k++)
 			if (same_server(r.doors[i].port) == r.doors[k].port)
 				r.doors[i].after = r.doors[k].port;
 	}
@@ -749,7 +759,9 @@ void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports
 		put_words(&why, host->unfinished);
 	else if (stop_all)
 		put_words(&why, "stopped by the user");
-	if (host->untried && !why.n)
+	if (host->endless && !why.n)
+		put_words(&why, words(pool, "it has more than %d open ports, so something before it answers for all of them, and %zu ports were not tried", MANY - 1, host->untried));
+	else if (host->untried && !why.n)
 		put_words(&why, words(pool, host->alive ? "a firewall drops the questions, so %zu of %zu ports were not tried" : "no answer at the first ports, so %zu of %zu were not tried", host->untried, n));
 	if (!host->alive && host->single && !why.n)
 		put_words(&why, "no answer");
@@ -769,6 +781,8 @@ void start_net(void)
 	if (!tls || !anonymous_tls)
 		die("TLS does not start");
 	/* The certificate is not checked: it is only read, and nothing secret is sent. */
+	SSL_CTX_clear_mode(tls, SSL_MODE_AUTO_RETRY); /* or one call could go on for ever */
+	SSL_CTX_clear_mode(anonymous_tls, SSL_MODE_AUTO_RETRY);
 	SSL_CTX_set_verify(tls, SSL_VERIFY_NONE, NULL);
 	SSL_CTX_set_verify(anonymous_tls, SSL_VERIFY_NONE, NULL);
 	SSL_CTX_set_min_proto_version(tls, TLS1_2_VERSION);

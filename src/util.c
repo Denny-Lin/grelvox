@@ -253,6 +253,8 @@ bool find(const char *pattern, struct bytes in, size_t at, struct match *match)
 	/* A server can send anything. An answer that takes this much work is no match. */
 	pcre2_set_match_limit(context, 5000000);
 	n = pcre2_match(code, (PCRE2_SPTR)(in.p ? in.p : ""), in.n, at, 0, data, context);
+	if (n == PCRE2_ERROR_JIT_STACKLIMIT) /* the quick way has little room for long texts */
+		n = pcre2_match(code, (PCRE2_SPTR)(in.p ? in.p : ""), in.n, at, PCRE2_NO_JIT, data, context);
 	if (n > 0 && match) {
 		const PCRE2_SIZE *ends = pcre2_get_ovector_pointer(data);
 

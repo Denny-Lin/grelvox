@@ -440,40 +440,74 @@ static void list_open(struct host *host)
 	}
 }
 
-static void recheck(struct work *w, const char *path)
+struct place {
+	const struct answer *answer;
+	size_t number;
+};
+
+static int by_computer(const void *a, const void *b)
+{
+	const struct place *x = a, *y = b;
+	int order = strcmp(x->answer->ip, y->answer->ip);
+
+	return order ? order : x->number < y->number ? -1 : 1;
+}
+
+static int by_number(const void *a, const void *b)
+{
+	const struct place *const *x = a, *const *y = b;
+
+	return (*x)->number < (*y)->number ? -1 : 1;
+}
+
+static void recheck_one(struct work *w, const struct place *from, size_t n)
+{
+	struct host host = {.ip = from->answer->ip, .alive = true, .unsure = true};
+	const struct json *about = NULL;
+
+	host.answers = take(&host.pool, n * sizeof(*host.answers));
+	for (size_t i = 0; i < n; i++) {
+		const struct answer *answer = from[i].answer;
+
+		if (answer->host) {
+			about = answer->host;
+			continue;
+		}
+		host.answers[host.n++] = *answer;
+		if (answer->error && !host.unfinished)
+			host.unfinished = words(&host.pool, "port %d %s", answer->port, answer->error);
+	}
+	if (about) {
+		host.alive = host.n > 0;
+		read_host(&host, about);
+	} else {
+		list_open(&host);
+	}
+	finish(w, &host, host.n ? see(&host.pool, &w->data, host.answers, host.n) : (struct verdict){.system = -1});
+	drop(&host.pool);
+}
+
+/* The computers come in the order of the file. */
+static void recheck(struct work *w, const struct answer *all, size_t n)
 {
 	struct pool pool = {0};
-	size_t n;
-	struct answer *all = read_answers_file(&pool, path, &n);
-	bool *used = take(&pool, n + 1);
+	struct place *places = take(&pool, (n + 1) * sizeof(*places));
+	const struct place **first = take(&pool, (n + 1) * sizeof(*first));
+	size_t n_first = 0;
 
-	for (size_t i = 0; i < n; i++) {
-		struct host host = {.ip = all[i].ip, .alive = true, .unsure = true};
+	for (size_t i = 0; i < n; i++)
+		places[i] = (struct place){&all[i], i};
+	qsort(places, n, sizeof(*places), by_computer);
+	for (size_t i = 0; i < n; i++)
+		if (!i || strcmp(places[i].answer->ip, places[i - 1].answer->ip))
+			first[n_first++] = &places[i];
+	qsort(first, n_first, sizeof(*first), by_number);
+	for (size_t i = 0; i < n_first && !stop_all; i++) {
+		size_t same = 1;
 
-		const struct json *about = NULL;
-
-		if (used[i])
-			continue;
-		host.answers = take(&host.pool, n * sizeof(*all));
-		for (size_t k = i; k < n; k++)
-			if (!strcmp(all[k].ip, all[i].ip)) {
-				used[k] = true;
-				if (all[k].host) {
-					about = all[k].host;
-					continue;
-				}
-				host.answers[host.n++] = all[k];
-				if (all[k].error && !host.unfinished)
-					host.unfinished = words(&host.pool, "port %d %s", all[k].port, all[k].error);
-			}
-		if (about) {
-			host.alive = host.n > 0;
-			read_host(&host, about);
-		} else {
-			list_open(&host);
-		}
-		finish(w, &host, see(&host.pool, &w->data, host.answers, host.n));
-		drop(&host.pool);
+		while (first[i] + same < places + n && !strcmp(first[i][same].answer->ip, first[i]->answer->ip))
+			same++;
+		recheck_one(w, first[i], same);
 	}
 	drop(&pool);
 }
@@ -585,6 +619,13 @@ static FILE *open_to_write(const char *path)
 	return file;
 }
 
+static bool is_same(const char *a, const char *b)
+{
+	struct stat x, y;
+
+	return a && b && strcmp(a, "-") && (!strcmp(a, b) || (!stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino));
+}
+
 static void close_written(const struct work *w, FILE *file, const char *path)
 {
 	bool failed = ferror(file) != 0;
@@ -633,6 +674,8 @@ int main(int argc, char **argv)
 	struct pool *pool = &w.targets.pool;
 	const char *data = NULL, *json = NULL, *save = NULL, *again = NULL, *ports = NULL;
 	bool update = false, dry = false, quiet = false, options_end = false, targets_named = false;
+	struct answer *answers = NULL;
+	size_t n_answers = 0;
 	int found = 0, end = 0;
 
 	signal(SIGPIPE, SIG_IGN); /* a write then fails, and OpenSSL has no flag against it */
@@ -667,9 +710,11 @@ int main(int argc, char **argv)
 #define IS(name) (!strcmp(option, name))
 		if (IS("-h") || IS("--help")) {
 			fputs(help, stdout);
+			drop(pool);
 			return 0;
 		} else if (IS("-V") || IS("--version")) {
 			puts("grelvox " VERSION);
+			drop(pool);
 			return 0;
 		} else if (IS("-p")) {
 			ports = value;
@@ -721,8 +766,10 @@ int main(int argc, char **argv)
 		if (!update_data(url && *url ? url : DATA_URL, path))
 			return 3;
 		data = path;
-		if (!targets_named && !again)
+		if (!targets_named && !again) {
+			drop(pool);
 			return 0;
+		}
 	}
 	if (!targets_named && !again) {
 		fputs(help, stderr);
@@ -730,8 +777,8 @@ int main(int argc, char **argv)
 	}
 	if (again && dry)
 		die("--recheck asks nobody, so there is nothing to show with --dry-run");
-	if (json && save && !strcmp(json, save))
-		die("-o and --save need two files");
+	if (is_same(json, save) || is_same(json, again) || is_same(save, again) || is_same(json, data) || is_same(save, data))
+		die("-o, --save, --recheck and --data need different files");
 	if (save && !strcmp(save, "-"))
 		die("--save needs a file");
 	if (targets_named && again)
@@ -745,6 +792,7 @@ int main(int argc, char **argv)
 	w.n_udp_ports = ports ? w.n_ports : n_usual_udp_ports;
 	if (dry) {
 		dry_run(&w);
+		drop(pool);
 		return 0;
 	}
 	if (!data) {
@@ -755,6 +803,8 @@ int main(int argc, char **argv)
 	load_data(&w.data, data);
 	if (!quiet)
 		warn_if_old(&w.data);
+	if (again) /* before the new files begin */
+		answers = read_answers_file(pool, again, &n_answers);
 	w.table = json && !strcmp(json, "-") ? NULL : stdout;
 	w.color = isatty(STDOUT_FILENO) && !getenv("NO_COLOR");
 	w.progress = !quiet && !again && isatty(STDERR_FILENO);
@@ -768,7 +818,7 @@ int main(int argc, char **argv)
 	if (save)
 		w.saved = open_to_write(save);
 	if (again)
-		recheck(&w, again);
+		recheck(&w, answers, n_answers);
 	else
 		scan(&w);
 	if (w.json) {

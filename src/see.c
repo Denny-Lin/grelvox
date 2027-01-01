@@ -292,7 +292,7 @@ static void read_shown(struct pool *pool, struct seen *seen)
 
 		if (rule->ports[0] ? !on_port(rule->ports, 6, port) : answer->udp)
 			continue;
-		if (find(rule->pattern, in, 0, &match)) {
+		if (find(rule->pattern, in, 0, &match) && match.to[1] - match.from[1] < 200) { /* no real version is longer */
 			const char *version = group(pool, in, &match, 1);
 
 			show(pool, seen, named(pool, rule->source, version), version);
@@ -1446,6 +1446,36 @@ static void say_shown(struct state *s, bool confirmed, const int *own, size_t n_
 	}
 }
 
+/* Whether there are two programs that have no port in common */
+static bool are_apart(struct pool *pool, const struct voice *voices, size_t n)
+{
+	struct program {
+		const char *name;
+		unsigned char *ports; /* one bit for each */
+	} *programs = take(pool, n * sizeof(*programs));
+	size_t n_programs = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		size_t k = 0;
+
+		while (k < n_programs && !same_words(programs[k].name, voices[i].program))
+			k++;
+		if (k == n_programs)
+			programs[n_programs++] = (struct program){voices[i].program, take(pool, 8192)};
+		programs[k].ports[voices[i].port / 8] |= (unsigned char)(1 << voices[i].port % 8);
+	}
+	for (size_t a = 0; a < n_programs; a++)
+		for (size_t b = 0; b < a; b++) {
+			bool common = false;
+
+			for (size_t i = 0; i < 8192 && !common; i++)
+				common = programs[a].ports[i] & programs[b].ports[i];
+			if (!common)
+				return true;
+		}
+	return false;
+}
+
 struct verdict see(struct pool *pool, const struct data *data, struct answer *answers, size_t n)
 {
 	struct state s = {.pool = pool, .data = data};
@@ -1494,17 +1524,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	if (s.v.system < 0 || !votes.n_voices[s.v.system])
 		return s.v;
 	/* Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only for its own port. */
-	whole = proof && confirmed;
-	for (size_t a = 0; a < votes.n_voices[s.v.system]; a++)
-		for (size_t b = 0; b < a; b++) {
-			const struct voice *voices = votes.voices[s.v.system];
-			bool common = false;
-
-			for (size_t x = 0; x < votes.n_voices[s.v.system]; x++)
-				for (size_t y = 0; y < votes.n_voices[s.v.system]; y++)
-					common = common || (same_words(voices[x].program, voices[a].program) && same_words(voices[y].program, voices[b].program) && voices[x].port == voices[y].port);
-			whole = whole || !common;
-		}
+	whole = (proof && confirmed) || are_apart(pool, votes.voices[s.v.system], votes.n_voices[s.v.system]);
 	list = take(pool, s.v.n * sizeof(*list));
 	for (size_t i = 0; i < s.v.n; i++) {
 		bool speaks = false;

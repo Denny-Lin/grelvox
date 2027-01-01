@@ -37,12 +37,13 @@ static const char *package_of(const struct said *said)
 	return said->about ? said->about->name : said->source;
 }
 
-static void day(char *to, size_t size, double time)
+static void day(char *to, size_t size, double time, const char *form)
 {
-	time_t seconds = (time_t)time;
+	time_t seconds = time > 0 && time < 1e11 ? (time_t)time : 0;
 	struct tm tm;
 
-	strftime(to, size, "%Y-%m-%d", gmtime_r(&seconds, &tm));
+	if (!gmtime_r(&seconds, &tm) || !strftime(to, size, form, &tm))
+		snprintf(to, size, "?");
 }
 
 static const char *link_of(const struct said *said)
@@ -50,7 +51,7 @@ static const char *link_of(const struct said *said)
 	return said->system >= 0 && !strcmp(system_kin[said->system], "debian") ? "https://security-tracker.debian.org/tracker/" : "https://ubuntu.com/security/";
 }
 
-/* A text from a server can have signs that change the screen. */
+/* A text from a server or from a file can have signs that change the screen. */
 static void print_safe(FILE *to, const char *from)
 {
 	for (; *from; from++)
@@ -132,6 +133,17 @@ static int by_place(const void *a, const void *b)
 	return x->port != y->port ? x->port - y->port : strcmp(x->source, y->source);
 }
 
+static void print_fix(FILE *to, const struct said *said, const struct fix *fix)
+{
+	fputs("              ", to);
+	print_safe(to, fix->cve);
+	fprintf(to, "%*s fixed in ", strlen(fix->cve) < 16 ? 16 - (int)strlen(fix->cve) : 0, "");
+	print_safe(to, fix->version);
+	fprintf(to, "%*s %s", strlen(fix->version) < 32 ? 32 - (int)strlen(fix->version) : 0, "", link_of(said));
+	print_safe(to, fix->cve);
+	fputc('\n', to);
+}
+
 static void print_row(FILE *to, const struct said *said, const char *ports, int word, bool color, bool verbose)
 {
 	const char *newest = NULL;
@@ -147,15 +159,25 @@ static void print_row(FILE *to, const struct said *said, const char *ports, int 
 	if (!n)
 		return;
 	fprintf(to, "  %s%-8s%s  %-11s  ", color ? colors[word] : "", big_words[word], color ? "\033[0m" : "", ports);
-	fprintf(to, "%s ", package_of(said));
+	print_safe(to, package_of(said));
+	fputc(' ', to);
 	if (*said->version)
 		print_safe(to, said->version);
 	else
 		fputs("(version not shown)", to);
-	fprintf(to, "  %zu CVE%s, update to %s%s\n", n, n > 1 ? "s" : "", newest, said->through ? " (may be a computer behind this one)" : "");
+	fprintf(to, "  %zu CVE%s, update to ", n, n > 1 ? "s" : "");
+	print_safe(to, newest);
+	fputs(said->through ? " (may be a computer behind this one)\n" : "\n", to);
 	for (size_t f = 0; verbose && f < said->about->n_fixes; f++)
 		if (word_of(said, f) == word)
-			fprintf(to, "              %-16s fixed in %-32s %s%s\n", said->about->fixes[f].cve, said->about->fixes[f].version, link_of(said), said->about->fixes[f].cve);
+print_fix(to, said, &said->about->fixes[f]);
+}
+
+static void print_reason(FILE *to, const struct host *host, bool color)
+{
+	fputs(color ? "  \033[1;35mNOT FINISHED\033[0m  " : "  NOT FINISHED  ", to);
+	print_safe(to, host->unfinished);
+	fputc('\n', to);
 }
 
 void print_result(FILE *to, const struct result *result, bool color, bool verbose)
@@ -176,7 +198,9 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	for (size_t i = 0; i < v->n; i++)
 		said[i] = &v->said[i];
 	qsort(said, v->n, sizeof(*said), by_place);
-	fprintf(to, "\n%s%s%s", color ? "\033[1m" : "", host->ip, color ? "\033[0m" : "");
+	fputs(color ? "\n\033[1m" : "\n", to);
+	print_safe(to, host->ip);
+	fputs(color ? "\033[0m" : "", to);
 	if (host->name && strcmp(host->name, host->ip)) {
 		fputs(" (", to);
 		print_safe(to, host->name);
@@ -184,17 +208,17 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	}
 	if (!host->alive) {
 		if (host->unfinished && !starts_with(host->unfinished, "no answer"))
-			fprintf(to, "\n  %sNOT FINISHED%s  %s\n", color ? "\033[1;35m" : "", color ? "\033[0m" : "", host->unfinished);
+			fputs("\n", to), print_reason(to, host, color);
 		else
-			fprintf(to, "  %s\n", host->unfinished ? host->unfinished : "no answer");
+			fputs("  ", to), print_safe(to, host->unfinished ? host->unfinished : "no answer"), fputc('\n', to);
 		free(said);
 		return;
 	}
 	fprintf(to, "  %s", v->system >= 0 ? system_name[v->system] : "system not known");
 	if (v->has_span) {
-		day(from, sizeof(from), v->from);
+		day(from, sizeof(from), v->from, "%Y-%m-%d");
 		if (v->to < INFINITY)
-			day(end, sizeof(end), v->to);
+			day(end, sizeof(end), v->to, "%Y-%m-%d");
 		if (v->to < INFINITY && v->to < (double)time(NULL))
 			fprintf(to, ", probably last updated between %s and %s", from, end);
 		else
@@ -242,7 +266,9 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 			char port[16];
 
 			port_name(port, sizeof(port), said[i]);
-			fprintf(to, "%s%s %s ", n++ ? ", " : "  Not judged: ", port, said[i]->source);
+			fprintf(to, "%s%s ", n++ ? ", " : "  Not judged: ", port);
+			print_safe(to, said[i]->source);
+			fputc(' ', to);
 			print_safe(to, said[i]->version);
 			if (i + 1 == v->n)
 				fputc('\n', to);
@@ -265,7 +291,7 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	if (host->unsure)
 		fputs("  This file does not say whether everything was asked\n", to);
 	if (host->unfinished)
-		fprintf(to, "  %sNOT FINISHED%s  %s\n", color ? "\033[1;35m" : "", color ? "\033[0m" : "", host->unfinished);
+		print_reason(to, host, color);
 	free(said);
 }
 
@@ -286,11 +312,9 @@ void print_totals(FILE *to, const struct totals *t)
 
 static void write_time(FILE *to, double seconds)
 {
-	time_t whole = (time_t)seconds;
-	struct tm tm;
 	char out[32];
 
-	strftime(out, sizeof(out), "%Y-%m-%dT%H:%M:%SZ", gmtime_r(&whole, &tm));
+	day(out, sizeof(out), seconds, "%Y-%m-%dT%H:%M:%SZ");
 	fprintf(to, "\"%s\"", out);
 }
 
@@ -323,6 +347,7 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 {
 	const struct host *host = result->host;
 	const struct verdict *v = &result->verdict;
+	struct pool *pool = &result->host->pool;
 	size_t n = 0;
 
 	for (size_t i = 0; i < v->n; i++) {
@@ -334,7 +359,9 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 
 			if (word < 0)
 				continue;
-			fprintf(to, "%s{\"id\": \"%s/%d/%s/%s/%s\", \"host\": ", (*findings)++ ? ",\n" : "\n", host->ip, said->port, said->port ? said->udp ? "udp" : "tcp" : "-", package_of(said), fix->cve);
+			fputs((*findings)++ ? ",\n{\"id\": " : "\n{\"id\": ", to);
+			write_words(to, words(pool, "%s/%d/%s/%s/%s", host->ip, said->port, said->port ? said->udp ? "udp" : "tcp" : "-", package_of(said), fix->cve));
+			fputs(", \"host\": ", to);
 			write_words(to, host->ip);
 			fputs(", ", to);
 			write_place(to, said);
@@ -342,7 +369,9 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 			write_words(to, fix->cve);
 			fprintf(to, ", \"certainty\": \"%s\", \"probably_fixed\": %s, \"fixed_in\": ", small_words[word], word == W_FIXED ? "true" : "false");
 			write_words(to, fix->version);
-			fprintf(to, ", \"link\": \"%s%s\"}", link_of(said), fix->cve);
+			fputs(", \"link\": ", to);
+			write_words(to, words(pool, "%s%s", link_of(said), fix->cve));
+			fputs("}", to);
 		}
 	}
 	fprintf(hosts, "%s{\"host\": ", number ? ",\n" : "\n");
