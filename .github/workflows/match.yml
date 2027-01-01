@@ -1,0 +1,40 @@
+# Runs the matching of cvENGINE on saved answers of earlier runs. Nothing is scanned.
+name: Match
+on:
+  workflow_dispatch:
+  push:
+    branches: [match]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  match:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Get saved answers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p saved && cd saved
+          for run in 53058245843 53064748313; do gh run download $run -R "$GITHUB_REPOSITORY" -D $run || echo "MISSING $run"; done
+          gh run download 53062387159 -R "$GITHUB_REPOSITORY" -n patches -D first-patches || echo "MISSING patches"
+          ls *
+      - name: Match
+        run: |
+          git clone -q --filter=blob:none https://github.com/hevnsnt/CVEngine product && git -C product checkout -q 48bd51db688b87f06340b570b640affca2d9991e
+          mkdir out
+          for work in saved/5*/answers-*; do
+            patches=$(ls saved/$(basename $(dirname $work))/patches/patches.json 2> /dev/null || ls saved/first-patches/patches.json)
+            case $work in *exam*) patches=saved/first-patches/patches.json;; esac
+            env -i PATH="$PATH" python3 -I lab/cvengine.py product/web $patches $work > out/$(basename $work).json && echo "$work $(wc -c < out/$(basename $work).json)"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: cvengine
+          path: out

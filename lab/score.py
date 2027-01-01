@@ -101,6 +101,10 @@ def answers(work, patches):
         kinds = {"distro-open": "open", "distro-deferred": "open", "distro-fixed": "fixed", "distro-not-affected": "fixed"}
         for one in json.load(open(path)):
             out[scanner][names[one["ip"]], one["port"]] = {t["cve"]: kinds.get(t["status"], "maybe") for t in one["tags"].values() if t.get("cve")}
+    path = os.path.join(work, "cvengine.json")  # only its reading of packages, see cvengine.py
+    if os.path.exists(path):
+        for one in json.load(open(path)):
+            out["cvengine"][names[one["ip"]], one["port"]] = one["cves"]
     path = os.path.join(work, "babylon.json")
     if os.path.exists(path):
         report = json.load(open(path))
@@ -143,7 +147,7 @@ def main():
                     right = see.plain(said["version"]) == real if kind in ("exact", "unlisted") else within(version, *said["limits"]) if kind == "release" else see.upstream(version) in map(see.upstream, said["group"]) if said.get("how") == "line" else see.starts(see.upstream(version), see.upstream(said["version"] + "-0"))
                     right = right and said["system"] in (CODENAMES[host[:3]], None)
                     if said.get("how") == "key exchange":
-                        right = right and see.plain(version) in map(see.plain, said["group"])
+                        right = right and any(not older(version, v) for v in said["group"]) and any(not older(v, version) for v in said["group"] if "-" in v)
                     kind += " (%s)" % said["how"] if "how" in said else ""
                     kind += "" if right else " WRONG"
                 kinds[protocol, re.sub(r"[\d.]+$", "N", source) if source not in ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0") else source][kind] += 1
