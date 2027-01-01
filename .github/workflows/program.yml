@@ -1,0 +1,142 @@
+# Builds the program on each system that it is made for, tests it, and lets it look at the computers of the lab.
+# A failure only shows in the run and sends no mail.
+name: Program
+
+on:
+  push:
+    paths: ["src/**", "tests/**", Makefile, .github/workflows/program.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: program-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Patch data and answers of the last complete run of the lab
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for run in $(gh run list -w lab.yml -b main -s completed -L 10 --json databaseId -q '.[].databaseId'); do
+            gh run download $run -n patches -D data && echo "data of run $run" && break
+          done
+          mkdir -p all && gh run download $run -p 'answers-*' -D all
+          for d in all/answers-*; do cp $d/raw.json data/$(basename $d).json; done
+          rm -f data/ragnar-*; gzip data/patches.json; ls -la data
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: data
+          path: data
+
+  build:
+    needs: data
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "ubuntu:24.04", "debian:12", "debian:13"]
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: data
+          path: data
+      - name: Build and test
+        run: |
+          apt-get -qq update && apt-get -qq -y install --no-install-recommends gcc make pkg-config libpcre2-dev libssl-dev libcurl4-openssl-dev zlib1g-dev python3 > /dev/null
+          gunzip -k data/patches.json.gz
+          make -j4 CFLAGS="-O2 -g -Werror" grelvox tests/dump tests/questions && ldd grelvox | wc -l && ls -la grelvox
+          make check CFLAGS="-O2 -g -Werror" DATA=data/patches.json ANSWERS="$(echo data/answers-*.json)"
+      - name: The same with checks of every memory access
+        if: always()
+        run: |
+          make clean && make -j4 SAFE=1 grelvox tests/dump tests/questions
+          make check SAFE=1 DATA=data/patches.json ANSWERS="$(echo data/answers-*.json)"
+
+  scan:
+    needs: data
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [web, more, rest, exam, exam-more, second, second-more, second-rest, third, third-more, third-rest, fourth, fourth-more, fourth-rest, fifth, fifth-more, fifth-rest, sixth, sixth-more, sixth-rest, seventh, seventh-more, seventh-rest, eighth, eighth-more, eighth-rest, edge-rest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: data
+          path: data
+      - &build
+        name: Build
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq -y install libpcre2-dev libssl-dev libcurl4-openssl-dev zlib1g-dev > /dev/null
+          make -j4 SAFE=1 grelvox tests/dump
+      - name: Start the computers
+        run: |
+          bash lab/hosts.sh ${{ matrix.role }}
+          cut -d' ' -f1 work/hosts > work/ips
+      - name: The program looks at them
+        if: always()
+        run: |
+          flush() { for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done; }
+          gunzip -k data/patches.json.gz
+          for level in 1 2; do
+            to=work/level$level; mkdir -p $to
+            for try in "" -lab; do
+              flush; sleep 20  # OpenSSH counts visits
+              ports=(); [ -z "$try" ] || ports=(-p "$(cat lab/ports),$(cat lab/ports-udp)")
+              code=0; time ./grelvox --data data/patches.json.gz --level $level --save $to/raw$try.json -o $to/result$try.json "${ports[@]}" -iL work/ips > $to/text$try.txt || code=$?
+              echo "level $level$try ends with $code"; tail -1 $to/text$try.txt
+            done
+            python3 tests/truth.py data/patches.json level$level work || echo "WRONG or missing results on level $level"
+            python3 tests/same.py tests/dump data/patches.json $to/raw.json $to/raw-lab.json || echo "WRONG: differs from the lab on level $level"
+          done
+          cat work/level1/text.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: program-${{ matrix.role }}
+          path: work
+
+  guards:
+    needs: data
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [u22-now, d13-now, d12m-now, d13m-now]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - *checkout
+      - *download
+      - *build
+      - name: Computers with guards in front
+        run: |
+          bash lab/hosts.sh ${{ matrix.image }}
+          bash tests/guards.sh ${{ matrix.image }} data/patches.json.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: guards-${{ matrix.image }}
+          path: work/guards-*

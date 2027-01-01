@@ -1,0 +1,350 @@
+/* What people read, and the JSON file for other programs (docs/output.md) */
+#include "grelvox.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+enum word { W_CERTAIN, W_LIKELY, W_INFERRED, W_MAYBE, W_FIXED, WORDS_N };
+
+static const char *const big_words[] = {"CERTAIN", "LIKELY", "INFERRED", "MAYBE", ""};
+static const char *const small_words[] = {"certain", "likely", "inferred", "maybe", "maybe"};
+static const char *const colors[] = {"\033[1;31m", "\033[31m", "\033[33m", "\033[2m", ""};
+
+/* How sure it is that this fix is missing. -1: it is not missing. */
+static int word_of(const struct said *said, size_t fix)
+{
+	switch (said->level[fix]) {
+	case CERTAIN:
+		return W_CERTAIN;
+	case LIKELY:
+		return W_LIKELY;
+	case MAYBE:
+		return said->guess[fix] == GUESS_MISSING ? W_INFERRED : said->guess[fix] == GUESS_FIXED ? W_FIXED : W_MAYBE;
+	}
+	return -1;
+}
+
+static bool is_judged(const struct said *said)
+{
+	return said->about && !said->unknown;
+}
+
+static const char *package_of(const struct said *said)
+{
+	return said->about ? said->about->name : said->source;
+}
+
+static void day(char *to, size_t size, double time)
+{
+	time_t seconds = (time_t)time;
+	struct tm tm;
+
+	strftime(to, size, "%Y-%m-%d", gmtime_r(&seconds, &tm));
+}
+
+static const char *link_of(const struct said *said)
+{
+	return said->system >= 0 && !strcmp(system_kin[said->system], "debian") ? "https://security-tracker.debian.org/tracker/" : "https://ubuntu.com/security/";
+}
+
+/* A text from a server can have signs that change the screen. */
+static void print_safe(FILE *to, const char *from)
+{
+	for (; *from; from++)
+		fputc((unsigned char)*from < 32 || (unsigned char)*from > 126 ? '?' : *from, to);
+}
+
+static void port_name(char *to, size_t size, const struct said *said)
+{
+	if (said->port)
+		snprintf(to, size, "%d/%s", said->port, said->udp ? "udp" : "tcp");
+	else
+		snprintf(to, size, "-");
+}
+
+/* The same package behind two ports: a web server with and without TLS, for example */
+static bool is_twin(const struct said *a, const struct said *b)
+{
+	return a->about && a->about == b->about && a->port && b->port && a->through == b->through && !strcmp(a->version, b->version) && !memcmp(a->level, b->level, a->about->n_fixes)
+		&& !memcmp(a->guess, b->guess, a->about->n_fixes);
+}
+
+/* Each missing fix of a package counts once for each computer, with the surest word. */
+void count_result(const struct result *result, struct totals *totals)
+{
+	const struct verdict *v = &result->verdict;
+
+	totals->hosts++;
+	totals->alive += result->host->alive;
+	totals->unfinished += result->host->unfinished != NULL;
+	totals->unknown += result->host->alive && v->system < 0;
+	for (size_t i = 0; i < v->n; i++) {
+		const struct source *about = v->said[i].about;
+		bool again = false;
+
+		for (size_t k = 0; k < i; k++)
+			again = again || v->said[k].about == about;
+		for (size_t f = 0; about && !again && f < about->n_fixes; f++) {
+			int word = -1;
+
+			for (size_t k = i; k < v->n; k++) {
+				int other = v->said[k].about == about ? word_of(&v->said[k], f) : -1;
+
+				if (other >= 0 && (word < 0 || other < word))
+					word = other;
+			}
+			totals->certain += word == W_CERTAIN;
+			totals->likely += word == W_LIKELY;
+			totals->inferred += word == W_INFERRED;
+			totals->maybe += word == W_MAYBE;
+			totals->fixed += word == W_FIXED;
+		}
+	}
+}
+
+static int by_place(const void *a, const void *b)
+{
+	const struct said *x = *(const struct said *const *)a, *y = *(const struct said *const *)b;
+
+	return x->port != y->port ? x->port - y->port : strcmp(x->source, y->source);
+}
+
+static void print_row(FILE *to, const struct said *said, const char *ports, int word, bool color, bool verbose)
+{
+	const char *newest = NULL;
+	size_t n = 0;
+
+	for (size_t f = 0; f < said->about->n_fixes; f++)
+		if (word_of(said, f) == word) {
+			const char *version = said->about->fixes[f].version;
+
+			newest = !newest || older(newest, version) ? version : newest;
+			n++;
+		}
+	if (!n)
+		return;
+	fprintf(to, "  %s%-8s%s  %-11s  ", color ? colors[word] : "", big_words[word], color ? "\033[0m" : "", ports);
+	fprintf(to, "%s ", package_of(said));
+	if (*said->version)
+		print_safe(to, said->version);
+	else
+		fputs("(version not shown)", to);
+	fprintf(to, "  %zu CVE%s, update to %s%s\n", n, n > 1 ? "s" : "", newest, said->through ? " (may be a computer behind this one)" : "");
+	for (size_t f = 0; verbose && f < said->about->n_fixes; f++)
+		if (word_of(said, f) == word)
+			fprintf(to, "              %-16s fixed in %-32s %s%s\n", said->about->fixes[f].cve, said->about->fixes[f].version, link_of(said), said->about->fixes[f].cve);
+}
+
+void print_result(FILE *to, const struct result *result, bool color, bool verbose)
+{
+	const struct host *host = result->host;
+	const struct verdict *v = &result->verdict;
+	const struct said **said = calloc(v->n + 1, sizeof(*said));
+	size_t maybe = 0, places = 0, fixed = 0;
+	char from[16], end[16];
+	bool any = false;
+
+	if (!said)
+		die("out of memory");
+	if (!host->alive && !verbose) {
+		free(said);
+		return;
+	}
+	for (size_t i = 0; i < v->n; i++)
+		said[i] = &v->said[i];
+	qsort(said, v->n, sizeof(*said), by_place);
+	fprintf(to, "\n%s%s%s", color ? "\033[1m" : "", host->ip, color ? "\033[0m" : "");
+	if (host->name && strcmp(host->name, host->ip)) {
+		fputs(" (", to);
+		print_safe(to, host->name);
+		fputc(')', to);
+	}
+	if (!host->alive) {
+		fputs("  no answer\n", to);
+		free(said);
+		return;
+	}
+	fprintf(to, "  %s", v->system >= 0 ? system_name[v->system] : "system not known");
+	if (v->has_span) {
+		day(from, sizeof(from), v->from);
+		if (v->to < INFINITY)
+			day(end, sizeof(end), v->to);
+		if (v->to < INFINITY && v->to < (double)time(NULL))
+			fprintf(to, ", probably last updated between %s and %s", from, end);
+		else
+			fprintf(to, ", probably updated after %s", from);
+	} else if (v->mixed) {
+		fputs(", its programs are from different times", to);
+	}
+	fputc('\n', to);
+	for (int word = 0; word < WORDS_N; word++)
+		for (size_t i = 0; i < v->n; i++) {
+			size_t n = 0, used;
+			char ports[128];
+			bool again = false;
+
+			for (size_t k = 0; k < i; k++)
+				again = again || is_twin(said[k], said[i]);
+			if (again)
+				continue;
+			for (size_t f = 0; said[i]->about && f < said[i]->about->n_fixes; f++)
+				n += word_of(said[i], f) == word;
+			port_name(ports, sizeof(ports), said[i]);
+			for (size_t k = i + 1; k < v->n; k++)
+				if (is_twin(said[i], said[k]) && (used = strlen(ports)) < sizeof(ports) - 16) {
+					ports[used] = ',';
+					port_name(ports + used + 1, sizeof(ports) - used - 1, said[k]);
+				}
+			any = any || n;
+			if (word == W_FIXED) {
+				fixed += n;
+			} else if (word == W_MAYBE && !verbose) {
+				maybe += n;
+				places += n > 0;
+			} else if (n) {
+				print_row(to, said[i], ports, word, color, verbose);
+			}
+		}
+	if (maybe)
+		fprintf(to, "  %sMAYBE%s     %zu more CVEs in %zu program%s that do not show enough (-v lists them)\n", color ? colors[W_MAYBE] : "", color ? "\033[0m" : "", maybe, places, places > 1 ? "s" : "");
+	if (fixed && verbose)
+		fprintf(to, "  %zu more CVEs are probably fixed, if it was updated as a whole\n", fixed);
+	if (!any)
+		fputs(v->system >= 0 ? "  No missing update found in what could be judged\n" : "  Nothing could be judged: only Ubuntu 22.04 and 24.04, Debian 12 and 13 are known\n", to);
+	for (size_t i = 0, n = 0; verbose && i < v->n; i++)
+		if (!is_judged(said[i]) && *said[i]->source != '?') {
+			char port[16];
+
+			port_name(port, sizeof(port), said[i]);
+			fprintf(to, "%s%s %s ", n++ ? ", " : "  Not judged: ", port, said[i]->source);
+			print_safe(to, said[i]->version);
+			if (i + 1 == v->n)
+				fputc('\n', to);
+		} else if (n && i + 1 == v->n) {
+			fputc('\n', to);
+		}
+	if (host->unfinished)
+		fprintf(to, "  %sNOT FINISHED%s  %s\n", color ? "\033[1;35m" : "", color ? "\033[0m" : "", host->unfinished);
+	free(said);
+}
+
+void print_totals(FILE *to, const struct totals *t)
+{
+	fprintf(to, "\n%zu certain, %zu likely, %zu inferred, %zu maybe", t->certain, t->likely, t->inferred, t->maybe);
+	fprintf(to, " on %zu computer%s", t->alive, t->alive == 1 ? "" : "s");
+	if (t->hosts > t->alive)
+		fprintf(to, " (%zu gave no answer)", t->hosts - t->alive);
+	if (t->unknown)
+		fprintf(to, ", %zu with an unknown system", t->unknown);
+	if (t->unfinished)
+		fprintf(to, ", %zu NOT FINISHED", t->unfinished);
+	fputc('\n', to);
+}
+
+/* ---- JSON ---- */
+
+static void write_time(FILE *to, double seconds)
+{
+	time_t whole = (time_t)seconds;
+	struct tm tm;
+	char out[32];
+
+	strftime(out, sizeof(out), "%Y-%m-%dT%H:%M:%SZ", gmtime_r(&whole, &tm));
+	fprintf(to, "\"%s\"", out);
+}
+
+void write_json_start(FILE *to, const char *data_date, int level)
+{
+	fputs("{\n\"format\": 1,\n\"program\": \"grelvox " VERSION "\",\n\"started\": ", to);
+	write_time(to, (double)time(NULL));
+	fputs(",\n\"data_date\": ", to);
+	write_words(to, data_date);
+	if (level)
+		fprintf(to, ",\n\"level\": %d", level);
+	else
+		fputs(",\n\"level\": null", to);
+	fputs(",\n\"findings\": [", to);
+}
+
+static void write_place(FILE *to, const struct said *said)
+{
+	if (said->port)
+		fprintf(to, "\"port\": %d, \"protocol\": \"%s\"", said->port, said->udp ? "udp" : "tcp");
+	else
+		fputs("\"port\": null, \"protocol\": null", to);
+	fputs(", \"source_package\": ", to);
+	write_words(to, package_of(said));
+	fputs(", \"version\": ", to);
+	write_words(to, *said->version ? said->version : NULL);
+}
+
+void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings, size_t number)
+{
+	const struct host *host = result->host;
+	const struct verdict *v = &result->verdict;
+	size_t n = 0;
+
+	for (size_t i = 0; i < v->n; i++) {
+		const struct said *said = &v->said[i];
+
+		for (size_t f = 0; said->about && f < said->about->n_fixes; f++) {
+			const struct fix *fix = &said->about->fixes[f];
+			int word = word_of(said, f);
+
+			if (word < 0)
+				continue;
+			fprintf(to, "%s{\"id\": \"%s/%d/%s/%s/%s\", \"host\": ", (*findings)++ ? ",\n" : "\n", host->ip, said->port, said->port ? said->udp ? "udp" : "tcp" : "-", package_of(said), fix->cve);
+			write_words(to, host->ip);
+			fputs(", ", to);
+			write_place(to, said);
+			fputs(", \"cve\": ", to);
+			write_words(to, fix->cve);
+			fprintf(to, ", \"certainty\": \"%s\", \"probably_fixed\": %s, \"fixed_in\": ", small_words[word], word == W_FIXED ? "true" : "false");
+			write_words(to, fix->version);
+			fprintf(to, ", \"link\": \"%s%s\"}", link_of(said), fix->cve);
+		}
+	}
+	fprintf(hosts, "%s{\"host\": ", number ? ",\n" : "\n");
+	write_words(hosts, host->ip);
+	fputs(", \"name\": ", hosts);
+	write_words(hosts, host->name && strcmp(host->name, host->ip) ? host->name : NULL);
+	fprintf(hosts, ", \"answered\": %s, \"system\": ", host->alive ? "true" : "false");
+	write_words(hosts, v->system >= 0 ? system_name[v->system] : NULL);
+	fputs(", \"updated_after\": ", hosts);
+	if (v->has_span)
+		write_time(hosts, v->from);
+	else
+		fputs("null", hosts);
+	fputs(", \"updated_before\": ", hosts);
+	if (v->has_span && v->to < INFINITY)
+		write_time(hosts, v->to);
+	else
+		fputs("null", hosts);
+	fprintf(hosts, ", \"finished\": %s, \"not_finished_because\": ", host->unfinished ? "false" : "true");
+	write_words(hosts, host->unfinished);
+	fputs(", \"services\": [", hosts);
+	for (size_t i = 0; i < v->n; i++) {
+		const struct said *said = &v->said[i];
+
+		if (*said->source == '?')
+			continue;
+		fputs(n++ ? ", {" : "{", hosts);
+		write_place(hosts, said);
+		fprintf(hosts, ", \"judged\": %s, \"maybe_behind\": %s}", is_judged(said) ? "true" : "false", said->through ? "true" : "false");
+	}
+	fputs("]}", hosts);
+}
+
+void write_json_end(FILE *to, FILE *hosts, bool complete)
+{
+	char piece[8192];
+	size_t n;
+
+	fputs("\n],\n\"hosts\": [", to);
+	rewind(hosts);
+	while ((n = fread(piece, 1, sizeof(piece), hosts)) > 0)
+		fwrite(piece, 1, n, to);
+	fprintf(to, "\n],\n\"complete\": %s\n}\n", complete ? "true" : "false");
+}

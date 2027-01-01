@@ -8,7 +8,8 @@ Standard input has the package lists of the lab (folder truth); only their sourc
                      "past": [versions that this release had], "dates": {date: version}, "built": {build id: version},
                      "made": {version: when it was made}, "times": {version: when people could get it},
                      "secure": {version: when it came as a security update, None if never; others count from "times"},
-                     "pro": {CVE: version that only Ubuntu Pro gets}}}}
+                     "pro": {CVE: version that only Ubuntu Pro gets}}},
+ "about": {"date": the day of the download}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
@@ -333,6 +334,7 @@ def main():
                 print(system, source, len(found), "versions in the changelog")
     out["postgres lines"] = postgres_lines()
     print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
+    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")}
     with open(sys.argv[1], "w") as file:
         json.dump(out, file, default=sorted)
     print({c: (len(s), sum(len(a["fixed"]) for a in s.values())) for c, s in out.items() if c in ("jammy", "noble", "bookworm", "trixie")})

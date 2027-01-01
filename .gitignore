@@ -1,2 +1,6 @@
 __pycache__/
 work/
+*.o
+/grelvox
+/tests/dump
+/tests/questions

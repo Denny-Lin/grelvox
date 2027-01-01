@@ -1,0 +1,691 @@
+/* Options, targets and the order of work */
+#include "grelvox.h"
+
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <netdb.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define DATA_URL "https://github.com/Denny-Lin/grelvox/releases/download/data/patches.json.gz"
+#define WORKERS 32 /* computers at the same time */
+
+static const char help[] =
+	"grelvox " VERSION " - sees from the network which security updates are missing\n"
+	"\n"
+	"  grelvox [options] TARGET...\n"
+	"\n"
+	"TARGET is an address, a network (192.0.2.0/24), a range (192.0.2.10-20) or a name.\n"
+	"Use it only on computers that you own or are allowed to test.\n"
+	"\n"
+	"Targets\n"
+	"  -p PORTS             22,80 or 1-1000 or - for all (default: ports of common services)\n"
+	"  -iL FILE             read targets from a file (- is the standard input)\n"
+	"  --exclude LIST       never touch these addresses or networks\n"
+	"  --excludefile FILE   the same, from a file\n"
+	"Questions\n"
+	"  --level 1|2          1: only what usual guards do not count (default)\n"
+	"                       2: also what can be written down as an attempt or end in a block\n"
+	"  --rate N             new connections in a second, of all together (default 200)\n"
+	"  --timeout SECONDS    until a port without an answer counts as silent (default 2.5)\n"
+	"  --dry-run            only show what would be asked\n"
+	"Results\n"
+	"  -v                   list each CVE, and what is only possible\n"
+	"  -q                   no progress and no hints\n"
+	"  -o FILE              also write everything as JSON (- is the standard output)\n"
+	"  --exit-code N        end with N if an update is certainly or likely missing\n"
+	"Data\n"
+	"  --update             get the newest patch data\n"
+	"  --data FILE          use this patch data\n"
+	"  --save FILE          keep the raw answers\n"
+	"  --recheck FILE       judge kept answers again, without asking anybody\n"
+	"Other\n"
+	"  -h, -V               this help, the version\n"
+	"\n"
+	"Ends with 0 when done, 2 for a wrong use, 3 if a computer was not finished.\n";
+
+struct network {
+	int family, bits;
+	unsigned char address[16];
+};
+
+struct targets {
+	struct pool pool;
+	struct {
+		const char *ip, *name;
+	} *in;
+	size_t n, room;
+	struct network *not;
+	size_t n_not;
+};
+
+/* ---- targets ---- */
+
+static bool inside(const struct network *network, const char *ip)
+{
+	unsigned char address[16];
+
+	if (inet_pton(network->family, ip, address) != 1)
+		return false;
+	for (int i = 0; i < network->bits; i++)
+		if ((address[i / 8] ^ network->address[i / 8]) >> (7 - i % 8) & 1)
+			return false;
+	return true;
+}
+
+static bool read_network(const char *from, struct network *out)
+{
+	char address[64];
+	const char *slash = strchr(from, '/');
+	size_t n = slash ? (size_t)(slash - from) : strlen(from);
+	char *end = NULL;
+	long bits;
+
+	if (n >= sizeof(address))
+		return false;
+	memcpy(address, from, n);
+	address[n] = 0;
+	out->family = strchr(address, ':') ? AF_INET6 : AF_INET;
+	if (inet_pton(out->family, address, out->address) != 1)
+		return false;
+	out->bits = out->family == AF_INET ? 32 : 128;
+	if (slash) {
+		bits = strtol(slash + 1, &end, 10);
+		if (!isdigit((unsigned char)slash[1]) || *end || bits > out->bits)
+			return false;
+		out->bits = (int)bits;
+	}
+	return true;
+}
+
+static void add_target(struct targets *t, const char *ip, const char *name)
+{
+	if (t->n == t->room) {
+		size_t room = t->room ? t->room * 2 : 64;
+
+		t->in = more(&t->pool, t->in, t->n * sizeof(*t->in), room * sizeof(*t->in));
+		t->room = room;
+	}
+	t->in[t->n].ip = ip;
+	t->in[t->n++].name = name;
+}
+
+static void add_range(struct targets *t, uint32_t first, uint32_t last)
+{
+	for (uint32_t i = first;; i++) {
+		add_target(t, words(&t->pool, "%u.%u.%u.%u", i >> 24, i >> 16 & 255, i >> 8 & 255, i & 255), NULL);
+		if (i == last)
+			break;
+	}
+}
+
+static void read_target(struct targets *t, const char *from)
+{
+	struct network network;
+	unsigned a, b, c, d, e;
+	char end;
+
+	from = copy(&t->pool, from, strlen(from)).p;
+	if (read_network(from, &network)) {
+		if (network.family == AF_INET && strchr(from, '/')) {
+			uint32_t first = (uint32_t)network.address[0] << 24 | (uint32_t)network.address[1] << 16 | (uint32_t)network.address[2] << 8 | network.address[3];
+			uint32_t size = network.bits ? (uint32_t)((uint64_t)1 << (32 - network.bits)) : 0;
+
+			if (network.bits < 16)
+				die("%s is too big. Look at it in parts of at most /16.", from);
+			first &= ~(size - 1);
+			if (network.bits < 31) /* the first and the last are no computers */
+				add_range(t, first + 1, first + size - 2);
+			else
+				add_range(t, first, first + size - 1);
+		} else if (strchr(from, '/') && network.bits < 128) {
+			die("%s: networks are only possible with IPv4", from);
+		} else {
+			char ip[INET6_ADDRSTRLEN];
+
+			inet_ntop(network.family, network.address, ip, sizeof(ip));
+			add_target(t, words(&t->pool, "%s", ip), NULL);
+		}
+		return;
+	}
+	if (sscanf(from, "%3u.%3u.%3u.%3u-%3u%c", &a, &b, &c, &d, &e, &end) == 5 && a < 256 && b < 256 && c < 256 && d <= e && e < 256) {
+		add_range(t, a << 24 | b << 16 | c << 8 | d, a << 24 | b << 16 | c << 8 | e);
+		return;
+	}
+	if (strspn(from, "0123456789./-") == strlen(from) || *from == '-')
+		die("%s is no address, network or range", from);
+	{
+		struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *found;
+		char ip[NI_MAXHOST];
+		int error = getaddrinfo(from, NULL, &hints, &found);
+
+		if (error)
+			die("%s: %s", from, gai_strerror(error));
+		if (getnameinfo(found->ai_addr, found->ai_addrlen, ip, sizeof(ip), NULL, 0, NI_NUMERICHOST))
+			die("%s: no address", from);
+		freeaddrinfo(found);
+		add_target(t, words(&t->pool, "%s", ip), from);
+	}
+}
+
+static void add_not(struct targets *t, const char *from)
+{
+	struct network one;
+
+	if (!read_network(from, &one))
+		die("--exclude: %s is no address or network", from);
+	t->not = more(&t->pool, t->not, t->n_not * sizeof(one), (t->n_not + 1) * sizeof(one));
+	t->not[t->n_not++] = one;
+}
+
+/* Calls "what" for each word of a file; # begins a remark */
+static void read_words_of(struct targets *t, const char *path, void (*what)(struct targets *, const char *))
+{
+	FILE *file = strcmp(path, "-") ? fopen(path, "r") : stdin;
+	char line[1024];
+
+	if (!file)
+		die("%s: %s", path, strerror(errno));
+	while (fgets(line, sizeof(line), file)) {
+		if (!strchr(line, '\n') && !feof(file))
+			die("%s: a line is too long", path);
+		line[strcspn(line, "#")] = 0;
+		for (char *at = line, *word; (word = strtok_r(at, " ,\t\r\n", &at));)
+			what(t, word);
+	}
+	if (file != stdin)
+		fclose(file);
+}
+
+static void split(struct targets *t, const char *list, void (*what)(struct targets *, const char *))
+{
+	char *at = copy(&t->pool, list, strlen(list)).p, *word;
+
+	while ((word = strtok_r(at, ", ", &at)))
+		what(t, word);
+}
+
+static int by_ip(const void *a, const void *b)
+{
+	return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Takes out what must not be touched and what stands there twice */
+static void tidy(struct targets *t)
+{
+	const char **all = take(&t->pool, (t->n + 1) * sizeof(*all));
+	bool *twice = take(&t->pool, t->n + 1);
+	size_t kept = 0;
+
+	for (size_t i = 0; i < t->n; i++)
+		all[i] = t->in[i].ip;
+	qsort(all, t->n, sizeof(*all), by_ip);
+	for (size_t i = 0; i < t->n; i++) {
+		const char **place = bsearch(&t->in[i].ip, all, t->n, sizeof(*all), by_ip);
+		bool skip;
+
+		while (place > all && !strcmp(place[-1], *place))
+			place--;
+		skip = twice[place - all];
+		twice[place - all] = true;
+		for (size_t k = 0; k < t->n_not; k++)
+			skip = skip || inside(&t->not[k], t->in[i].ip);
+		if (!skip)
+			t->in[kept++] = t->in[i];
+	}
+	t->n = kept;
+}
+
+static int *read_ports(struct pool *pool, const char *from, size_t *n)
+{
+	bool *wanted = take(pool, 65536);
+	int *out;
+
+	if (!strcmp(from, "-"))
+		from = "1-65535";
+	for (const char *at = from; *at;) {
+		char *end;
+		long first = strtol(at, &end, 10), last = first;
+
+		if (!isdigit((unsigned char)*at))
+			die("-p: %s is no list of ports", from);
+		if (*end == '-') {
+			if (!isdigit((unsigned char)end[1]))
+				die("-p: %s is no list of ports", from);
+			last = strtol(end + 1, &end, 10);
+		}
+		if (first < 1 || last > 65535 || last < first || (*end && *end != ',') || (*end == ',' && !end[1]))
+			die("-p: %s is no list of ports", from);
+		for (; first <= last; first++)
+			wanted[first] = true;
+		at = end + (*end == ',');
+	}
+	*n = 0;
+	out = take(pool, 65536 * sizeof(*out));
+	for (size_t i = 0; i < n_usual_ports; i++) /* the common ones first */
+		if (wanted[usual_ports[i]]) {
+			out[(*n)++] = usual_ports[i];
+			wanted[usual_ports[i]] = false;
+		}
+	for (int i = 1; i < 65536; i++)
+		if (wanted[i])
+			out[(*n)++] = i;
+	if (!*n)
+		die("-p: no port");
+	return out;
+}
+
+/* ---- work ---- */
+
+struct work {
+	struct data data;
+	struct targets targets;
+	struct options options;
+	const int *ports, *udp_ports;
+	size_t n_ports, n_udp_ports;
+	size_t next, finished, findings, written;
+	FILE *json, *json_hosts, *saved, *table;
+	bool color, verbose, progress, first_saved;
+	struct totals totals;
+	pthread_mutex_t lock;
+};
+
+static void finish(struct work *w, struct host *host, struct verdict verdict)
+{
+	struct result result = {host, verdict};
+
+	pthread_mutex_lock(&w->lock);
+	w->finished++;
+	count_result(&result, &w->totals);
+	if (w->progress)
+		fputs("\r\033[K", stderr);
+	if (w->table) {
+		print_result(w->table, &result, w->color, w->verbose);
+		fflush(w->table);
+	}
+	if (w->json)
+		write_json_result(w->json, w->json_hosts, &result, &w->findings, w->written++);
+	for (size_t i = 0; w->saved && i < host->n; i++) {
+		write_answer(w->saved, &host->answers[i], !w->first_saved);
+		w->first_saved = true;
+	}
+	if (w->progress && w->finished < w->targets.n)
+		fprintf(stderr, "%zu of %zu computers done", w->finished, w->targets.n);
+	pthread_mutex_unlock(&w->lock);
+}
+
+static void *work_on(void *from)
+{
+	struct work *w = from;
+
+	for (;;) {
+		struct host host = {0};
+		struct verdict verdict = {.system = -1};
+		size_t i;
+
+		pthread_mutex_lock(&w->lock);
+		i = w->next++;
+		pthread_mutex_unlock(&w->lock);
+		if (i >= w->targets.n)
+			return NULL;
+		host.ip = w->targets.in[i].ip;
+		host.name = w->targets.in[i].name;
+		if (stop_all)
+			host.unfinished = "stopped by the user";
+		else
+			look_at(&host, w->ports, w->n_ports, w->udp_ports, w->n_udp_ports, &w->options);
+		if (host.n)
+			verdict = see(&host.pool, &w->data, host.answers, host.n);
+		finish(w, &host, verdict);
+		drop(&host.pool);
+	}
+}
+
+static void on_signal(int number)
+{
+	(void)number;
+	stop_all = true;
+	signal(SIGINT, SIG_DFL); /* a second one ends at once */
+}
+
+static void scan(struct work *w)
+{
+	pthread_t threads[WORKERS];
+	struct rlimit files;
+	size_t n = 0;
+
+	if (!getrlimit(RLIMIT_NOFILE, &files) && files.rlim_cur < 8192) {
+		files.rlim_cur = files.rlim_max < 8192 ? files.rlim_max : 8192;
+		setrlimit(RLIMIT_NOFILE, &files); /* where this is not allowed, connections wait */
+	}
+	start_net();
+	signal(SIGINT, on_signal);
+	for (; n < WORKERS && n < w->targets.n; n++)
+		if (pthread_create(&threads[n], NULL, work_on, w))
+			break;
+	if (!n)
+		work_on(w);
+	while (n)
+		pthread_join(threads[--n], NULL);
+}
+
+static void recheck(struct work *w, const char *path)
+{
+	struct pool pool = {0};
+	size_t n;
+	struct answer *all = read_answers_file(&pool, path, &n);
+	bool *used = take(&pool, n + 1);
+
+	for (size_t i = 0; i < n; i++) {
+		struct host host = {.ip = all[i].ip, .alive = true, .looked = true};
+
+		if (used[i])
+			continue;
+		host.answers = take(&host.pool, n * sizeof(*all));
+		for (size_t k = i; k < n; k++)
+			if (!strcmp(all[k].ip, all[i].ip)) {
+				used[k] = true;
+				host.answers[host.n++] = all[k];
+				if (all[k].error && !host.unfinished)
+					host.unfinished = words(&host.pool, "port %d stopped answering", all[k].port);
+			}
+		finish(w, &host, see(&host.pool, &w->data, host.answers, host.n));
+		drop(&host.pool);
+	}
+	drop(&pool);
+}
+
+static void print_bytes(struct bytes data)
+{
+	for (size_t i = 0; i < data.n && i < 60; i++)
+		if (isprint((unsigned char)data.p[i]) && data.p[i] != '\\')
+			putchar(data.p[i]);
+		else
+			printf("\\x%02x", (unsigned char)data.p[i]);
+	if (data.n > 60)
+		printf("... (%zu bytes)", data.n);
+}
+
+static void dry_run(const struct work *w)
+{
+	struct pool pool = {0};
+
+	printf("%zu computer%s, at each of them %zu TCP ports. Where a port is open:\n", w->targets.n, w->targets.n == 1 ? "" : "s", w->n_ports);
+	for (size_t i = 0; i < w->n_ports + w->n_udp_ports; i++) {
+		bool udp = i >= w->n_ports;
+		int port = udp ? w->udp_ports[i - w->n_ports] : w->ports[i];
+		struct questions all;
+		struct question one;
+
+		if (udp) {
+			if (!question_for_udp(&pool, port, &one))
+				continue;
+			all = (struct questions){&one, 1};
+		} else {
+			all = questions_for(&pool, w->targets.in[0].ip, port);
+		}
+		for (size_t q = 0; q < all.n; q++) {
+			if (w->options.level < 2 && is_careful(port, all.in[q].name))
+				continue;
+			printf("%d/%s  %s\n", port, udp ? "udp" : "tcp", all.in[q].name);
+			for (size_t k = 0; w->verbose && k < all.in[q].n; k++) {
+				static const char *const kinds[] = {"send ", "wait", "connect again", "start TLS", "start TLS", "send what fits to the answer"};
+
+				printf("    %s", kinds[all.in[q].steps[k].kind]);
+				if (all.in[q].steps[k].kind == SEND)
+					print_bytes(all.in[q].steps[k].data);
+				putchar('\n');
+			}
+		}
+		if (!udp && w->n_ports > 1000 && i > 100) { /* -p - */
+			printf("... and so on: other ports only get a connection that waits for a greeting\n");
+			break;
+		}
+	}
+	drop(&pool);
+}
+
+/* ---- start ---- */
+
+static char *usual_path(struct pool *pool, bool make)
+{
+	const char *base = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+	char *folder;
+
+	if (base && *base == '/')
+		folder = words(pool, "%s/grelvox", base);
+	else if (home && *home)
+		folder = words(pool, "%s/.local/share/grelvox", home);
+	else
+		die("there is no HOME, so please use --data FILE");
+	if (make)
+		for (char *p = folder + 1; p; *p = '/', p++) {
+			p = strchr(p, '/');
+			if (p)
+				*p = 0;
+			if (mkdir(folder, 0755) && errno != EEXIST)
+				die("%s: %s", folder, strerror(errno));
+			if (!p)
+				break;
+		}
+	return words(pool, "%s/patches.json.gz", folder);
+}
+
+static double read_number(const char *option, const char *from, double least, double most)
+{
+	char *end;
+	double out = strtod(from, &end);
+
+	if (end == from || *end || !(out >= least && out <= most))
+		die("%s: %s is not a number from %g to %g", option, from, least, most);
+	return out;
+}
+
+static FILE *open_to_write(const char *path)
+{
+	FILE *file = fopen(path, "w");
+
+	if (!file)
+		die("%s: %s", path, strerror(errno));
+	return file;
+}
+
+static void close_written(FILE *file, const char *path)
+{
+	if (ferror(file) || (file == stdout ? fflush(file) : fclose(file)))
+		die("%s: %s", path, strerror(errno));
+}
+
+/* What people are used to from other scanners */
+static const char *known_elsewhere(const char *option)
+{
+	static const struct {
+		const char *start, *says;
+	} known[] = {
+		{"-sV", "it always looks at the versions, so leave -sV out"}, {"-A", "it always looks at the versions and the system, so leave -A out"}, {"-Pn", "it never needs a ping, so leave -Pn out"},
+		{"-sn", "it has no mode that only looks who is there"}, {"-sS", "it connects in the normal way and needs no root, so leave -sS out"}, {"-sT", "it always connects this way, so leave -sT out"},
+		{"-T", "please use --rate N"}, {"--script", "it has no scripts, all questions are built in: see --dry-run"}, {"-oX", "it writes JSON: -o FILE"}, {"-oN", "it writes JSON: -o FILE"},
+		{"-oG", "it writes JSON: -o FILE"}, {"-oA", "it writes JSON: -o FILE"}, {"-F", "only common ports are the default, so leave -F out"},
+	};
+
+	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++)
+		if (starts_with(option, known[i].start))
+			return known[i].says;
+	return NULL;
+}
+
+static void warn_if_old(const struct data *data)
+{
+	int y, m, d;
+
+	if (data->date && sscanf(data->date, "%d-%d-%d", &y, &m, &d) == 3) {
+		struct tm tm = {.tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d};
+		double days = difftime(time(NULL), timegm(&tm)) / 86400;
+
+		if (days > 7)
+			fprintf(stderr, "grelvox: the patch data is %.0f days old. Newer repairs are not in it: grelvox --update\n", days);
+	}
+}
+
+int main(int argc, char **argv)
+{
+	struct work w = {.options = {.level = 1, .rate = 200, .timeout = 2.5}, .lock = PTHREAD_MUTEX_INITIALIZER};
+	struct pool *pool = &w.targets.pool;
+	const char *data = NULL, *json = NULL, *save = NULL, *again = NULL, *ports = NULL;
+	bool update = false, dry = false, quiet = false, options_end = false, targets_named = false;
+	int found = 0, end = 0;
+
+	for (int i = 1; i < argc; i++) {
+		const char *option = argv[i], *value = NULL;
+		static const char *const with_value[] = {"-p", "-iL", "--exclude", "--excludefile", "--level", "--rate", "--timeout", "-o", "--output", "--exit-code", "--data", "--save", "--recheck"};
+		char *equal = NULL;
+
+		if (options_end || *option != '-' || !option[1]) {
+			read_target(&w.targets, option);
+			targets_named = true;
+			continue;
+		}
+		if (!strcmp(option, "--")) {
+			options_end = true;
+			continue;
+		}
+		if (starts_with(option, "--") && (equal = strchr(option, '='))) { /* --rate=100 */
+			value = equal + 1;
+			option = copy(pool, option, (size_t)(equal - option)).p;
+		}
+		for (size_t k = 0; !value && k < sizeof(with_value) / sizeof(*with_value); k++)
+			if (!strcmp(option, with_value[k])) {
+				if (i + 1 >= argc)
+					die("%s needs a value", option);
+				value = argv[++i];
+			}
+		if (!strncmp(option, "-p", 2) && option[2] && option[1] != '-') { /* -p22,80 */
+			value = option + 2;
+			option = "-p";
+		}
+#define IS(name) (!strcmp(option, name))
+		if (IS("-h") || IS("--help")) {
+			fputs(help, stdout);
+			return 0;
+		} else if (IS("-V") || IS("--version")) {
+			puts("grelvox " VERSION);
+			return 0;
+		} else if (IS("-p")) {
+			ports = value;
+		} else if (IS("-iL")) {
+			read_words_of(&w.targets, value, read_target);
+			targets_named = true;
+		} else if (IS("--exclude") && value) {
+			split(&w.targets, value, add_not);
+		} else if (IS("--excludefile") && value) {
+			read_words_of(&w.targets, value, add_not);
+		} else if (IS("--level") && value) {
+			w.options.level = (int)read_number(option, value, 1, 2);
+		} else if (IS("--rate") && value) {
+			w.options.rate = read_number(option, value, 0.01, 100000);
+		} else if (IS("--timeout") && value) {
+			w.options.timeout = read_number(option, value, 0.1, 60);
+		} else if ((IS("-o") || IS("--output")) && value) {
+			json = value;
+		} else if (IS("--exit-code") && value) {
+			found = (int)read_number(option, value, 0, 255);
+		} else if (IS("--data") && value) {
+			data = value;
+		} else if (IS("--save") && value) {
+			save = value;
+		} else if (IS("--recheck") && value) {
+			again = value;
+		} else if (IS("--update") && !equal) {
+			update = true;
+		} else if (IS("--dry-run") && !equal) {
+			dry = true;
+		} else if (IS("-v") || IS("--verbose")) {
+			w.verbose = true;
+		} else if (IS("-q") || IS("--quiet")) {
+			quiet = true;
+		} else {
+			const char *says = known_elsewhere(option);
+
+			die("%s: %s", option, says ? says : "unknown option, see grelvox -h");
+		}
+	}
+	if (update) {
+		char *path = data ? copy(pool, data, strlen(data)).p : usual_path(pool, true);
+		const char *url = getenv("GRELVOX_DATA_URL");
+
+		if (!quiet)
+			fprintf(stderr, "Getting the patch data...\n");
+		if (!update_data(url && *url ? url : DATA_URL, path))
+			return 3;
+		data = path;
+		if (!targets_named && !again)
+			return 0;
+	}
+	if (!targets_named && !again) {
+		fputs(help, stderr);
+		return 2;
+	}
+	if (targets_named && again)
+		die("--recheck asks nobody, so it takes no targets");
+	tidy(&w.targets);
+	if (!w.targets.n && !again)
+		die("no target is left");
+	w.ports = ports ? read_ports(pool, ports, &w.n_ports) : usual_ports;
+	w.udp_ports = ports ? w.ports : usual_udp_ports;
+	w.n_ports = ports ? w.n_ports : n_usual_ports;
+	w.n_udp_ports = ports ? w.n_ports : n_usual_udp_ports;
+	if (dry) {
+		dry_run(&w);
+		return 0;
+	}
+	if (!data) {
+		data = usual_path(pool, false);
+		if (access(data, R_OK))
+			die("there is no patch data yet. Get it with: grelvox --update");
+	}
+	load_data(&w.data, data);
+	if (!quiet)
+		warn_if_old(&w.data);
+	w.table = json && !strcmp(json, "-") ? NULL : stdout;
+	w.color = isatty(STDOUT_FILENO) && !getenv("NO_COLOR");
+	w.progress = !quiet && !again && isatty(STDERR_FILENO);
+	if (json) {
+		w.json = strcmp(json, "-") ? open_to_write(json) : stdout;
+		w.json_hosts = tmpfile();
+		if (!w.json_hosts)
+			die("cannot make a temporary file: %s", strerror(errno));
+		write_json_start(w.json, w.data.date, again ? 0 : w.options.level);
+	}
+	if (save)
+		w.saved = open_to_write(save);
+	if (again)
+		recheck(&w, again);
+	else
+		scan(&w);
+	if (w.json) {
+		write_json_end(w.json, w.json_hosts, !stop_all);
+		close_written(w.json, json);
+	}
+	if (w.saved) {
+		fputs(w.first_saved ? "\n]\n" : "[]\n", w.saved);
+		close_written(w.saved, save);
+	}
+	if (w.table) {
+		print_totals(w.table, &w.totals);
+		close_written(stdout, "standard output");
+	}
+	end = w.totals.unfinished ? 3 : 0;
+	if (found && w.totals.certain + w.totals.likely)
+		end = found;
+	drop(&w.data.pool);
+	drop(pool);
+	return end;
+}

@@ -1,0 +1,58 @@
+"""Compares what the program says with the packages that are really installed on the computers of the lab.
+
+  python3 tests/truth.py PATCHES LEVEL WORK...
+
+LEVEL is the folder below each WORK with the results. Ends with 1 if an update counts as certainly or likely missing
+that is not missing.
+"""
+import collections
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+import score  # noqa: E402
+import see  # noqa: E402
+
+patches = json.load(open(sys.argv[1]))
+total = collections.Counter()
+for work in sys.argv[3:]:
+    names = dict(line.split()[:2] for line in open(os.path.join(work, "hosts")))
+    here = os.path.join(work, sys.argv[2])
+    truth = score.truths(work, patches)
+    for name, label in (("result.json", "usual ports"), ("result-lab.json", "all ports of the lab")):
+        path = os.path.join(here, name)
+        if not os.path.exists(path):
+            print("MISSING", path)
+            total["no file"] += 1
+            continue
+        result = json.load(open(path))
+        count = total if name == "result-lab.json" else collections.Counter()
+        said = collections.defaultdict(dict)
+        for one in result["findings"]:
+            host = names[one["host"]]
+            system = score.CODENAMES.get(host[:3])
+            rows = [x.split() for x in open(os.path.join(work, "truth", host))]
+            installed = {x[1]: x[2] for x in rows if len(x) == 3}
+            about = patches.get(system, {}).get(one["source_package"])
+            version = installed.get(one["source_package"])
+            missing = bool(about and version and see.misses(about, one["cve"], version))
+            word = "fixed" if one["probably_fixed"] else one["certainty"]
+            said[host, one["port"], one["source_package"]][one["cve"]] = word
+            if word in ("certain", "likely", "inferred") and not missing or word == "fixed" and missing:
+                total["wrong " + word] += 1
+                if total["wrong " + word] < 15:
+                    print("WRONG", label, host, one["port"], one["source_package"], version, one["cve"], word)
+        for (host, port), sources in truth.items():
+            for source, (_, missing, _, _) in sources.items():
+                mine = said.get((host, port, source), {})
+                count["missing"] += len(missing)
+                count.update(mine.get(c, "not named") for c in missing)
+        unfinished = [names[h["host"]] + ": " + h["not_finished_because"] for h in result["hosts"] if not h["finished"]]
+        silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]]
+        print(os.path.basename(work), label, dict(count) if count is not total else "", "unfinished:", unfinished, "no answer:", silent)
+print(sys.argv[2], dict(total))
+if total["missing"]:
+    sure = total["certain"] + total["likely"]
+    print("%s: sure %.1f %%, with inferred %.1f %%" % (sys.argv[2], 100 * sure / total["missing"], 100 * (sure + total["inferred"]) / total["missing"]))
+sys.exit(bool(total["wrong certain"] + total["wrong likely"] + total["no file"]))

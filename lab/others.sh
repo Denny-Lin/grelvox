@@ -1,6 +1,6 @@
 #!/bin/bash
 # Asks all questions of ask.py to a computer that CrowdSec and sshguard watch, once and then 12 more times,
-# and shows whom they would block. Usage: others.sh IMAGE IP
+# and shows whom they would block. Usage: others.sh IMAGE IP (ASK=command: this asks instead of ask.py)
 cd "$(dirname "$0")/.."
 image=$1 ip=$2 name=$1-others
 docker build -q -t "lab-$name" - > /dev/null <<END || exit 0
@@ -18,9 +18,10 @@ state() {
     echo "  sshguard:"; docker exec "$name" journalctl -q --no-pager -o cat -u sshguard 2>&1 | grep -E 'Attack|Block' | sort | uniq -c | tail -8 | cut -c1-160 | sed 's/^/    /'
 }
 echo "$ip $name" > "work/one-$name"
-python3 lab/ask.py "work/one-$name" lab/ports lab/ports-udp --slow > /dev/null; sleep 15
+ask() { ${ASK:-python3 lab/ask.py "work/one-$name" lab/ports lab/ports-udp --slow} > /dev/null; }
+ask; sleep 15
 state "all questions once"
-for _ in $(seq 12); do python3 lab/ask.py "work/one-$name" lab/ports lab/ports-udp --slow > /dev/null; done; sleep 15
+for _ in $(seq 12); do ask; done; sleep 15
 state "all questions 13 times without a pause"
 # Both must react to made-up failed logins, also of our own address, or the silence above means nothing.
 for from in 203.0.113.7 172.30.0.1; do
