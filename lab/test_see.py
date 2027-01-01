@@ -48,7 +48,7 @@ def main():
     hidden = [  # answers by port, port and source of a program that hides its version, and whether the system is known
         ({22: UBUNTU, 873: b"@RSYNCD: 31.0\n"}, 873, "rsync", True), ({873: b"@RSYNCD: 31.0\n"}, 873, "rsync", False),
         ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 873: b"@RSYNCD: 31.0\n"}, 873, "rsync", False), ({22: UBUNTU, 445: SAMBA}, 445, "samba", True), ({445: SAMBA}, 445, "samba", False), ({22: UBUNTU, 143: b"* OK Dovecot ready.\r\n"}, 143, "dovecot", True),
-        ({22: UBUNTU, 873: b"@RSYNCD: 32.0 sha512\n"}, 873, "rsync", False),  # this release never had it: from elsewhere
+        ({22: UBUNTU, 873: b"@RSYNCD: 32.0 sha512\n"}, 873, "rsync", True),  # an update of 3.2.7 brought it to some releases
         ({22: UBUNTU, 80: http(b"nginx")}, 80, "nginx", True), ({22: UBUNTU, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "nginx", False),
     ]
     wrong = 0
