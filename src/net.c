@@ -582,7 +582,7 @@ static bool ask_door(struct round *r, size_t d, const struct answer *before, siz
 				trouble = "no longer answers";
 		}
 		if (!trouble && spoke && !overloaded && is_overloaded(&out[n - 1]))
-			trouble = "is overloaded now, or counts visits";
+			trouble = "answers 503: overloaded, out of order or a limit";
 		overloaded = overloaded || is_overloaded(&out[n - 1]);
 		spoke = spoke || !says_nothing(&all.in[i], &out[n - 1]);
 		if (trouble && !strcmp(trouble, TOO_LONG)) { /* it does want to answer */

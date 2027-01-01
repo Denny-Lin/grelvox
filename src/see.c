@@ -1285,6 +1285,7 @@ static const char *const build_sources[] = {"redis", "valkey"};
 
 /* Newer packages that the distribution builds for an older release say for which one. */
 static const char *const backports[SYSTEMS] = {"~bpo22.04", "~bpo24.04", "~bpo12+", "~bpo13+"};
+static const char *const repairs[SYSTEMS] = {".22.04", ".24.04", "deb12u", "deb13u"}; /* in the versions of repairs */
 
 static int which_release(struct state *s, struct votes *votes)
 {
@@ -1323,8 +1324,9 @@ static int which_release(struct state *s, struct votes *votes)
 			for (int system = 0; system < SYSTEMS; system++) {
 				vote_for_version(s, votes, seen, source, version, system, source_of(s->data, system, source));
 				vote_for_version(s, votes, seen, source, version, system, source_of(s->data, system, longer));
-				if (strstr(version, backports[system])) {
-					vote(votes, system, seen->answer->port == 22 && same_words(source, "openssh") ? 10000 : 100);
+				/* Only the computer itself: a single program can be left from before an upgrade. */
+				if (strstr(version, backports[system]) && seen->answer->port == 22 && same_words(source, "openssh") && !has(OTHERS, seen->text)) {
+					vote(votes, system, 10000);
 					votes->proof[system] = true;
 				}
 			}
@@ -1356,6 +1358,7 @@ static bool confirm(struct state *s, const struct votes *votes)
 {
 	bool fitting[3] = {false}, other[3] = {false};
 	int system = s->v.system;
+	bool elsewhere = false; /* an SSH server names another release */
 
 	if (system < 0)
 		return false;
@@ -1376,6 +1379,12 @@ static bool confirm(struct state *s, const struct votes *votes)
 			fits = strstr(mine, backports[system]) != NULL;
 			for (size_t v = 0; about && v < about->n_versions; v++)
 				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
+			for (int release = 0; is_package && !fits && release < SYSTEMS; release++) {
+				about = source_of(s->data, release, "openssh");
+				for (size_t v = 0; about && v < about->n_versions; v++)
+					elsewhere = elsewhere || same_words(stem(s->pool, about->versions[v].name), form);
+			}
+			elsewhere = elsewhere || (is_package && !fits && !strstr(mine, repairs[system]) && has("~bpo\\d|[+~]deb\\d+u\\d", bytes(mine)));
 			weight = s->seen[i].answer->port == 22 ? 2 : is_package;
 			fitting[weight] = fitting[weight] || fits;
 			other[weight] = other[weight] || !fits;
@@ -1383,8 +1392,8 @@ static bool confirm(struct state *s, const struct votes *votes)
 	for (int weight = 2; weight >= 0; weight--) {
 		if (other[weight]) {
 			s->v.system = -1;
-			/* An exact package of the release can only come from another service here: this SSH server does not fit it. */
-			s->v.torn = fitting[0] || fitting[1] || fitting[2] || votes->proof[system];
+			/* An exact package of one release, and an SSH server of another */
+			s->v.torn = fitting[0] || fitting[1] || fitting[2] || (elsewhere && votes->proof[system]);
 			return false;
 		}
 		if (fitting[weight])
@@ -1405,7 +1414,6 @@ static bool is_mixed(struct state *s)
 	static const char *const other[] = {NAMED("Debian"), NAMED("Ubuntu")};
 	static const char *const tomcat[] = {TOMCAT("Debian"), TOMCAT("Ubuntu")};
 	static const char *const samba[] = {SAMBA("D\\0e\\0b\\0i\\0a\\0n"), SAMBA("U\\0b\\0u\\0n\\0t\\0u")};
-	static const char *const repairs[SYSTEMS] = {".22.04", ".24.04", "deb12u", "deb13u"}; /* in the versions of repairs */
 	bool debian = s->v.system >= 0 && same_words(system_kin[s->v.system], "debian");
 
 	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++) {

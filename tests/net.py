@@ -439,6 +439,9 @@ with open(os.path.join(FOLDER, "torn.json"), "w") as file:
 with open(os.path.join(FOLDER, "moved.json"), "w") as file:
     json.dump([kept(22, b"SSH-2.0-OpenSSH_10.0p2 Debian-7~bpo12+1\r\n")], file)
 torn, moved = run("--recheck", os.path.join(FOLDER, "torn.json")), run("--recheck", os.path.join(FOLDER, "moved.json"))
+with open(os.path.join(FOLDER, "left.json"), "w") as file:
+    json.dump([dict(a, ip="192.0.2.%d" % i) for i, more in enumerate([[kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo12+1\r\n\r\n", "http /")], [kept(22, b"SSH-2.0-OpenSSH_9.9\r\n"), kept(8080, php + b"\r\n\r\n", "http /")]], 1) for a in more], file)
+left = run("--recheck", os.path.join(FOLDER, "left.json"))
 names, older = run("--recheck", os.path.join(FOLDER, "names.json")), run("--recheck", os.path.join(FOLDER, "older.json"))
 forwarded = run("--recheck", os.path.join(FOLDER, "forwarded.json"))
 inner, two = run("--recheck", os.path.join(FOLDER, "container.json")), run("--recheck", os.path.join(FOLDER, "two.json"))
@@ -501,7 +504,7 @@ tests = {
     "half a version is none": {(f["source_package"], f["certainty"]) for f in done["halves"]["json"]["findings"] if f["port"] in HALVES and f["certainty"] in ("certain", "likely")} == set()
         and not any(s["source_package"].startswith("php") and "ubuntu" in s["version"] for s in host(done["halves"])["services"]) and all("port %d stopped in the middle" % port in why(done["halves"]) for port in HALVES),
     "a port that breaks off at once is open": host(done["resets"])["open_ports"] == [2223, *RESETS] and host(done["resets"])["unknown_ports"] == [*RESETS],
-    "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES) and "is overloaded now" in why(done["changes 9095"]),
+    "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES) and "answers 503" in why(done["changes 9095"]),
     "it waits until the greeting is whole": not OPEN[2121].get("early") and late["code"] == 3 and b"SYST" in greeted and host(done["patient"])["finished"],
     "it asks once more where nothing came": host(done["loses"])["finished"] and OPEN[4730]["visits"] == 2 and done["loses"]["code"] == 0,
     "healthy servers with odd manners are finished": host(done["healthy"])["finished"] and done["healthy"]["code"] == 0 and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"]),
@@ -517,7 +520,8 @@ tests = {
     "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "is none of Ubuntu" not in two["text"],
     "an older release with a part of a known one": host(torn)["system"] is None and host(torn)["mixed"] and "different systems" in torn["text"],
-    "a package made for an older release tells that release": host(moved)["system"] == "Debian 12" and not host(moved)["mixed"],
+    "a package made for an older release tells that release": host(moved)["system"] == "Debian 12" and not host(moved)["mixed"] and "there is no data for" in moved["text"] and "Not judged: " in moved["text"],
+    "one left package or an SSH server built at home tell no release": all(h["system"] is None and not h["mixed"] for h in left["json"]["hosts"]) and len(left["json"]["hosts"]) == 2 and "not clear" in left["text"] and "different systems" not in left["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"} == {f["cve"] for f in done["halves"]["json"]["findings"] if f["certainty"] == "certain"} != set(),

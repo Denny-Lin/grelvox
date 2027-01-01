@@ -291,8 +291,8 @@ def read(raw, patches):
             for source, version in versions:
                 version = package(version)
                 for system in SYSTEMS:
-                    if BACKPORTS[system] in version:
-                        votes[system] += 10000 if source == "openssh" and answer["port"] == 22 else 100
+                    if BACKPORTS[system] in version and source == "openssh" and answer["port"] == 22 and not re.search(OTHERS, text):
+                        votes[system] += 10000  # only the computer itself: a single program can be left from before an upgrade
                         proof.add(system)
                     sources = patches.get(system, {})
                     for name in (source, source + "-" + ".".join(version.split(".")[:2])):
