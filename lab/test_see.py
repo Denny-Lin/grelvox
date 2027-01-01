@@ -27,6 +27,7 @@ def main():
     good = [  # answers by port, port and source that must be exact
         ({22: UBUNTU}, 22, "openssh"), ({22: DEBIAN12}, 22, "openssh"), ({22: DEBIAN13}, 22, "openssh"),
         ({22: b"SSH-2.0-OpenSSH_8.9p1\r\n", 80: http(b"Apache", date)}, 80, "apache2"),
+        ({22: DEBIAN12, 80: HTTP + b"\r\n2421\r\n<!DOCTYPE HTML>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.6.12-1+deb12u1, released"}, 80, "haproxy"),
     ]
     bad = [  # answers by port, port and source that must not be exact and must have no sure CVE
         ({22: DEBIAN12, 3306: b"J\0\0\0\n5.5.5-10.11.3-MariaDB-1:10.11.3+maria~deb12\0"}, 3306, "mariadb"),
@@ -41,6 +42,9 @@ def main():
         ({22: b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n", 80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"), ({80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"),
         ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 80: http(b"Apache/2.4.62 (Amazon Linux)", b"\r\nPackages for Debian")}, 80, "apache2"),
         ({80: http(b"Apache/2.4.62 (Unix)", b"\r\nPackages for Debian")}, 80, "apache2"), ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Unix)")}, 80, "apache2"),
+        ({80: http(b"nginx", b"\r\n<p>X-Powered-By: PHP/8.1.2-1ubuntu2")}, 80, "php8.1"), ({22: DEBIAN12, 80: http(b"nginx", b"\r\n<p>HAProxy version 2.6.12-1+deb12u1")}, 80, "haproxy"),
+        ({22: UBUNTU, 80: http(b"Apache", b"\r\n" + date)}, 80, "apache2"), ({22: b"SSH-2.0-OpenSSH_9.2p1 Raspbian-2+deb12u3\r\n", 80: http(b"Apache", both)}, 80, "apache2"),
+        ({22: b"SSH-2.0-OpenSSH_10.0p2 Debian-8\r\n", 80: http(b"Apache/2.4.65 (Debian)")}, 80, "apache2"),
         ({80: http(b"Apache", date)}, 80, "apache2"), ({22: b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u5\r\n", 80: http(b"Apache/2.4.62 (Debian)", both)}, 80, "apache2"),
         ({22: b"SSH-2.0-OpenSSH_8.4p1\r\n", 80: http(b"Apache", both)}, 80, "apache2"),
         ({22: DEBIAN12, 80: http(b"Apache/2.4.57 (Debian)", b"X-Powered-By: PHP/8.2.7\r\n")}, 80, "php8.2"),

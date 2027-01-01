@@ -34,8 +34,8 @@ RULES = [
     (None, rb"Server: Icecast ([\d.]+)", "icecast2"), (None, rb"(?i)(?:Server: |Via: [\d.]+ \S+ \()squid/([\d.]+)", "squid"), (None, rb"\(Varnish/([\d.]+)\)", "varnish"),
     (None, rb"HAProxy version ([\w.+~-]+)", "haproxy"), (None, rb"tinyproxy/([\d.]+)", "tinyproxy"), (None, rb"Privoxy[ /]([\d.]+)", "privoxy"),
     (None, rb"MiniDLNA/([\d.]+)", "minidlna"), (None, rb"X-Influxdb-Version: ([\d.]+)", "influxdb"), (None, rb'"etcdserver":"([\d.]+)"', "etcd"),
-    (None, rb'node_exporter_build_info\{[^}]*revision="([\w.+~-]+)"', "prometheus-node-exporter"), ({9090}, rb'"revision":"([\w.+~]+-[\w.+~-]+)"', "prometheus"),
-    ({9090}, rb'\{"version":"([\d.]+)', "prometheus"), ({161}, rb"\x8fed\x02\0\x04.(\d+\.\d+(?:\.\d+?)*?)(?:\.pre\d)?0.\x06", "net-snmp"), ({5666}, rb"NRPE v([\d.]+)", "nagios-nrpe"),
+    (None, rb'node_exporter_build_info\{[^}]*revision="([\w.+~-]+)"', "prometheus-node-exporter"), ({9090}, rb'\r\n\r\n\{"version":"[^"]*","revision":"([\w.+~]+-[\w.+~-]+)"', "prometheus"),
+    ({9090}, rb'\r\n\r\n\{"version":"([\d.]+)', "prometheus"), ({161}, rb"\x8fed\x02\0\x04.(\d+\.\d+(?:\.\d+?)*?)(?:\.pre\d)?0.\x06", "net-snmp"), ({5666}, rb"NRPE v([\d.]+)", "nagios-nrpe"),
     ({783}, rb"SpamAssassin ([\d.]+)", "spamassassin"), ({3551}, rb"VERSION  : ([\d.]+)", "apcupsd"),
     (None, rb'node_exporter_build_info\{[^}]*version="([\w.+~-]+)"', "prometheus-node-exporter"), (None, rb"Transmission ([\d.]+)", "transmission"),
     ({21, 2121}, rb"\(vsFTPd ([\d.]+)\)", "vsftpd"), ({21, 2121}, rb"ProFTPD ([\d.]+\w*)", "proftpd-dfsg"),
@@ -69,9 +69,15 @@ HINTS = [
     (None, rb"(?i)<title>Cockpit</title>|[\"'/]cockpit/static/", "cockpit", None, None), ({6600}, rb"OK MPD", "mpd", None, None), ({6432}, rb"Mbad packet header", "pgbouncer", None, None),
 ]
 
+# A page can quote anything, so only the head of a web answer counts, except in these pages that the programs make themselves.
+PAGES = {
+    "haproxy": rb"\r\n\r\n(?:[0-9a-f]+\r\n)?<!DOCTYPE[^>]*>\s*<html><head><title>Statistics Report for HAProxy", "tomcat{0}": rb"<h3>Apache Tomcat/[\d.]+[^<]*</h3></body></html>\s*$",
+    "etcd": rb'\r\n\r\n\{"etcdserver":', "prometheus-node-exporter": rb"Content-Type: text/plain.*\r\n\r\n(?:[0-9a-f]+\r\n)?# HELP ",
+}
+
 
 # Names of systems that this data does not cover. A version alone never tells the system.
-OTHERS = rb"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\b|\.el\d|Amazon|Oracle Linux|Gentoo|Arch Linux|(?:Free|Open|Net)BSD|\((?:Unix|Win\d\d|Darwin)\)"
+OTHERS = rb"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\b|\.el\d|Amazon|Oracle Linux|Gentoo|Raspbian|Arch Linux|(?:Free|Open|Net)BSD|\((?:Unix|Win\d\d|Darwin)\)"
 NAMES = ((rb"Ubuntu", "ubuntu"), (rb"Debian", "debian"))
 
 
@@ -103,10 +109,11 @@ def plain(version):
 def shown(answer):
     """[(source, version as shown)] in one answer"""
     out, text = {}, b"\n" + b"\n".join(base64.b64decode(a) for a in answer.get("answers", []))
+    head = b"\n" + spoken(answer)
     for ports, pattern, source in RULES:
         if ports is None and answer["kind"] != "tcp" or ports is not None and answer["port"] not in ports:
             continue
-        found = re.search(pattern, text, re.S)
+        found = re.search(pattern, text if ports or source in PAGES and re.search(PAGES[source], text, re.S) else head, re.S)
         if found:
             version = found.group(1).decode("latin1")
             out.setdefault(source.format(*re.findall(r"\d+", version) + ["", ""]), version)
@@ -142,7 +149,7 @@ def read(raw, patches):
         votes, proof, words, dates = collections.Counter(), set(), set(), set()  # proof: an exact package. dates: the date of one. words: only the name of the system
         foreign = any(re.search(OTHERS, text) for _, _, text in answers)
         for answer, _, text in answers:
-            for system, source, version in dated(patches, text):
+            for system, source, version in dated(patches, spoken(answer)):
                 votes[system] += 50
                 dates.add(system)
         for answer, versions, text in answers:
@@ -169,13 +176,17 @@ def read(raw, patches):
         system = system if system in proof | dates | words else None
         # Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says:
         # Debian gives updates for two releases the same date.
-        for _, versions, _ in answers:
+        confirmed = False
+        for _, versions, text in answers:
             for source, version in versions:
-                if source == "openssh" and system:
-                    if upstream(package(version)) in {upstream(v) for v in patches[system].get("openssh", {}).get("versions", [])}:
-                        proof.update({system} & dates)
-                    elif not re.search(OTHERS, version.encode()):
+                if source == "openssh" and system and not re.search(OTHERS, text):
+                    mine, form = package(version), stem if "-" in package(version) else upstream
+                    if form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])}:
+                        confirmed = True
+                    else:
                         system = None
+        if confirmed:
+            proof.update({system} & dates)
         for answer, versions, text in answers:
             for source, version in versions:
                 said = judge(patches, None if re.search(OTHERS, text) and "-" not in version else system, source, package(version))
@@ -184,9 +195,11 @@ def read(raw, patches):
                 out[ip, answer["port"], source] = said
         for answer, versions, text in answers:
             # The date of a file names the package exactly; where the server also shows a version, both must agree.
-            for home, source, version in dated(patches, text):
+            same = collections.Counter(s for s, _ in {(s, h) for h, s, _ in dated(patches, spoken(answer))})
+            for home, source, version in dated(patches, spoken(answer)):
                 if home == system and all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source)):
-                    out[ip, answer["port"], source] = dict(judge(patches, system, source, version), how="date")
+                    said = dict(judge(patches, system, source, version), how="date")
+                    out[ip, answer["port"], source] = said if same[source] == 1 else cautious(said)  # two releases have this date
             line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
             if line and system:
                 for source in patches[system]:
@@ -203,6 +216,11 @@ def read(raw, patches):
                         if said:
                             out[ip, answer["port"], name] = said
             terrapin(patches, system, ip, answers, out)
+        if not confirmed:  # an exact package may be in a container: it says nothing about the other services
+            for (i, _, _), said in out.items():
+                if i == ip:
+                    said["maybe"] |= said["likely"]
+                    said["likely"] = set()
         if system not in proof:
             for (i, _, _), said in out.items():
                 if i == ip:
@@ -216,7 +234,7 @@ def hinted(answer, text, sources):
     """[(source, at least, below)] of a program that shows only what it is"""
     done = set()
     for ports, pattern, source, least, below in HINTS:
-        if source not in done and (answer["kind"] == "tcp" if ports is None else answer["port"] in ports) and re.search(pattern, text, re.S):
+        if source not in done and (answer["kind"] == "tcp" if ports is None else answer["port"] in ports) and re.search(pattern, text if ports or b"Server" not in pattern else spoken(answer) + b"\r", re.S):
             done.add(source)
             yield from ((name, least, below) for name in sources if name == source or source == "postgresql" and family(name) == source)
 
@@ -258,6 +276,11 @@ def cautious(said):
     said["likely"] = said["likely"] | said["open"]
     said["open"] = set()
     return said
+
+
+def stem(version):
+    """The package without the number of its update: 9.2p1-2+deb12u3 -> 9.2p1-2+deb12u, 8.9p1-3ubuntu0.6 -> 8.9p1-3ubuntu0"""
+    return re.sub(r"\+deb\d+u\d+$|(?<=ubuntu\d)\.\d+$|(?<=ubuntu\d\d)\.\d+$", "", plain(version))
 
 
 def dated(patches, text):
