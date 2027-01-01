@@ -1338,7 +1338,8 @@ static int which_release(struct state *s, struct votes *votes)
 	}
 	for (int system = 0; tie && system < SYSTEMS; system++)
 		tied += votes->of[system] == votes->of[best] && votes->proof[system];
-	s->v.torn = tied > 1; /* two releases can also share the date of a file */
+	s->v.torn = tied > 1;
+	s->v.tied = tie && votes->of[best]; /* two releases can share the date of a file */
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 
@@ -1383,11 +1384,16 @@ static bool confirm(struct state *s)
 	return false;
 }
 
-/* Whether something here comes from another release: an exact package that only that one has, or an SSH server with a
- * package that the chosen one never had. Then a part of it is a container or another computer, and nobody knows which. */
+/* Whether something here comes from another release: an exact package that only that one has, an SSH server with a
+ * package that the chosen one never had, or a program that names the other system. Then a part of it is a container or another computer, and nobody knows which. */
 static bool is_mixed(struct state *s)
 {
-	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++)
+	/* Only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)". */
+	static const char *const other[] = {"(?:\\nServer: [^\\r\\n]*|Dovecot |Postfix )\\(Debian(?:/GNU)?\\)|Exim [\\d.]+ Debian", "(?:\\nServer: [^\\r\\n]*|Dovecot |Postfix )\\(Ubuntu(?:/GNU)?\\)|Exim [\\d.]+ Ubuntu"};
+
+	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++) {
+		if (has(other[same_words(system_kin[s->v.system], "debian")], s->seen[i].head))
+			return true;
 		for (size_t k = 0; k < s->seen[i].n_shown; k++) {
 			const char *source = s->seen[i].shown[k].source, *version = package(s->pool, s->seen[i].shown[k].version), *short_form;
 			bool mine = false, theirs = false;
@@ -1408,6 +1414,7 @@ static bool is_mixed(struct state *s)
 			if (!mine && (theirs || (same_words(source, "openssh") && !has(OTHERS, s->seen[i].text))))
 				return true;
 		}
+	}
 	return false;
 }
 
@@ -1546,14 +1553,14 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	struct votes votes = {0};
 	size_t n_own, n_list = 0;
 	const int *own;
-	bool confirmed, whole, proof, apart;
+	bool confirmed, whole, proof;
 	struct said **list;
 
 	s.seen = read_answers(pool, answers, n, &s.n_seen);
 	own = direct(&s, &n_own);
 	s.v.system = which_release(&s, &votes);
 	confirmed = confirm(&s);
-	apart = is_mixed(&s);
+	s.v.apart = is_mixed(&s);
 	proof = s.v.system >= 0 && (votes.proof[s.v.system] || (confirmed && votes.dates[s.v.system]));
 	say_shown(&s, confirmed, own, n_own);
 	if (s.v.system >= 0) {
@@ -1577,7 +1584,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	for (size_t i = 0; i < s.v.n; i++) {
 		struct said *said = &s.v.said[i];
 
-		if (!confirmed || apart) /* an exact package may be in a container: it says nothing about the other services */
+		if (!confirmed || s.v.apart) /* an exact package may be in a container: it says nothing about the other services */
 			for (size_t f = 0; said->about && f < said->about->n_fixes; f++)
 				if (said->level[f] == LIKELY)
 					said->level[f] = MAYBE;
@@ -1589,7 +1596,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	if (s.v.system < 0 || !votes.n_voices[s.v.system])
 		return s.v;
 	/* Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only for its own port. */
-	whole = !apart && ((proof && confirmed) || are_apart(pool, votes.voices[s.v.system], votes.n_voices[s.v.system]));
+	whole = !s.v.apart && ((proof && confirmed) || are_apart(pool, votes.voices[s.v.system], votes.n_voices[s.v.system]));
 	list = take(pool, s.v.n * sizeof(*list));
 	for (size_t i = 0; i < s.v.n; i++) {
 		bool speaks = false;

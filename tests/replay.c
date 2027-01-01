@@ -43,9 +43,83 @@ static size_t look(struct pool *pool, const struct answer *answer, const struct 
 	return bad;
 }
 
+/* What servers say when they turn a visitor away or break off, and what only looks like it. "fault": NULL if all is well. */
+static size_t look_at_made_up(void)
+{
+	static const struct {
+		int port;
+		const char *question;
+		size_t step;
+		const char *got, *fault;
+		bool flows, spoke;
+	} tries[] = {
+#define OK "HTTP/1.1 200 OK\r\n"
+#define REFUSES "refuses at the moment"
+#define HALF "stopped in the middle of an answer"
+		{6379, "info", 0, "-ERR max number of clients reached\r\n", REFUSES, false, false},
+		{6379, "info", 0, "-DENIED Redis is running in protected mode\r\n", REFUSES, false, false},
+		{6379, "info", 0, "-NOAUTH Authentication required.\r\n", NULL, false, false},
+		{11211, "version", 0, "ERROR Too many open connections\r\n", REFUSES, false, false},
+		{11211, "version", 0, "ERROR too many connections\r\n", REFUSES, false, false},
+		{6667, NULL, 0, "ERROR :Connection refused, too many connections from your IP address!\r\n", REFUSES, false, false},
+		{6667, NULL, 0, "ERROR :Your host is trying to (re)connect too fast -- throttled\r\n", REFUSES, false, false},
+		{6667, NULL, 0, "", NULL, false, true},
+		{2121, "banner", 0, "220-hello\r\n421 all lines are busy\r\n", REFUSES, false, false},
+		{2121, "banner", 0, "220 ready\r\n", NULL, false, false},
+		{2121, "banner", 1, "", "no longer answers", false, true},
+		{80, "http /", 0, "HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n", NULL, false, false},
+		{80, "http /", 0, "HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\n", NULL, false, false},
+		{80, "http /", 0, OK "Transfer-Encoding: chunked\r\n\r\n1\r\na\r\n000;x=1\r\n\r\n", NULL, false, false},
+		{80, "http /", 0, OK "Transfer-Encoding: chunked\r\n\r\n1\r\na\r\n", HALF, false, false},
+		{80, "http /", 0, OK "Transfer-Encoding: chunked\r\n\r\n1\r\na\r\n", TOO_LONG, true, false},
+		{80, "http /", 0, OK "Content-Length: 50\r\n\r\nhello", HALF, false, false},
+		{80, "http /", 0, "HTTP/1.1 429 Too Many Requests\r\n\r\n", REFUSES, false, false},
+	};
+	struct pool pool = {0};
+	size_t bad = 0;
+
+	for (size_t t = 0; t < sizeof(tries) / sizeof(*tries); t++) {
+		struct questions questions = questions_for(&pool, "192.0.2.1", tries[t].port);
+		struct bytes got = bytes(tries[t].got);
+		const char *fault = "has no such question";
+
+		for (size_t q = 0; q < questions.n; q++)
+			if (!tries[t].question || !strcmp(questions.in[q].name, tries[t].question)) {
+				bool greets = questions.in[q].steps[tries[t].step].kind == WAIT;
+
+				fault = fault_of(tries[t].port, &questions.in[q], tries[t].step, got, got.n && is_half(&pool, got, false, greets), tries[t].flows, tries[t].spoke);
+				break;
+			}
+		if (fault != tries[t].fault && (!fault || !tries[t].fault || strcmp(fault, tries[t].fault))) {
+			printf("WRONG port %d, %.60s: %s\n", tries[t].port, tries[t].got, fault ? fault : "no fault");
+			bad++;
+		}
+	}
+	{
+		struct text page = {.pool = &pool}, flood = {.pool = &pool};
+		struct questions web = questions_for(&pool, "192.0.2.1", 80), talk = questions_for(&pool, "192.0.2.1", 21);
+
+		put_words(&page, OK "Content-Length: 1200000\r\n\r\n");
+		while (page.n < ANSWER_LIMIT)
+			put_words(&page, "a healthy page that is only long\n");
+		while (flood.n < ANSWER_LIMIT)
+			put_words(&flood, "220-again and again\r\n");
+		if (fault_of(80, &web.in[0], 0, (struct bytes){page.p, page.n}, true, false, false)) {
+			puts("WRONG a long page is a fault");
+			bad++;
+		}
+		if (!fault_of(21, &talk.in[0], 0, (struct bytes){flood.p, flood.n}, true, false, false)) {
+			puts("WRONG a greeting without an end is no fault");
+			bad++;
+		}
+	}
+	drop(&pool);
+	return bad;
+}
+
 int main(int argc, char **argv)
 {
-	size_t parts = 0, bad = 0;
+	size_t parts = 0, bad = look_at_made_up();
 
 	for (int f = 1; f < argc; f++) {
 		struct pool pool = {0};
@@ -65,5 +139,5 @@ int main(int argc, char **argv)
 		drop(&pool);
 	}
 	printf("%zu answers of healthy servers, %zu misread\n", parts, bad);
-	return bad || parts < 1000;
+	return bad || (argc > 1 && parts < 1000);
 }

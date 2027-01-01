@@ -31,12 +31,15 @@ tests/replay: tests/replay.o $(filter-out src/net.o,$(OBJECTS))
 
 check: grelvox tests/dump tests/questions tests/replay
 	python3 tests/questions.py tests/questions
+	tests/replay
 ifdef DATA
 	python3 tests/net.py ./grelvox $(DATA)
 	python3 tests/attack.py ./grelvox $(DATA)
 endif
 ifdef ANSWERS
 	python3 tests/same.py tests/dump $(DATA) $(ANSWERS)
+	python3 -I tests/mix.py tests/mixed.json $(ANSWERS)
+	python3 tests/same.py tests/dump $(DATA) tests/mixed.json
 	tests/replay $(ANSWERS)
 endif
 
@@ -52,6 +55,6 @@ tests/dump: tests/dump.o $(OBJECTS)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f grelvox tests/dump tests/questions tests/replay src/*.o tests/*.o
+	rm -f grelvox tests/dump tests/questions tests/replay tests/mixed.json src/*.o tests/*.o
 
 .PHONY: check clean install

@@ -59,6 +59,7 @@ char *group(struct pool *pool, struct bytes in, const struct match *match, int n
 
 extern const char *remove_if_dying; /* a file that is not ready yet */
 void clean(char *words); /* takes out signs that change the screen */
+size_t letter(const char *from, unsigned *code); /* the length of a whole letter of UTF-8, or 0 */
 void die(const char *format, ...) __attribute__((format(printf, 1, 2), noreturn));
 bool starts_with(const char *words, const char *begin);
 double now(void); /* seconds of a clock that nobody can set */
@@ -190,7 +191,8 @@ struct verdict {
 	int system; /* -1: not known */
 	struct said *said;
 	size_t n;
-	bool torn; /* its SSH servers belong to different systems */
+	bool torn, tied; /* its SSH servers belong to different systems; what it shows fits several */
+	bool apart; /* something in it belongs to another release, as in a container */
 	bool has_span, mixed; /* mixed: its packages are from different times */
 	double from, to; /* when the last update probably was; infinite at an open end */
 };

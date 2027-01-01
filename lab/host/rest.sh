@@ -54,7 +54,10 @@ put /etc/unbound/unbound.conf.d/lab.conf <<< $'server:\n port: 5301\n interface:
 put /etc/dnsmasq.d/lab.conf <<< $'port=53\nbind-interfaces\nno-resolv'
 systemctl disable systemd-resolved unbound-resolvconf > /dev/null 2>&1
 edit /etc/default/beanstalkd 's/^BEANSTALKD_LISTEN_ADDR=.*/BEANSTALKD_LISTEN_ADDR=0.0.0.0/'
-edit /etc/default/gearman-job-server 's/^PARAMS=.*/PARAMS="--listen=0.0.0.0"/'
+edit /etc/default/gearman-job-server 's/--listen=[^ "]*/--listen=0.0.0.0/'
+# systemd never hears that it has started, and would start it again every 90 seconds.
+mkdir -p /etc/systemd/system/gearman-job-server.service.d
+printf '[Service]\nTimeoutStartSec=infinity\n' > /etc/systemd/system/gearman-job-server.service.d/lab.conf
 systemctl disable cockpit.socket > /dev/null 2>&1; rm -f /lib/systemd/system/cockpit.socket
 unit cockpit "$(ls /usr/lib/cockpit/cockpit-ws /usr/libexec/cockpit-ws 2> /dev/null | head -1) --no-tls -p 9095"
 edit /etc/tinyproxy/tinyproxy.conf 's/^Allow .*//'

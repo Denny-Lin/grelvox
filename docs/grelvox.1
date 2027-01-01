@@ -104,9 +104,9 @@ Show a short help, or the version.
 The exact package is known, and it misses the repair.
 .TP
 .B LIKELY
-The exact package is not known, but each package that fits the answers misses the repair.
-The SSH server at port 22 decides which release the computer has. If that port leads to a container or another computer, and
-nothing else shows it, this can be wrong.
+The exact package is not known, but each package that fits the answers misses the repair. This is wrong if the service runs in
+a container with another release, or on a computer behind this one, and nothing shows it.
+The SSH server at port 22 decides which release the computer has.
 .TP
 .B INFERRED
 Other services show when the computer was last updated, and the repair came later. This is wrong if a program was installed

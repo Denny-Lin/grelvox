@@ -364,7 +364,7 @@ with concurrent.futures.ThreadPoolExecutor() as pool:
             "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "stream": ("-p", "3128", "--level", "2"), "healthy": ("-p", "6034,6667"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
             **{"changes %d" % port: ("-p", str(port)) for port in CHANGES}}
     done = {name: pool.submit(run, *options, HERE) for name, options in jobs.items()}
-    done["name"] = pool.submit(run, "-p", "9", "nowhere.invalid", HERE)
+    done["name"] = pool.submit(run, "-p", "9", "münchen.invalid", HERE)
     stopped = [pool.submit(interrupted, s) for s in (signal.SIGINT, signal.SIGTERM)]
     done, stopped = {name: one.result() for name, one in done.items()}, [one.result() for one in stopped]
 good, bad = done["good"], done["bad"]
@@ -405,6 +405,9 @@ with open(os.path.join(FOLDER, "two.json"), "w") as file:
     json.dump([kept(2222, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n"), kept(2223, ssh + b"\r\n")], file)
 with open(os.path.join(FOLDER, "forwarded.json"), "w") as file:  # Debian 12, and port 22 leads to a container of Ubuntu
     json.dump([kept(22, ssh + b"\r\n"), kept(2222, b"SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /")], file)
+with open(os.path.join(FOLDER, "name.json"), "w") as file:
+    json.dump(done["name"]["raw"], file)
+named = run("--recheck", os.path.join(FOLDER, "name.json"))
 forwarded = run("--recheck", os.path.join(FOLDER, "forwarded.json"))
 inner, two = run("--recheck", os.path.join(FOLDER, "container.json")), run("--recheck", os.path.join(FOLDER, "two.json"))
 everything = subprocess.run([sys.argv[1], "--dry-run", "-p", "-", "192.0.2.1"], stdout=subprocess.PIPE).stdout
@@ -492,6 +495,7 @@ tests = {
     "also when judged again": again["code"] == 3 and why(again) == why(done["once"]),
     "asks with UDP": len(OPEN["udp", 3478]["got"]) >= 20 and any(a["kind"] == "udp" and a["answers"] for a in done["udp"]["raw"]),
     "keeps the pace": done["paced"]["seconds"] > 3.5,
+    "letters of other languages stay whole": all("münchen.invalid" in {h["host"] for h in one["json"]["hosts"]} and "münchen.invalid" in one["text"] for one in (done["name"], named)),
     "a name without an address is not finished": done["name"]["code"] == 3 and [h["finished"] for h in done["name"]["json"]["hosts"]] == [False, True] or [h["finished"] for h in done["name"]["json"]["hosts"]] == [True, False],
     "stops when told": all(seconds < 3 and code == 3 and not result["complete"] and not result["hosts"][0]["finished"] for seconds, code, result in stopped),
     "excluded": all(excluded(*o) for o in [("--exclude", "127.0.0.1", "127.0.0.1"), ("--exclude", "127.0.0.0/8", "::ffff:127.0.0.1"), ("--exclude", "::ffff:127.0.0.1", "127.0.0.1"), ("--exclude", "127.0.0.1", "localhost")]) and OPEN[2222]["visits"] == visits,

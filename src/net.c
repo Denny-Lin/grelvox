@@ -26,6 +26,7 @@
 #define AT_ONCE 64 /* on level 2 and above */
 #define THREADS 24 /* ports of one computer that are asked at the same time */
 #define ANSWER_LIMIT 1000000
+#define PAGE_ENOUGH 65536 /* of a page, no more is looked at */
 #define HOST_LIMIT 30000000 /* bytes of all answers of one computer */
 #define KEPT 32 /* open connections of one computer that wait for their first question */
 #define FRESH 4 /* seconds: a connection that waited longer may be closed by the other side soon */
@@ -357,7 +358,7 @@ static struct bytes listen_to(struct pool *pool, struct line *line, double secon
 /* A service that is full or blocks us says so. */
 static bool refuses(struct bytes answer)
 {
-	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|(?:been|are|is) (?:temporarily )?(?:banned|blocked))", (struct bytes){answer.p, answer.n < 20000 ? answer.n : 20000}) || has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |-DENIED |-ERR max number of clients)|is blocked because of many connection errors|Too many (?:open )?connections|Too many security failures|max connections \\(\\d+\\) reached", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
+	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|(?:been|are|is) (?:temporarily )?(?:banned|blocked))", (struct bytes){answer.p, answer.n < 20000 ? answer.n : 20000}) || has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |-DENIED |-ERR max number of clients)|is blocked because of many connection errors|(?i:too many (?:open )?connections|too many security failures|max connections \\(\\d+\\) reached)", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
 }
 
 /* Programs at these ports say nothing to somebody who only connects: rpcbind, distcc, apcupsd and others. Printers listen at 9100. */
@@ -424,10 +425,12 @@ static const char *fault_of(int port, const struct question *question, size_t i,
 
 	if (refuses(got) || (question->steps[i].kind == WAIT && has("\\A(?:[45]\\d\\d[ -]|\\* BYE|-ERR)|\\n(?:421|554)[ -]", got)))
 		return "refuses at the moment";
+	if (port == 6667 && i + 1 < question->n && has("(?:\\A|\\n)ERROR ", got))
+		return "refuses at the moment";
 	if (stop_all)
 		return NULL;
 	if ((got.n >= ANSWER_LIMIT || (half && flows)) && got.n && starts_with(got.p, "HTTP/") && find("\\r?\\n\\r?\\n", got, 0, &match))
-		return TOO_LONG;
+		return got.n > PAGE_ENOUGH ? NULL : TOO_LONG;
 	if (got.n >= ANSWER_LIMIT)
 		return "sends too much";
 	if (half)
@@ -564,7 +567,7 @@ static bool ask_door(struct round *r, size_t d, const struct answer *before, siz
 			break;
 		trouble = ask(pool, r->host->ip, door->port, &all.in[i], door->fd, r->options, &out[n]);
 		door->fd = -1;
-		/* Some servers, such as Gearman, now and then lose the first words of a visitor. */
+		/* A server that starts again at this moment loses the first words of a visitor. */
 		if (!trouble && n == n_before && !may_be_silent(door->port) && all.in[i].steps[0].kind == SEND && says_nothing(&all.in[i], &out[n]) && !stop_all)
 			trouble = ask(pool, r->host->ip, door->port, &all.in[i], -1, r->options, &out[n]);
 		n++;
@@ -574,7 +577,7 @@ static bool ask_door(struct round *r, size_t d, const struct answer *before, siz
 		pthread_mutex_unlock(&r->lock);
 		if (!trouble && says_nothing(&all.in[i], &out[n - 1]) && !stop_all) {
 			if (n == n_before + 1 && !may_be_silent(door->port))
-				trouble = has("\\Ano TLS: ", out[n - 1].n ? out[n - 1].parts[0] : BYTES("")) ? "speaks no TLS with us" : out[n - 1].closed == 1 ? "hangs up at once" : "says nothing";
+				trouble = has("\\Ano TLS: ", out[n - 1].n ? out[n - 1].parts[0] : BYTES("")) ? "speaks no TLS with us" : out[n - 1].closed == 1 ? "hangs up at once" : all.in[i].steps[0].kind == TLS ? "says nothing behind TLS" : "says nothing";
 			else if (spoke && needs_an_answer(&all.in[i]))
 				trouble = "no longer answers";
 		}

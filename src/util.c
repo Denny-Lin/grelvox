@@ -12,13 +12,32 @@
 
 const char *remove_if_dying;
 
+size_t letter(const char *from, unsigned *code)
+{
+	static const unsigned least[] = {0, 0, 0x80, 0x800, 0x10000};
+	const unsigned char *p = (const unsigned char *)from;
+	size_t n = p[0] < 0x80 ? 1 : p[0] >= 0xc2 && p[0] < 0xe0 ? 2 : p[0] >= 0xe0 && p[0] < 0xf0 ? 3 : p[0] >= 0xf0 && p[0] < 0xf5 ? 4 : 0;
+
+	*code = n < 2 ? p[0] : p[0] & (0x7f >> n);
+	for (size_t i = 1; i < n; i++) {
+		if ((p[i] & 0xc0) != 0x80)
+			return 0;
+		*code = *code << 6 | (p[i] & 0x3f);
+	}
+	return n && *code >= least[n] && *code < 0x110000 && !(*code >= 0xd800 && *code < 0xe000) ? n : 0;
+}
+
+/* Signs that steer the screen, or turn the direction of the text or are not seen */
 void clean(char *from)
 {
-	for (; *from; from++)
-		if ((unsigned char)*from < 32 || *from == 127)
-			*from = '?';
-		else if ((unsigned char)from[0] == 0xc2 && (unsigned char)from[1] >= 0x80 && (unsigned char)from[1] < 0xa0) /* the same signs in UTF-8 */
-			from[0] = from[1] = '?';
+	while (*from) {
+		unsigned c;
+		size_t n = letter(from, &c);
+
+		if (!n || c < 32 || (c >= 127 && c < 160) || c == 0xad || c == 0x61c || (c >= 0x200b && c < 0x2010) || (c >= 0x2028 && c < 0x202f) || (c >= 0x2060 && c < 0x2070) || c == 0xfeff)
+			memset(from, '?', n ? n : 1);
+		from += n ? n : 1;
+	}
 }
 
 void die(const char *format, ...)

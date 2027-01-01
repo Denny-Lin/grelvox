@@ -62,15 +62,17 @@ def listed():
     for option in ("-iL", "--excludefile"):
         path = os.path.join(FOLDER, "list")
         with open(path, "wb") as file:
-            file.write(b"a\x1b[31mX/\xc2\x9b31m/y\n")
+            file.write(b"a\x1b[31mX/\xc2\x9b31m/\x9b31m/\xe2\x80\xae/y\n")
         said = subprocess.run([sys.argv[1], option, path, "127.0.0.1", "--dry-run"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-        if b"\x1b" in said.stderr + said.stdout or b"\xc2\x9b" in said.stderr + said.stdout:
+        if b"[31mX/" not in said.stderr + said.stdout:
+            return "the word is not shown with " + option
+        if any(x in said.stderr + said.stdout for x in (b"\x1b", b"\x9b", b"\xe2\x80\xae")):
             return "strange signs on the screen with " + option
     return None
 
 
 def packed():
-    """3 GB of nothing in a file of 3 MB"""
+    """3 GB of nothing in a file of 13 MB"""
     path = os.path.join(FOLDER, "packed.gz")
     with gzip.open(path, "wb", compresslevel=1) as file:
         for _ in range(300):

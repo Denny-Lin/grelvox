@@ -52,7 +52,7 @@ A small example:
 | Certainty | Meaning |
 |---|---|
 | `certain` | The exact package is known, and it misses the repair. |
-| `likely` | The exact package is not known, but each package that fits the answers misses the repair. The SSH server at port 22 decides the release; if that port leads to a container or another computer and nothing else shows it, this can be wrong. |
+| `likely` | The exact package is not known, but each package that fits the answers misses the repair. The SSH server at port 22 decides the release. Wrong if the service runs in a container with another release, or on a computer behind this one, and nothing shows it. |
 | `inferred` | Other services show when the computer was last updated, and the repair came later. This is wrong if a program was installed alone, is held back, runs in a container or on a computer behind this one. |
 | `maybe` | Some packages that fit have the repair, some do not. |
 

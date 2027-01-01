@@ -89,6 +89,7 @@ PAGES = {
 # Names of systems that this data does not cover. A version alone never tells the system.
 OTHERS = rb"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\b|\.el\d|Amazon|Oracle Linux|Gentoo|Raspbian|Arch Linux|(?:Free|Open|Net)BSD|\((?:Unix|Win\d\d|Darwin)\)"
 NAMES = ((rb"Ubuntu", "ubuntu"), (rb"Debian", "debian"))
+NAMED = rb"(?:\nServer: [^\r\n]*|Dovecot |Postfix )\(%s(?:/GNU)?\)|Exim [\d.]+ %s"
 
 
 # Only programs that count with a clock that nobody can set. Redis and beanstalkd subtract two times of the day.
@@ -333,6 +334,10 @@ def read(raw, patches):
                     if source == "openssh" and stem(version) in {stem(v) for v in have[system].get("versions", [])}:
                         homes.add(system)
                     apart = apart or system not in homes and bool(homes or source == "openssh" and not re.search(OTHERS, text))
+        for answer, _, _ in answers:  # only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)"
+            for word, kin in NAMES:
+                if system and SYSTEMS[system] != kin and re.search(NAMED % (word, word), b"\n" + spoken(answer)):
+                    apart = True
         if confirmed:
             proof.update({system} & dates)
         for answer, versions, text in answers:

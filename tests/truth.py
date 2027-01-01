@@ -6,6 +6,7 @@ LEVEL is the folder below each WORK with the results. Ends with 1 if an update c
 that is not missing, if more than one of a hundred inferred ones is wrong, if it finds less than half of what is missing,
 or if a computer is silent or not finished.
 """
+import base64
 import collections
 import json
 import os
@@ -17,6 +18,11 @@ import see  # noqa: E402
 
 # The news server turns visitors away while the computer has too much to do, as here, and the program has to say so.
 BUSY = "port 119 refuses at the moment"
+
+
+def is_busy(raw, ip):
+    return any(a["ip"] == ip and a["port"] == 119 and a.get("answers") and base64.b64decode(a["answers"][0]).startswith((b"400 load at ", b"502 You have no permission")) for a in raw)
+
 
 patches = json.load(open(sys.argv[1]))
 total = collections.Counter()
@@ -52,12 +58,14 @@ for work in sys.argv[3:]:
                 mine = said.get((host, port, source), {})
                 count["missing"] += len(missing)
                 count.update(mine.get(c, "not named") for c in missing)
-        unfinished = [names[h["host"]] + ": " + h["not_finished_because"] for h in result["hosts"] if not h["finished"] and h["not_finished_because"] != BUSY]
+        raw = json.load(open(os.path.join(here, name.replace("result", "raw"))))
+        unfinished = [names[h["host"]] + ": " + h["not_finished_because"] for h in result["hosts"] if not h["finished"] and not (h["not_finished_because"] == BUSY and is_busy(raw, h["host"]))]
         code = os.path.join(here, name.replace("result", "code").replace(".json", ""))
         if open(code).read().split() != ["0" if all(h["finished"] for h in result["hosts"]) else "3"]:
             print("WRONG", label, "ends with", open(code).read())
             total["wrong end"] += 1
-        silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]]
+        silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]] + sorted(set(names) - {h["host"] for h in result["hosts"]})
+        total["silent or not finished"] += result["complete"] != all(h["finished"] for h in result["hosts"])
         total["silent or not finished"] += len(unfinished) + len(silent)
         print(os.path.basename(work), label, dict(count) if count is not total else "", "unfinished:", unfinished, "no answer:", silent)
 print(sys.argv[2], dict(total))

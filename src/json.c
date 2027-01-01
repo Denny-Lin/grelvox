@@ -238,15 +238,19 @@ void write_words(FILE *to, const char *from)
 		return;
 	}
 	fputc('"', to);
-	for (; *from; from++) {
-		unsigned char c = (unsigned char)*from;
+	while (*from) {
+		unsigned c;
+		size_t n = letter(from, &c);
 
+		from += n ? n : 1; /* what a server sends need not be UTF-8 */
 		if (c == '"' || c == '\\')
-			fprintf(to, "\\%c", c);
-		else if (c < 32 || c > 126) /* what a server sends need not be UTF-8 */
+			fprintf(to, "\\%c", (int)c);
+		else if (c > 0xffff)
+			fprintf(to, "\\u%04x\\u%04x", 0xd800 + ((c - 0x10000) >> 10), 0xdc00 + ((c - 0x10000) & 0x3ff));
+		else if (c < 32 || c > 126)
 			fprintf(to, "\\u%04x", c);
 		else
-			fputc(c, to);
+			fputc((int)c, to);
 	}
 	fputc('"', to);
 }
