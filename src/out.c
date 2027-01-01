@@ -37,7 +37,7 @@ static const char *package_of(const struct said *said)
 	return said->about ? said->about->name : said->source;
 }
 
-static void day(char *to, size_t size, double time, const char *form)
+__attribute__((format(strftime, 4, 0))) static void day(char *to, size_t size, double time, const char *form)
 {
 	time_t seconds = time > 0 && time < 1e11 ? (time_t)time : 0;
 	struct tm tm;
