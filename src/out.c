@@ -37,12 +37,12 @@ static const char *package_of(const struct said *said)
 	return said->about ? said->about->name : said->source;
 }
 
-__attribute__((format(strftime, 4, 0))) static void day(char *to, size_t size, double time, const char *form)
+static void day(char *to, size_t size, double time, bool exact)
 {
 	time_t seconds = time > 0 && time < 1e11 ? (time_t)time : 0;
 	struct tm tm;
 
-	if (!gmtime_r(&seconds, &tm) || !strftime(to, size, form, &tm))
+	if (!gmtime_r(&seconds, &tm) || !(exact ? strftime(to, size, "%Y-%m-%dT%H:%M:%SZ", &tm) : strftime(to, size, "%Y-%m-%d", &tm)))
 		snprintf(to, size, "?");
 }
 
@@ -216,9 +216,9 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 	}
 	fprintf(to, "  %s", v->system >= 0 ? system_name[v->system] : "system not known");
 	if (v->has_span) {
-		day(from, sizeof(from), v->from, "%Y-%m-%d");
+		day(from, sizeof(from), v->from, false);
 		if (v->to < INFINITY)
-			day(end, sizeof(end), v->to, "%Y-%m-%d");
+			day(end, sizeof(end), v->to, false);
 		if (v->to < INFINITY && v->to < (double)time(NULL))
 			fprintf(to, ", probably last updated between %s and %s", from, end);
 		else
@@ -316,7 +316,7 @@ static void write_time(FILE *to, double seconds)
 {
 	char out[32];
 
-	day(out, sizeof(out), seconds, "%Y-%m-%dT%H:%M:%SZ");
+	day(out, sizeof(out), seconds, true);
 	fprintf(to, "\"%s\"", out);
 }
 

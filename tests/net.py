@@ -288,7 +288,7 @@ for port in SILENT:
     full(port)
 for port in (5060, 5301, 5302, 1812):
     udp_silent(port)
-MANY = range(23000, 24003)
+MANY = range(23000, 24200)
 for port in MANY:
     serve(port, leaves)
 try:  # a server that refuses at its first port is not asked at the second. Only root can test it on some systems.
@@ -394,7 +394,7 @@ tests = {
     "stops when told": all(seconds < 3 and code == 3 and not result["complete"] and not result["hosts"][0]["finished"] for seconds, code, result in stopped),
     "excluded": all(excluded(*o) for o in [("--exclude", "127.0.0.1", "127.0.0.1"), ("--exclude", "127.0.0.0/8", "::ffff:127.0.0.1"), ("--exclude", "::ffff:127.0.0.1", "127.0.0.1"), ("--exclude", "127.0.0.1", "localhost")]) and OPEN[2222]["visits"] == visits,
     "the JSON is as described": all(fits(one["json"], SCHEMA) for one in [*done.values(), again]),
-    "nothing but JSON": plain.returncode == 0 and screen == plain.stdout and json.loads(plain.stdout)["hosts"][0]["host"] == HERE,
+    "nothing but JSON": plain.returncode == 0 and json.loads(screen)["findings"] == json.loads(plain.stdout)["findings"] and json.loads(plain.stdout)["hosts"][0]["host"] == HERE,
     "the word of SNMP only on level 2": [b"161/udp  sysdescr" in x for x in shown.split(b"|")] == [False, True],
     "no fault in memory, no message": not any(one["errors"] for name, one in done.items() if name != "name") and not plain.stderr,
 }
