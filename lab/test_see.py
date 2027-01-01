@@ -36,7 +36,19 @@ def main():
         ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "apache2"), ({22: UBUNTU, 6379: b"redis_version:6.0.16\r\n"}, 6379, "redis"),
         ({22: UBUNTU, 80: http(b"Apache/2.4.52")}, 80, "apache2"),
     ]
+    hidden = [  # answers by port, port and source of a program that hides its version, and whether the system is known
+        ({22: UBUNTU, 873: b"@RSYNCD: 31.0\n"}, 873, "rsync", True), ({873: b"@RSYNCD: 31.0\n"}, 873, "rsync", False),
+        ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 873: b"@RSYNCD: 31.0\n"}, 873, "rsync", False), ({22: UBUNTU, 143: b"* OK Dovecot ready.\r\n"}, 143, "dovecot", True),
+        ({22: UBUNTU, 873: b"@RSYNCD: 32.0 sha512\n"}, 873, "rsync", False),  # this release never had it: from elsewhere
+        ({22: UBUNTU, 80: http(b"nginx")}, 80, "nginx", True), ({22: UBUNTU, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "nginx", False),
+    ]
     wrong = 0
+    for answers, port, source, known in hidden:
+        raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]
+        said = see.read(raw, patches).get(("a", port, source))
+        fine = (said is not None and said["kind"] == "release" and not said["open"]) if known else said is None
+        wrong += not fine
+        print("ok   " if fine else "WRONG", source, said and (said["kind"], len(said["likely"]), len(said["maybe"])), list(answers.values())[-1][:60])
     for cases, wanted in ((good, True), (bad, False)):
         for answers, port, source in cases:
             raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]

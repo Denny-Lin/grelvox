@@ -1,9 +1,12 @@
 """What can be told about the installed packages from the raw answers alone (ask.py), without a login?
 
 For each service: the source package, the version that it shows, and whether that is the exact package
-("exact"), only the version of the upstream project ("upstream"), a package that the distribution never had
-("foreign", such as one of the project's own repository; no CVE is claimed for it), or nothing ("none").
-Every open CVE is then "open" (each package with the shown version misses the fix) or "maybe" (some do).
+("exact"), only the version of the upstream project ("upstream"), a package without any known fix
+("unlisted"), a package that the distribution never had ("foreign", such as one of the project's own repository; no CVE is claimed for it), or nothing ("none").
+"release" is a program that shows no version: then every package of the release that the other services of the
+computer name is possible, less those that answer in another way (HINTS).
+Every open CVE is then "open" (each possible package misses the fix), "likely" (the same, but only the other
+services name the system, and the program may come from elsewhere) or "maybe" (some packages miss the fix).
 """
 import base64
 import collections
@@ -29,6 +32,9 @@ RULES = [
     (None, rb"Server: Icecast ([\d.]+)", "icecast2"), (None, rb"(?i)(?:Server: |Via: [\d.]+ \S+ \()squid/([\d.]+)", "squid"), (None, rb"\(Varnish/([\d.]+)\)", "varnish"),
     (None, rb"HAProxy version ([\w.+~-]+)", "haproxy"), (None, rb"tinyproxy/([\d.]+)", "tinyproxy"), (None, rb"Privoxy[ /]([\d.]+)", "privoxy"),
     (None, rb"MiniDLNA/([\d.]+)", "minidlna"), (None, rb"X-Influxdb-Version: ([\d.]+)", "influxdb"), (None, rb'"etcdserver":"([\d.]+)"', "etcd"),
+    (None, rb'node_exporter_build_info\{[^}]*revision="([\w.+~-]+)"', "prometheus-node-exporter"), ({9090}, rb'"revision":"([\w.+~]+-[\w.+~-]+)"', "prometheus"),
+    ({9090}, rb'\{"version":"([\d.]+)', "prometheus"), ({161}, rb"\x8fed\x02\0\x04.(\d+\.\d+(?:\.\d+?)*?)(?:\.pre\d)?0.\x06", "net-snmp"), ({5666}, rb"NRPE v([\d.]+)", "nagios-nrpe"),
+    ({783}, rb"SpamAssassin ([\d.]+)", "spamassassin"), ({3551}, rb"VERSION  : ([\d.]+)", "apcupsd"),
     (None, rb'node_exporter_build_info\{[^}]*version="([\w.+~-]+)"', "prometheus-node-exporter"), (None, rb"Transmission ([\d.]+)", "transmission"),
     ({21, 2121}, rb"\(vsFTPd ([\d.]+)\)", "vsftpd"), ({21, 2121}, rb"ProFTPD ([\d.]+\w*)", "proftpd-dfsg"),
     ({25}, rb"ESMTP Exim ([\d.]+)", "exim4"), ({25}, rb"Postfix ([\d.]+)", "postfix"), ({119}, rb"INN ([\d.]+)", "inn2"),
@@ -43,6 +49,25 @@ RULES = [
     ({11300}, rb"version: \"?([\d.]+)", "beanstalkd"), ({123}, rb'version="ntpd ntpsec-([\d.]+)', "ntpsec"), ({3478}, rb"Coturn-([\d.]+)", "coturn"),
     ({3050}, rb"Firebird ([\d.]+)", "firebird3.0"), ({9102}, rb"Bacula ([\d.]+)", "bacula"),
 ]
+
+MUMBLE = rb"\0([\x01-\x09])([\0-\x63])(.)lab12345"  # 1.5.517 does not fit into one byte: it says 1.5.255
+# Programs that show what they are and not their version: (ports or None, pattern, source, at least, below).
+# The limits are upstream versions, seen in the answers of the known computers; None is no limit.
+NTLM = rb"NTLMSSP\0\x02.{40}\x06\x01\0{5}\x0f"
+HINTS = [
+    ({445}, NTLM + rb".*\x04\0\x02\0\0\0\x03\0", "samba", None, "4.15.9"), ({445}, NTLM, "samba", None, None), ({143, 110}, rb"Dovecot", "dovecot", None, None),
+    ({25}, rb"ESMTP Postfix.*\n502 5\.5\.2", "postfix", None, "3.7"), ({25}, rb"ESMTP Postfix.*\n500 5\.5\.2", "postfix", "3.7", "3.9"), ({25}, rb"ESMTP Postfix", "postfix", None, None),
+    ({21, 2121}, rb"ProFTPD.* CSID\r", "proftpd-dfsg", "1.3.8", None), ({21, 2121}, rb"ProFTPD.*211 End", "proftpd-dfsg", None, "1.3.8"), ({21, 2121}, rb"ProFTPD", "proftpd-dfsg", None, None),
+    ({21, 2121}, rb"Pure-FTPd", "pure-ftpd", None, None), ({873}, rb"@RSYNCD: 32", "rsync", "3.4", None), ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"), ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
+    ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"), ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
+    ({53, 5301, 5302}, rb"authors\x04bind.*(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
+    (None, rb"Server: nginx\r", "nginx", None, None), (None, rb"Server: Apache\r", "apache2", None, None), (None, rb"Server: Transmission\r", "transmission", None, None),
+    (None, rb"(?i)<title>[^<]*Privoxy|Privoxy@", "privoxy", None, None), ({88}, rb"CLIENT_NOT_FOUND", "krb5", None, None), ({3690}, rb"\( success \( 2 2 ", "subversion", None, None),
+    ({9418}, rb"ERR access denied or repository not exported", "git", None, None), ({5432}, rb"Fpostmaster\.c|Fbackend_startup\.c", "postgresql", None, None),
+    (None, rb"(?i)cockpit", "cockpit", None, None), ({6600}, rb"OK MPD", "mpd", None, None), ({6432}, rb"Mbad packet header", "pgbouncer", None, None),
+]
+# Questions that guards write down or that need more than the first greeting: only when the user asks for them.
+SLOW = {(22, "key exchange"), (88, "error"), (161, "sysdescr")}
 
 
 # Names of systems that this data does not cover. A version alone never tells the system.
@@ -84,6 +109,9 @@ def shown(answer):
         if found:
             version = found.group(1).decode("latin1")
             out.setdefault(source.format(*re.findall(r"\d+", version) + ["", ""]), version)
+    found = re.search(MUMBLE, text, re.S) if answer["port"] == 64738 else None
+    if found:
+        out["mumble"] = ".".join(str(ord(x)) for x in found.groups() if x != b"\xff")
     if "mariadb" in out:
         out = {"mariadb": out["mariadb"]}
     return list(out.items()), text
@@ -91,6 +119,7 @@ def shown(answer):
 
 def package(version):
     """Turns the shown text into the way packages are named: "8.9p1 Ubuntu-3ubuntu0.1" -> 8.9p1-3ubuntu0.1"""
+    version = re.sub(r"(-[^-]+)\+b\d+$", r"\1", version)  # built again from the same source
     version = re.sub(r"-(Ubuntu|Debian)$", "", re.sub(r" (Ubuntu|Debian)-|-MariaDB-", "-", version))
     return re.sub(r"^10\.0p2(?=-|$)", "10.0p1", version)  # Debian names the package of OpenSSH 10.0p2 10.0p1
 
@@ -149,12 +178,56 @@ def read(raw, patches):
                         same = patches.get("postgres lines", {}).get(source[11:], {}).get(line.group(1).decode())
                         if same:
                             out[ip, answer["port"], source] = dict(cautious(judge(patches, system, source, *same)), how="line")
+        if system:
+            for answer, _, text in answers:
+                for source in hinted(answer, text, patches[system]):
+                    name, least, below = source
+                    if not any(i == ip and port == answer["port"] and family(s) == family(name) for i, port, s in out):
+                        said = release(patches, system, name, least, below)
+                        if said:
+                            out[ip, answer["port"], name] = said
+            terrapin(patches, system, ip, answers, out)
     return out
+
+
+def hinted(answer, text, sources):
+    """[(source, at least, below)] of a program that shows only what it is"""
+    done = set()
+    for ports, pattern, source, least, below in HINTS:
+        if source not in done and (answer["kind"] == "tcp" if ports is None else answer["port"] in ports) and re.search(pattern, text, re.S):
+            done.add(source)
+            yield from ((name, least, below) for name in sources if name == source or source == "postgresql" and family(name) == source)
+
+
+def release(patches, system, source, least, below):
+    """All packages of the release within the limits are possible."""
+    about = patches[system][source]
+    # Ordinary updates are not in the lists of security updates, so each version that brings a fix counts too, unless it is older than the release.
+    same = [v for v in {*about["versions"], *(f for f in about["fixed"].values() if any(older(v, f) for v in about["versions"]))} if (least is None or not older(upstream(v), least)) and (below is None or older(upstream(v), below))]
+    if not same:
+        return None
+    missing = {cve: [older(v, fix) for v in same] for cve, fix in about["fixed"].items()}
+    return {"system": system, "source": source, "version": "", "kind": "release", "group": sorted(same), "limits": (least, below), "open": set(),
+            "likely": {c for c, m in missing.items() if all(m)}, "maybe": {c for c, m in missing.items() if any(m) and not all(m)}}
+
+
+def terrapin(patches, system, ip, answers, out):
+    """A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages of one version of OpenSSH."""
+    fix = patches[system].get("openssh", {}).get("fixed", {}).get("CVE-2023-48795")
+    for answer, _, text in answers:
+        said = out.get((ip, answer["port"], "openssh"))
+        if fix and said and said["kind"] == "upstream" and "group" in said and b"diffie-hellman" in text + b"diffie-hellman" * (b"mlkem" in text) and answer["question"] == "key exchange":
+            about, strict = patches[system]["openssh"], b"kex-strict-s" in text
+            same = [v for v in about["versions"] if v in said["group"] and older(v, fix) != strict]
+            if same:
+                missing = {cve: [older(v, f) for v in same] for cve, f in about["fixed"].items()}
+                said.update(how="key exchange", group=sorted({said["version"], *same}), open=set(), likely={c for c, m in missing.items() if all(m)},
+                            maybe={c for c, m in missing.items() if any(m) and not all(m)})
 
 
 def cautious(said):
     """Without the name of the system in the same answer, the program may come from elsewhere (a container)."""
-    said["maybe"] |= said["open"]
+    said["likely"] = said["likely"] | said["open"]
     said["open"] = set()
     return said
 
@@ -177,11 +250,12 @@ def dated(patches, text):
 
 
 def judge(patches, system, source, version, *others):
-    result = {"system": system, "source": source, "version": version, "kind": "upstream", "open": set(), "maybe": set()}
+    result = {"system": system, "source": source, "version": version, "kind": "upstream", "open": set(), "likely": set(), "maybe": set()}
     sources = patches.get(system, {})
     about = sources.get(source) or sources.get(source + "-" + ".".join(version.split(".")[:2]))
     if about is None:
-        return dict(result, kind="foreign" if "-" in version else "upstream", unknown=True)
+        # No fix is known for any version of it, so nothing tells whether the package is of the distribution.
+        return dict(result, kind="unlisted" if "-" in version else "upstream", unknown=True)
     same = [v for v in about["versions"] if plain(v) == plain(version)]
     same = same or [v for v in about.get("past", []) if plain(v) == plain(version)]
     if same:

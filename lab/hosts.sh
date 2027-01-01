@@ -41,15 +41,33 @@ u22m-t1     ubuntu:jammy-20220428    20240610 no  exam-more
 u24m-t1     ubuntu:noble-20240423    20250820 no  exam-more
 d12m-t1     debian:bookworm-20230904 20241120 no  exam-more
 d13m-t1     debian:trixie-20250811   20260505 no  exam-more
+u22-s1      ubuntu:jammy-20220428    20231105 no  second
+u22-s2      ubuntu:jammy-20220428    20260115 yes second
+u24-s1      ubuntu:noble-20240423    20250125 no  second
+u24-s2      ubuntu:noble-20240423    20250915 yes second
+d12-s1      debian:bookworm-20230904 20240601 no  second
+d12-s2      debian:bookworm-20230904 20260205 yes second
+d13-s1      debian:trixie-20250811   20251115 no  second
+u22m-s1     ubuntu:jammy-20220428    20230801 no  second-more
+u22m-s2     ubuntu:jammy-20220428    20250301 no  second-more
+u24m-s1     ubuntu:noble-20240423    20241010 no  second-more
+d12m-s1     debian:bookworm-20230904 20240320 no  second-more
+d12m-s2     debian:bookworm-20230904 20250910 no  second-more
+d13m-s1     debian:trixie-20250811   20251120 no  second-more
+u22r-s1     ubuntu:jammy-20220428    20240215 no  second-rest
+u24r-s1     ubuntu:noble-20240423    20250601 no  second-rest
+d12r-s1     debian:bookworm-20230904 20250110 no  second-rest
+d13r-s1     debian:trixie-20250811   20260110 no  second-rest
 '
-# The computers "exam" and "exam-more" are for the last test only: nobody looked at them while the rules of see.py were made.
+# The computers "exam" and "exam-more" are for a test with computers that the rules of see.py were not made with. The rules for
+# programs that hide their version came after that test; "second" has other dates, for a second test with the final rules.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
 mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed "s/^exam$/web/; s/^exam-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second)$/web/; s/^(exam|second)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"

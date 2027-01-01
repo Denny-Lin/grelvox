@@ -43,9 +43,16 @@ PORTS = {
 
 UDP = {161, 123, 69, 1812, 3478, 5060}
 
+# Our rows: with the questions that are only for users who ask for them, and with programs that hide their version
+ROWS = [("raw", False, False), ("raw+release", False, True), ("raw+slow", True, True)]
+
 
 def fits(source, wanted):
     return any(re.fullmatch(re.escape(w).replace(r"\*", r"[\d.]+"), source) for w in wanted.split())
+
+
+def within(version, least, below):
+    return (least is None or not older(see.upstream(version), least)) and (below is None or older(see.upstream(version), below))
 
 
 def truths(work, patches):
@@ -76,7 +83,7 @@ def truths(work, patches):
 
 
 def answers(work, patches):
-    """{scanner: {(host, port): {CVE: "open", "maybe" or "fixed"}}}"""
+    """{scanner: {(host, port): {CVE: "open", "likely", "maybe" or "fixed"}}}"""
     names = dict(line.split() for line in open(os.path.join(work, "hosts")))
     out = collections.defaultdict(lambda: collections.defaultdict(dict))
     path = os.path.join(work, "nmap.xml")
@@ -107,9 +114,10 @@ def answers(work, patches):
                     said[cve] = "open" if "open" in (kind, said.get(cve)) else "maybe"
     path = os.path.join(work, "raw.json")
     if os.path.exists(path):
-        for (ip, port, _), said in see.read(json.load(open(path)), patches).items():
-            out["raw"][names[ip], port].update({c: "maybe" for c in said["maybe"]})
-            out["raw"][names[ip], port].update({c: "open" for c in said["open"]})
+        for row, slow, hints in ROWS:
+            for (ip, port, _), said in see.read([a for a in json.load(open(path)) if slow or (a["port"], a["question"]) not in see.SLOW], patches).items():
+                for kind in ("maybe", "likely", "open") if hints or said["kind"] != "release" else ():
+                    out[row][names[ip], port].update({c: kind for c in said[kind]})
     return out
 
 
@@ -131,7 +139,7 @@ def main():
                 kind = said["kind"] if said else "none"
                 if said:
                     real = see.plain(version)
-                    right = see.plain(said["version"]) == real if kind == "exact" else see.upstream(version) in map(see.upstream, said["group"]) if said.get("how") == "line" else see.starts(see.upstream(version), see.upstream(said["version"] + "-0"))
+                    right = see.plain(said["version"]) == real if kind in ("exact", "unlisted") else within(version, *said["limits"]) if kind == "release" else see.upstream(version) in map(see.upstream, said["group"]) if said.get("how") == "line" else see.starts(see.upstream(version), see.upstream(said["version"] + "-0"))
                     kind += " (%s)" % said["how"] if "how" in said else ""
                     kind += "" if right else " WRONG"
                 kinds[protocol, re.sub(r"[\d.]+$", "N", source) if source not in ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0") else source][kind] += 1
@@ -141,24 +149,24 @@ def main():
                 row = table[scanner, protocol]
                 row["services"] += 1
                 row["missing"] += len(sure)
-                for kind in ("open", "maybe"):
+                for kind in ("open", "likely", "maybe"):
                     cves = {c for c, k in said.items() if k == kind}
                     row[kind + " right"] += len(cves & sure)
                     row[kind + " no fix"] += len((cves & nofix) - sure - unclear)
                     row[kind + " unclear"] += len(cves & unclear)
                     row[kind + " wrong"] += len(cves - sure - unclear - nofix)
-                row["not named"] += len(sure - {c for c, k in said.items() if k in ("open", "maybe")})
+                row["not named"] += len(sure - {c for c, k in said.items() if k in ("open", "likely", "maybe")})
         for name in names.values():  # Rocky Linux: no data here, but its packages name the CVEs that they fix
             if name[:3] not in CODENAMES:
                 path = os.path.join(work, "fixed-" + name)
                 fixed = set(open(path).read().split()) if os.path.exists(path) else set()
                 for scanner, about in found.items():
-                    said = {k: set().union(*({c for c, x in v.items() if x == k} for (h, _), v in about.items() if h == name)) for k in ("open", "maybe")}
+                    said = {k: set().union(*({c for c, x in v.items() if x == k} for (h, _), v in about.items() if h == name)) for k in ("open", "likely", "maybe")}
                     print("%s (other system) %-12s %s" % (name, scanner, ", ".join("%s %d, %d of them fixed in its packages" % (k, len(v), len(v & fixed)) for k, v in said.items())))
     print("\nWhat a service shows without a login (number of computers)")
     for (protocol, source), count in sorted(kinds.items()):
         print("  %-14s %-26s %s" % (protocol, source, ", ".join("%s %d" % x for x in count.items())))
-    columns = ["services", "missing", "open right", "open wrong", "open no fix", "open unclear", "maybe right", "maybe wrong", "maybe no fix", "maybe unclear", "not named"]
+    columns = ["services", "missing", "open right", "open wrong", "open no fix", "open unclear", "likely right", "likely wrong", "likely no fix", "maybe right", "maybe wrong", "maybe no fix", "maybe unclear", "not named"]
     print("\n%-11s %-13s " % ("", "") + " ".join("%13s" % c for c in columns))
     total = collections.defaultdict(collections.Counter)
     for (scanner, protocol), row in sorted(table.items()):
