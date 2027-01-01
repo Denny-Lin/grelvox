@@ -246,6 +246,8 @@ static bool send_all(struct line *line, struct bytes data)
  * that more lines follow: "220-" and not "220 " */
 static bool in_a_line(struct bytes got)
 {
+	if (has("\\ASSH-[^\\n]*\\n", got)) /* some, such as Dropbear, go on with bytes at once */
+		return false;
 	return has(SPEAKS_IN_LINES, got) && (got.p[got.n - 1] != '\n' || has("(?:\\A|\\n)\\d{3}-[^\\n]*\\n\\z|\\A(\\d{3})-(?!.*\\n\\1[ \\r\\n])", got));
 }
 
@@ -457,7 +459,7 @@ static const char *ask(struct pool *pool, const char *ip, int port, const struct
 			*got = before_break(*got, greets);
 			break;
 		}
-		if (greets && !got->n)
+		if (greets && !got->n && port != 6667) /* IRC waits for the visitor */
 			break; /* who speaks before the greeting looks like a sender of spam */
 	}
 	if (line.ssl)

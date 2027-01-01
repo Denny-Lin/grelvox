@@ -107,6 +107,19 @@ def resets(port):
     threading.Thread(target=loop, daemon=True).start()
 
 
+def dropbear(peer, state):
+    """Goes on with bytes right after the line with its version"""
+    peer.sendall(b"SSH-2.0-dropbear_2022.83\r\n\0\0\2\x1c\x0b\x14" + bytes(range(1, 9)) + b"curve25519-sha256,none")
+    time.sleep(3)
+
+
+def irc(peer, state):
+    """Waits until the visitor says who it is"""
+    if b"NICK" in peer.recv(65536):
+        peer.sendall(b":lab 001 lab :Welcome\r\n:lab 351 lab ngircd-26.1 lab :\r\n")
+        time.sleep(1)
+
+
 def takes_time(peer, state):
     """A good web server that needs a second for each page"""
     peer.recv(65536)
@@ -279,6 +292,8 @@ RESETS = range(6021, 6033)
 for port in RESETS:
     resets(port)
 serve(9092, takes_time)
+serve(6034, dropbear)
+serve(6667, irc)
 serve(4730, loses)
 serve(2121, patient)
 serve(6008, lines(b"SSH-2.0-OpenSSH_9.7\r\n", {}))  # from a container
@@ -301,7 +316,7 @@ except OSError:
 with concurrent.futures.ThreadPoolExecutor() as pool:
     jobs = {"good": ("-p", "2222,8080,8443,11211"), "bad": ("-p", "6379,3306,5432,4222,3493"), "none": ("-p", "9,10,11"), "coded": ("-p", "2222", "--exit-code", "7"), "split": ("-p", "6001"), "endless": ("-p", "6002"),
             "strange": ("-p", "6003"), "once": ("-p", "8000"), "udp": ("-p", "3478"), "paced": ("-p", "20001-20021", "--rate", "5"),
-            "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
+            "halves": ("-p", "2223," + ",".join(map(str, HALVES))), "resets": ("-p", "2223,%d-%d" % (RESETS[0], RESETS[-1])), "patient": ("-p", "2121"), "loses": ("-p", "4730"), "healthy": ("-p", "6034,6667"), "container": ("-p", "2223,6008"), "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
             **{"changes %d" % port: ("-p", str(port)) for port in CHANGES}}
     done = {name: pool.submit(run, *options, HERE) for name, options in jobs.items()}
     done["name"] = pool.submit(run, "-p", "9", "nowhere.invalid", HERE)
@@ -377,6 +392,7 @@ tests = {
     "a server that changes its mind gets no more questions": all(OPEN[port]["visits"] == 2 and done["changes %d" % port]["code"] == 3 for port in CHANGES),
     "it waits until the greeting is whole": not OPEN[2121].get("early") and late["code"] == 3 and b"SYST" in OPEN[2121]["got"] and host(done["patient"])["finished"],
     "it asks once more where nothing came": host(done["loses"])["finished"] and OPEN[4730]["visits"] == 2 and done["loses"]["code"] == 0,
+    "healthy servers with odd manners are finished": host(done["healthy"])["finished"] and done["healthy"]["code"] == 0 and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"]),
     "a foreign SSH at another port changes nothing": {f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"} == {f["cve"] for f in done["halves"]["json"]["findings"] if f["certainty"] == "certain"} != set(),
     "too many open ports are not finished": done["many"]["code"] == 3 and host(done["many"])["untried_ports"] == len(MANY) - len(host(done["many"])["open_ports"]) > 0 and "more than" in host(done["many"])["not_finished_because"],
     "silent ports are counted": host(few)["silent_ports"] == 10 and host(few)["silent_udp_ports"] == 2 == len(few_heard) and host(few)["finished"] and "No answer at 10 ports" in few["text"],
