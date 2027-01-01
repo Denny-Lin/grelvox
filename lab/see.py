@@ -3,6 +3,7 @@
 For each service: the source package, the version that it shows, and whether that is the exact package
 ("exact"), only the version of the upstream project ("upstream"), a package for which
 no fix is known here, or whose system is not known ("unlisted"), a package that the distribution never had ("foreign", such as one of the project's own repository; no CVE is claimed for it), or nothing ("none").
+"unsure" is a package that only the date of a file names, where no other service confirms the release.
 "release" is a program that shows no version: then every package of the release that the other services of the
 computer name is possible, less those that answer in another way (HINTS).
 Every open CVE is then "open" (the exact package is known and misses the fix), "likely" (each package of the
@@ -138,12 +139,12 @@ def read(raw, patches):
             hosts[answer["ip"]].append((answer, *shown(answer)))
     out = {}
     for ip, answers in hosts.items():
-        votes, proof, words = collections.Counter(), set(), set()  # proof: an exact package. words: only the name of the system
+        votes, proof, words, dates = collections.Counter(), set(), set(), set()  # proof: an exact package. dates: the date of one. words: only the name of the system
         foreign = any(re.search(OTHERS, text) for _, _, text in answers)
         for answer, _, text in answers:
             for system, source, version in dated(patches, text):
                 votes[system] += 50
-                proof.add(system)
+                dates.add(system)
         for answer, versions, text in answers:
             for source, version in versions:
                 version = package(version)
@@ -165,12 +166,15 @@ def read(raw, patches):
                         words.update(s for s, f in SYSTEMS.items() if f == kin)
         best = votes.most_common(2)
         system = best[0][0] if best and (len(best) == 1 or best[0][1] > best[1][1]) else None
-        system = system if system in proof | words else None
-        # The package of OpenSSH names a system. Where no release here ever had that version, it is another release.
+        system = system if system in proof | dates | words else None
+        # Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says:
+        # Debian gives updates for two releases the same date.
         for _, versions, _ in answers:
             for source, version in versions:
-                if source == "openssh" and re.search(r"Ubuntu|Debian", version) and system and system not in proof:
-                    if upstream(package(version)) not in {upstream(v) for v in patches[system].get("openssh", {}).get("versions", [])}:
+                if source == "openssh" and system:
+                    if upstream(package(version)) in {upstream(v) for v in patches[system].get("openssh", {}).get("versions", [])}:
+                        proof.update({system} & dates)
+                    elif not re.search(OTHERS, version.encode()):
                         system = None
         for answer, versions, text in answers:
             for source, version in versions:
@@ -204,6 +208,7 @@ def read(raw, patches):
                 if i == ip:
                     said["maybe"] |= said["likely"] | said["open"]
                     said["likely"], said["open"] = set(), set()
+                    said["kind"] = "unsure" if said["kind"] == "exact" else said["kind"]
     return out
 
 

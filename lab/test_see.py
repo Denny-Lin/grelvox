@@ -23,9 +23,10 @@ def main():
     stamp, version = max((int(d), v) for d, v in patches["jammy"]["apache2"]["dates"].items())
     import email.utils
     date = b"Last-Modified: " + email.utils.formatdate(stamp, usegmt=True).encode() + b"\r\n"
+    both = b"Last-Modified: Fri, 04 Oct 2024 15:21:08 GMT\r\n"  # the packages of Debian 11 and of Debian 12 have this date
     good = [  # answers by port, port and source that must be exact
         ({22: UBUNTU}, 22, "openssh"), ({22: DEBIAN12}, 22, "openssh"), ({22: DEBIAN13}, 22, "openssh"),
-        ({80: http(b"Apache", date)}, 80, "apache2"),
+        ({22: b"SSH-2.0-OpenSSH_8.9p1\r\n", 80: http(b"Apache", date)}, 80, "apache2"),
     ]
     bad = [  # answers by port, port and source that must not be exact and must have no sure CVE
         ({22: DEBIAN12, 3306: b"J\0\0\0\n5.5.5-10.11.3-MariaDB-1:10.11.3+maria~deb12\0"}, 3306, "mariadb"),
@@ -40,6 +41,8 @@ def main():
         ({22: b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n", 80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"), ({80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"),
         ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 80: http(b"Apache/2.4.62 (Amazon Linux)", b"\r\nPackages for Debian")}, 80, "apache2"),
         ({80: http(b"Apache/2.4.62 (Unix)", b"\r\nPackages for Debian")}, 80, "apache2"), ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Unix)")}, 80, "apache2"),
+        ({80: http(b"Apache", date)}, 80, "apache2"), ({22: b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u5\r\n", 80: http(b"Apache/2.4.62 (Debian)", both)}, 80, "apache2"),
+        ({22: b"SSH-2.0-OpenSSH_8.4p1\r\n", 80: http(b"Apache", both)}, 80, "apache2"),
         ({22: DEBIAN12, 80: http(b"Apache/2.4.57 (Debian)", b"X-Powered-By: PHP/8.2.7\r\n")}, 80, "php8.2"),
     ]
     hidden = [  # answers by port, port and source of a program that hides its version, and whether the system is known
