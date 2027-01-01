@@ -5,7 +5,7 @@
 Standard input has the package lists of the lab (folder truth); only their sources are kept. Output:
 {codename: {source: {"fixed": {CVE: version}, "notices": {CVE: version}, "open": [CVE without a fix],
                      "none": [CVE that does not affect it], "versions": [versions that the data names],
-                     "past": [versions that this release had], "dates": {date: version},
+                     "past": [versions that this release had], "dates": {date: version}, "built": {build id: version},
                      "pro": {CVE: version that only Ubuntu Pro gets}}}}
 "notices" is the second opinion for Ubuntu (USN).
 """
@@ -26,6 +26,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import see  # noqa: E402
 from order import older  # noqa: E402
 
 UBUNTU = {"Ubuntu:22.04:LTS": "jammy", "Ubuntu:24.04:LTS": "noble"}
@@ -53,6 +54,7 @@ def empty():
 DATED = ["apache2", "cups", "tomcat9", "tomcat10", "icecast2", "transmission", "cockpit", "lighttpd", "nginx"]
 
 
+BUILT = ["redis", "valkey"]  # their build id comes from the date of the package
 # Sources whose servers show the whole version of the package. The data of Debian does not name all of them.
 SHOWN = ["openssh", "bind9", "mariadb", "mariadb-10.6", "mysql-8.0", "haproxy", "asterisk", "zookeeper", "php8.1", "php8.2", "php8.3", "php8.4"]
 
@@ -105,6 +107,21 @@ def dates(system, source, versions):
                     out.setdefault(int(email.utils.parsedate_to_datetime(date).timestamp()), name)
                 return out
     return {}
+
+
+def crc64(data):
+    """The checksum that Redis uses"""
+    value = 0
+    for byte in data:
+        value ^= byte
+        for _ in range(8):
+            value = value >> 1 ^ (0x95ac9329ac4bc9b5 if value & 1 else 0)
+    return value
+
+
+def built(source, found):
+    """{build id: version}. Redis and Valkey show a checksum of their version and of the date of the package."""
+    return {"%x" % crc64(b"%s%s%d000000000" % (b"valkey" if source == "valkey" else b"", see.upstream(v).encode(), date)): v for date, v in found.items()}
 
 
 def released(system, wanted):
@@ -197,7 +214,7 @@ def main():
         for source, version in first[system].items():  # the data of Ubuntu also names versions from before the release
             if source in sources:
                 sources[source]["versions"] = {v for v in sources[source]["versions"] if not older(v, version)} | {version}
-        for source in DATED + SHOWN:
+        for source in DATED + SHOWN + BUILT:
             if source in sources and sources[source]["versions"]:
                 found = dates(system, source, sources[source]["versions"])
                 # A changelog also names versions of older and of test releases. Those were never in this one.
@@ -206,6 +223,8 @@ def main():
                 mine = mine | {v for v in found.values() if number and number in v}
                 found = {date: v for date, v in found.items() if v in mine}
                 sources[source]["past"] = sorted(mine)
+                if source in BUILT:
+                    sources[source]["built"] = built(source, found)
                 if source in DATED:
                     sources[source]["dates"] = found
                 print(system, source, len(found), "versions in the changelog")

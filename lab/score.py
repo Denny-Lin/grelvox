@@ -105,6 +105,15 @@ def answers(work, patches):
     if os.path.exists(path):
         for one in json.load(open(path)):
             out["cvengine"][names[one["ip"]], one["port"]] = one["cves"]
+    path = os.path.join(work, "zond.json")  # "probable" is the highest level that it gives to a version
+    if os.path.exists(path):
+        for host in json.load(open(path))["hosts"]:
+            for port in host.get("ports", []):
+                said = out["zond"][names.get(host["primary_ip"]), port["port"]] if port["protocol"] == "tcp" else {}
+                for one in port.get("findings", []):
+                    kind = "maybe" if one["confidence"] in ("heuristic", "weak") else "open"
+                    for cve in (r["value"] for r in one.get("references", []) if r["kind"] == "cve"):
+                        said[cve] = "open" if "open" in (kind, said.get(cve)) else "maybe"
     path = os.path.join(work, "babylon.json")
     if os.path.exists(path):
         report = json.load(open(path))

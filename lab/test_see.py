@@ -29,6 +29,9 @@ def main():
         ({22: b"SSH-2.0-OpenSSH_8.9p1\r\n", 80: http(b"Apache", date)}, 80, "apache2"),
         ({22: DEBIAN12, 80: HTTP + b"\r\n2BAB\r\n<!DOCTYPE HTML>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.6.12-1+deb12u1, released"}, 80, "haproxy"),
     ]
+    _, build = max((v, n) for n, v in patches["jammy"]["redis"]["built"].items())
+    info = b"$99\r\n# Server\r\nredis_version:6.0.16\r\nredis_build_id:%s\r\n"
+    good.append(({22: UBUNTU, 6379: info % build.encode()}, 6379, "redis"))
     bad = [  # answers by port, port and source that must not be exact and must have no sure CVE
         ({22: DEBIAN12, 3306: b"J\0\0\0\n5.5.5-10.11.3-MariaDB-1:10.11.3+maria~deb12\0"}, 3306, "mariadb"),
         ({22: DEBIAN13, 3306: b"J\0\0\0\n11.8.2-MariaDB-ubu2404\0"}, 3306, "mariadb"),
@@ -38,6 +41,8 @@ def main():
         ({22: UBUNTU, 80: HTTP + b"X-Powered-By: PHP/8.1.29-1+ubuntu22.04.1+deb.sury.org+1\r\n"}, 80, "php8.1"),
         ({22: UBUNTU, 80: http(b"nginx", date)}, 80, "apache2"), ({22: UBUNTU, 80: http(b"Apache", b"Age: 9\r\n" + date)}, 80, "apache2"),
         ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "apache2"), ({22: UBUNTU, 6379: b"redis_version:6.0.16\r\n"}, 6379, "redis"),
+        ({22: UBUNTU, 6379: info % b"0123456789abcdef"}, 6379, "redis"), ({6379: info % build.encode()}, 6379, "redis"), ({22: DEBIAN12, 6379: info % build.encode()}, 6379, "redis"),
+        ({22: UBUNTU, 6379: info.replace(b"6.0.16", b"7.4.1") % build.encode()}, 6379, "redis"),
         ({22: UBUNTU, 80: http(b"Apache/2.4.52")}, 80, "apache2"),
         ({22: b"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n", 80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"), ({80: http(b"Apache/2.4.62 (Debian)")}, 80, "apache2"),
         ({22: b"SSH-2.0-OpenSSH_8.7\r\n", 80: http(b"Apache/2.4.62 (Amazon Linux)", b"\r\nPackages for Debian")}, 80, "apache2"),

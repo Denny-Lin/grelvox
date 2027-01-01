@@ -203,6 +203,12 @@ def read(raw, patches):
                 if home == system and all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source)):
                     said = dict(judge(patches, system, source, version), how="date")
                     out[ip, answer["port"], source] = said if confirmed and same[source] == 1 else dict(cautious(said), kind=said["kind"] if confirmed else "unsure")  # other releases can have this date
+            number = re.search(rb"\nredis_build_id:([0-9a-f]{8,16})\r", text)
+            for source in ("redis", "valkey") if number and system else ():
+                version = patches[system].get(source, {}).get("built", {}).get(number.group(1).decode())
+                if version and (source, upstream(version)) in versions:
+                    said = dict(judge(patches, system, source, version), how="build")
+                    out[ip, answer["port"], source] = said if confirmed else dict(cautious(said), kind="unsure")  # another release can have the same package
             line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
             if line and system:
                 for source in patches[system]:
