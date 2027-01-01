@@ -60,7 +60,7 @@ HINTS = [
     ({445}, NTLM + rb".*\x04\0\x02\0\0\0\x03\0", "samba", None, "4.15.13"), ({445}, NTLM + rb".*\x04\0\0\0\x03\0", "samba", "4.15.6", None), ({445}, NTLM, "samba", None, None), ({143, 110}, rb"Dovecot", "dovecot", None, None),
     ({25}, rb"ESMTP Postfix.*\n502 5\.5\.2", "postfix", None, "3.7"), ({25}, rb"ESMTP Postfix.*\n500 5\.5\.2", "postfix", "3.7", "3.9"), ({25}, rb"ESMTP Postfix", "postfix", None, None),
     ({21, 2121}, rb"ProFTPD.* CSID\r", "proftpd-dfsg", "1.3.8", None), ({21, 2121}, rb"ProFTPD.*211 End", "proftpd-dfsg", None, "1.3.8"), ({21, 2121}, rb"ProFTPD", "proftpd-dfsg", None, None),
-    ({21, 2121}, rb"Pure-FTPd", "pure-ftpd", None, None), ({873}, rb"@RSYNCD: 32", "rsync", "3.4", None), ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"), ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
+    ({21, 2121}, rb"Pure-FTPd", "pure-ftpd", None, None), ({873}, rb"@RSYNCD: 32", "rsync", "3.2.7", None), ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"), ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"), ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
     ({53, 5301, 5302}, rb"authors\x04bind.*(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
     (None, rb"Server: nginx\r", "nginx", None, None), (None, rb"Server: Apache\r", "apache2", None, None), (None, rb"Server: Transmission\r", "transmission", None, None),
