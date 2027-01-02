@@ -12,6 +12,7 @@ run on your own computer.
 | on the 1st of a month | [Lab](../.github/workflows/lab.yml), [Program](../.github/workflows/program.yml) | builds all test computers, asks them everything, and counts what is found and what is wrong |
 | on the 3rd of a month | [README](../.github/workflows/readme.yml) | installs the program by following the README |
 | when the list of packages or of releases changes | [Versions at the release](../.github/workflows/released.yml) | makes `data/released.json` again and looks whether it is the same |
+| when the program or a script changes | [Format](../.github/workflows/format.yml) | looks whether all files have the same form: C like the Linux kernel, Python with black. If not, the artifact "format" puts it right with `git apply format.patch` |
 
 No failure sends a mail, and a run is shown as successful even if a job in it failed. So once a month:
 

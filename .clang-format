@@ -1,0 +1,26 @@
+# The style of the Linux kernel (Documentation/process/coding-style.rst), with the 100 columns that its checkpatch allows
+BasedOnStyle: LLVM
+ColumnLimit: 100
+IndentWidth: 8
+TabWidth: 8
+ContinuationIndentWidth: 8
+ConstructorInitializerIndentWidth: 8
+UseTab: Always
+BreakBeforeBraces: Linux
+AllowAllParametersOfDeclarationOnNextLine: false
+AllowShortFunctionsOnASingleLine: None
+AlignTrailingComments: false
+BreakBeforeTernaryOperators: false
+BreakStringLiterals: false
+Cpp11BracedListStyle: false
+AlignEscapedNewlines: Left
+ReflowComments: true
+SortIncludes: false
+IncludeBlocks: Preserve
+PenaltyBreakAssignment: 10
+PenaltyBreakBeforeFirstCallParameter: 30
+PenaltyBreakComment: 10
+PenaltyBreakString: 10
+PenaltyExcessCharacter: 100
+PenaltyReturnTypeOnItsOwnLine: 60
+SpaceAfterCStyleCast: false

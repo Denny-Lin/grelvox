@@ -1,0 +1,37 @@
+# Looks whether all files have the same form: C like the Linux kernel (.clang-format), Python with black. If not, what is
+# missing is kept as the artifact "format": put it in place with "git apply format.patch". A failure only shows in the run
+# and sends no mail.
+name: Format
+
+on:
+  push:
+    paths: ["src/**", "tests/**", "lab/**.py", "data/**.py", .clang-format, .github/workflows/format.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Give all files their form
+        run: |
+          python3 -m venv /tmp/tools && /tmp/tools/bin/pip -q install black==25.1.0
+          clang-format-18 --version; /tmp/tools/bin/black --version
+          # The tables of the releases have one fact on each line, which clang-format would tear apart.
+          find src tests -name '*.[ch]' ! -path 'src/systems/*' -print0 | xargs -0 clang-format-18 -i
+          /tmp/tools/bin/black -q --line-length 120 lab data tests
+          git diff > format.patch; git diff --stat | tail -40
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: format
+          path: format.patch
+          retention-days: 14
+      - name: Nothing may be left to do
+        run: if [ -s format.patch ]; then echo "WRONG form, see the artifact"; exit 1; fi
