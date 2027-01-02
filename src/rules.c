@@ -496,8 +496,8 @@ const size_t n_libraries = sizeof(libraries) / sizeof(*libraries);
 #define NAME(kin, digits, word) .family = kin, .number = digits, .code = word, .name = kin " " digits,
 #define RELEASED(day) .released = day,
 #define UPDATES_UNTIL(day) .until = day,
-#define REPAIRS(least) /* these two are only for the patch data */
-#define REPAIRED(source, cve, version)
+#define REPAIRS(least) .repairs = least,
+#define REPAIRED(source, cve, version) /* only for the patch data */
 #define BACKPORT(sign) .backport = sign,
 #define OWN_SSH(end, whole) .ssh_end = end CHANGED, .ssh = whole CHANGED,
 /* Who builds a package again for another release adds its name at the end, so the last one counts. */

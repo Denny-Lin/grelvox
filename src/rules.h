@@ -52,6 +52,7 @@ struct system {
 	const char *released, *until; /* 2022-04-21 */
 	const char *backport, *ssh_end, *ssh, *mark, *greeting;
 	bool own_postfix;
+	size_t repairs; /* about so many are known at least */
 	struct border borders[BORDERS];
 };
 

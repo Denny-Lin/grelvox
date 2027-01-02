@@ -3,10 +3,11 @@
  *
  *   tests/dump PATCHES RAW.json...
  *   tests/dump */
-#include "../src/rules.h"
+#include "../src/output/output.h"
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int by_words(const void *a, const void *b)
 {
@@ -40,9 +41,12 @@ static void print_systems(void)
 		printf("rule %d %s %s\n", (int)libraries[i].border, libraries[i].source, libraries[i].question);
 	for (int i = 0; i < SYSTEMS; i++) {
 		const struct system *s = &systems[i];
+		struct tm last;
+		time_t over = read_day(s->until, &last) ? timegm(&last) + 86400 : 0;
 
 		printf("%s\n%s\n%s\n%s\n%s\n%s\n", s->name, s->family, s->number, s->code, s->released, s->until);
 		printf("%s\n%s\n%s\n%s\n%s\n%d\n", s->backport, s->ssh_end, s->ssh, s->mark, s->greeting, s->own_postfix);
+		printf("ended %d %d, at least %zu repairs\n", has_ended(s, (double)over - 1), has_ended(s, (double)over), s->repairs);
 		for (int k = 0; k < BORDERS; k++)
 			if (s->borders[k].last)
 				printf("border %d %s %s\n", k, s->borders[k].last, s->borders[k].first);

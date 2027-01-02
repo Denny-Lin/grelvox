@@ -6,8 +6,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#define FEWEST 1000 /* repairs: each release has several thousand */
-
 bool read_day(const char *from, struct tm *to)
 {
 	int y, m, d;
@@ -123,7 +121,7 @@ static void check_data(const struct data *data, const char *url, const struct ea
 			die("%s: it has nothing about %s, so the old data stays", url, systems[system].name);
 		for (size_t i = 0; i < data->n_sources[system]; i++)
 			fixes += data->sources[system][i].n_fixes;
-		if (data->n_sources[system] && fixes < FEWEST)
+		if (data->n_sources[system] && fixes < systems[system].repairs / 10)
 			die("%s: almost no repairs for %s, so the old data stays", url, systems[system].name);
 	}
 	check_date(data, url, earlier);

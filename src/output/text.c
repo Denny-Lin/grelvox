@@ -216,16 +216,28 @@ static void print_system(const struct paper *paper, const struct report *report)
 	fputc('\n', paper->to);
 }
 
-/* A release without free updates: then the patch data stands still too. */
-static void print_outdated(const struct paper *paper, const struct system *system)
+/* Whether the last day with free updates is over */
+bool has_ended(const struct system *system, double now)
 {
 	char today[16];
 
-	day(today, sizeof(today), (double)time(NULL), false);
-	if (strcmp(system->until, today) >= 0)
+	day(today, sizeof(today), now, false);
+	return strcmp(system->until, today) < 0;
+}
+
+/* A release without free updates: then the patch data stands still too. */
+static void print_outdated(const struct paper *paper, const struct report *report)
+{
+	const struct system *system = &systems[report->system];
+	bool may_get_pro = !strcmp(system->family, "Ubuntu");
+
+	for (size_t i = 0; i < report->n; i++) /* it has Ubuntu Pro already */
+		if (report->verdicts[i].version && strstr(report->verdicts[i].version, "+esm"))
+			may_get_pro = false;
+	if (!has_ended(system, (double)time(NULL)))
 		return;
 	fprintf(paper->to, "  OUTDATED  %s has had no free updates since %s. Holes found later are not listed here: install a newer release%s\n",
-		system->name, system->until, !strcmp(system->family, "Ubuntu") ? ", or get Ubuntu Pro" : "");
+		system->name, system->until, may_get_pro ? ", or get Ubuntu Pro" : "");
 }
 
 /* "22/tcp,2222/tcp": all ports with the same package */
@@ -376,7 +388,7 @@ static void print_computer(const struct paper *paper, const struct host *host, c
 
 	print_system(paper, report);
 	if (report->system >= 0)
-		print_outdated(paper, &systems[report->system]);
+		print_outdated(paper, report);
 	summary = print_rows(paper, verdicts, report->n);
 	print_summary(paper, report, &summary);
 	print_unjudged(paper, verdicts, report->n, summary.any);

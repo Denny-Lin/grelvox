@@ -3,6 +3,7 @@ mistake there, and whether something of another system was left in a file that b
 
   python3 tests/releases.py tests/dump
 """
+import csv
 import json
 import os
 import re
@@ -39,6 +40,7 @@ def expected():
         yield from ("%s %s" % (its.family, its.number), its.family, its.number, code, its.released, its.until, its.backport)
         yield from (pattern + see.CHANGED.replace(r"\Z", r"\z") for pattern in (its.ssh_end, its.ssh))
         yield from ("(?i:%s)(?!.*%s)" % (its.mark, see.MARK), its.greeting, str(int(its.own_postfix)))
+        yield "ended 0 1, at least %d repairs" % its.repairs  # in the last second of the last day, and in the next one
         yield from ("border %d %s %s" % (i, *its.borders[name]) for i, (name, _, _) in enumerate(RULES) if name in its.borders)
 
 
@@ -64,6 +66,17 @@ def only(code, pattern, *shapes):
     return all(bool(re.search(pattern, shape % {"number": its.number, "code": other})) == (other == code) for other, its in see.SYSTEMS.items() for shape in shapes)
 
 
+def right_days(its, folder="/usr/share/distro-info"):
+    """Whether Ubuntu and Debian tell the same days, as far as the computer knows them"""
+    path = os.path.join(folder, its.family.lower() + ".csv")
+    if not os.path.exists(path):
+        return True
+    with open(path) as file:
+        rows = [row for row in csv.DictReader(file) if row["series"] == its.code]
+    last = "eol" if its.family == "Ubuntu" else "eol-lts"
+    return all((row["release"] or its.released) == its.released and (row.get(last) or its.until) == its.until for row in rows)
+
+
 def main():
     with open(os.path.join(HERE, "docs", "grelvox.1")) as file:
         manual = re.search(r"It knows .*", file.read())[0]
@@ -85,11 +98,12 @@ def main():
         end = "%(number)s.1" if its.family == "Ubuntu" else "%(number)s+1"
         others = [other.mark for name, other in see.SYSTEMS.items() if name != code]
         checks.update({code + ": " + what: fine for what, fine in {
+            "the days are those of distro-info": right_days(its),
             "the days": re.fullmatch(r"(\d{4}-\d\d-\d\d ){2}", "%s %s " % (its.released, its.until)) is not None and its.released < its.until,
             "the sign of newer packages": only(code, re.escape(its.backport), "~bpo" + end), "the packages of SSH": only(code, its.ssh + see.CHANGED, "1-1~bpo" + end, *(["1-1ubuntu0.%(number)s.1"] if its.family == "Ubuntu" else ["1-1+deb%(number)su1", "1-1~deb%(number)su1"])),
             "the end of its packages of SSH": its.family == "Ubuntu" or only(code, its.ssh_end + see.CHANGED, "+deb%(number)su1"),
             "the mark of other packages": only(code, "(?i:" + its.mark + ")", "-1~%(code)s", "-1~deb%(number)su1" if its.family == "Debian" else "-1~%(number)s.1"),
-            "its name is known as one": re.search(see.MARK, "-1~" + code) is not None, "the greeting": its.family in its.greeting, "it stands behind the older ones of its family": [other for other in see.SYSTEMS.values() if other.family == its.family and other.released > its.released] == [other for other in list(see.SYSTEMS.values())[list(see.SYSTEMS).index(code) + 1:] if other.family == its.family],
+            "its name is known as one (MARK in src/rules.h and lab/see.py)": re.search(see.MARK, "-1~" + code) is not None, "the greeting": its.family in its.greeting, "it stands behind the older ones of its family": [other for other in see.SYSTEMS.values() if other.family == its.family and other.released > its.released] == [other for other in list(see.SYSTEMS.values())[list(see.SYSTEMS).index(code) + 1:] if other.family == its.family],
             "each border goes up": all(older(*border) for border in its.borders.values()),
             "no border of another system": not any(re.search(mark, version) for mark in others for border in its.borders.values() for version in border),
             "a test has an SSH server with it": re.search(r'(?m)^SHOWN = .*"%s": b"' % code, shown) is not None,
