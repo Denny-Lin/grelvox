@@ -120,14 +120,16 @@ def days_to_come(system, now, today):
 
 
 def withdrawn(system, now, before, days):
-    """A repair that is gone together with its version"""
+    """A repair that is gone, or names an older version than before, together with the version that brought it. Then computers
+    without it would look repaired."""
     found = []
     for source in sorted(before.keys() & now.keys()):
-        gone = set(before[source].get("past", ())) - set(now[source].get("past", ()))
-        lost = sorted(cve for cve, version in before[source]["fixed"].items() if cve not in now[source]["fixed"] and version in gone)
-        found += [(system, source, lost[0], before[source]["fixed"][lost[0]])] if lost else []
+        gone, fixed = set(before[source].get("past", ())) - set(now[source].get("past", ())), now[source]["fixed"]
+        was = {cve: version for cve, version in before[source]["fixed"].items() if version in gone}
+        lost = sorted(cve for cve, version in was.items() if cve not in fixed or older(fixed[cve], version))
+        found += [(system, source, lost[0], was[lost[0]])] if lost else []
     if len(found) > (0 if days <= 3 else 1):
-        yield "%s %s: the repair of %s is gone, and its version %s as well" % found[0]
+        yield "%s %s: the repair of %s is gone or went back, and its version %s is gone" % found[0]
 
 
 def size(system, now):

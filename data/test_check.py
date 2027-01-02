@@ -68,6 +68,16 @@ def replaced(data):
     about["fixed"] = {cve: last + ".1" if version == last else version for cve, version in about["fixed"].items()}
 
 
+def taken_back(data):
+    """Two packages lose their last update, and its repairs name the one before."""
+    for source in ("memcached", "haproxy"):
+        about = data["bookworm"][source]
+        last = check.newest(about["past"])
+        about["past"] = [version for version in about["past"] if version != last]
+        before = check.newest(about["past"])
+        about["fixed"] = {cve: before if version == last else version for cve, version in about["fixed"].items()}
+
+
 def older_repair(data):
     """Every repair of a package names the first update that there was, so nearly all computers seem to have them."""
     about = data["jammy"]["apache2"]
@@ -326,7 +336,7 @@ BROKEN = {
     "two repairs less in some packages": two_each, "six repairs of a package went back": some_back(6, "apache2"), "eleven repairs went back": several(some_back(5, "apache2", "bind9"), some_back(1, "nginx")), "a package of the day before": older_package, "three repairs in some packages went back": some_back(3, "apache2", "bind9", "openssh", "nginx"),
     "the newest versions of three packages gone": before(3, repairs=0), "one version and a day less": lambda data: before(1, repairs=0, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
-    "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "the same in Debian": lambda data: new_postgres(data, "trixie", "postgresql-17", "17.99-0+deb13u1"),
+    "the last update of two packages taken back": taken_back, "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "the same in Debian": lambda data: new_postgres(data, "trixie", "postgresql-17", "17.99-0+deb13u1"),
     "a version of next year": lambda data: data["bookworm"]["samba"]["times"].update({max(data["bookworm"]["samba"]["times"]): 1893456000}), "a tenth of the severities gone": rated(lambda i, word, score: [None, None] if i % 10 == 0 else [word, score]), "five repairs less": some_lost(5), "one version less in forty packages": one_each("versions", 40, least=3), "a repair in many packages went back": one_each("fixed", 28, first_of, least=3), "all holes critical": rated(lambda i, word, score: ["critical", score]),
     "all scores the same": rated(lambda i, word, score: [word, 5.1]), "every hole used in attacks": lambda data: data.update(exploited=sorted({*data["exploited"], *data["severity"]})),
     "no severity": lambda data: data.pop("severity"), "no list of attacks": lambda data: data.pop("exploited"), "a short list of attacks": lambda data: data.update(exploited=["CVE-2023-44487"]),
