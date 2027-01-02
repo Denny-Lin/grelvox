@@ -73,6 +73,7 @@ HINTS = [
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"), ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
     ({53, 5301, 5302}, rb"authors\x04bind.{0,4000}(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
     (None, rb"Server: nginx\r", "nginx", None, None), (None, rb"Server: Apache\r", "apache2", None, None), (None, rb"Server: Transmission\r", "transmission", None, None),
+    (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat11/tomcat-users\.xml</code>", "tomcat11", None, None),
     (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat10/tomcat-users\.xml</code>", "tomcat10", None, None), (None, OWN + rb".*<title>Apache Tomcat</title>.*<code>/etc/tomcat9/tomcat-users\.xml</code>", "tomcat9", None, None),
     ({5222}, rb"This server does not serve ", "prosody", None, None),
     (None, rb"(?i)<title>[^<]*Privoxy|Privoxy@", "privoxy", None, None), ({88}, rb"CLIENT_NOT_FOUND|PROCESS_TGS", "krb5", None, None), ({3690}, rb"\( success \( 2 2 ", "subversion", None, None),
@@ -459,7 +460,7 @@ WITHIN = rb"(?:(?!\nHTTP/1\.|(?<!\r)\n<!doctype).)*?"  # not beyond the first an
 # The second part is there where the owner set a time limit.
 RULED = (rb"\A(?:.{4})?(?:\x04\0\0\(.{4})?[\x1e\x20]\0\0\nUnknown filter rule: `?lab rule'?\n.\0\0\nrsync error: syntax or usage error \(code 1\) at exclude\.c\(%s\) "
          rb"\[sender=%s\]\n(?:\x04\0\0\]\x01\0\0\0)?\Z")
-REFUSED = rb"\A(?:.{4})?\x1b\0\0\x08ERROR: module is read only\n.\0\0\x08rsync error: syntax or usage error \(code 1\) at main\.c\(%s\) \[Receiver=3\.2\.7\]\n\Z"
+REFUSED = rb"\A(?:.{4})?\x1b\0\0\x08ERROR: module is read only\n.\0\0\x08rsync error: syntax or usage error \(code 1\) at main\.c\(%s\) \[Receiver=%s\]\n\Z"
 # The whole answer of Unbound about localhost, for other programs make theirs even too: 54 bytes without any option, or 468 with zeros
 LOCAL = rb"\x12%s\x85\x80\x00\x01\x00\x01\x00\x00\x00\x01\x09localhost\x00\x00\x01\x00\x01\xc0\x0c\x00\x01\x00\x01\x00\x00\x2a\x30\x00\x04\x7f\x00\x00\x01\x00\x00\x29\x04\xd0\x00\x00\x00\x00"
 SHORT, LONG = rb"\x00\x36" + LOCAL + rb"\x00\x00", rb"\x01\xd4" + LOCAL + rb"\x01\x9e\x00\x0c\x01\x9a\x00{410}"
@@ -512,8 +513,9 @@ MARKS = [
     ("RSYNC_3_5_AFTER_3_4", "rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"\d+", rb"3\.4\.1"), RULED % (rb"\d+", rb"3\.5\.0"), True),
     ("RSYNC_LINE_1213_UBUNTU", "rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), True),
     ("RSYNC_LINE_1213_DEBIAN", "rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), True),
-    ("RSYNC_LINE_1159", "rsync", "refusal", 4, rb"", REFUSED % rb"1150", REFUSED % rb"11(?:59|68)", True),
-    ("RSYNC_LINE_1168", "rsync", "refusal", 4, rb"", REFUSED % rb"11(?:50|59)", REFUSED % rb"1168", True),
+    ("RSYNC_LINE_1159", "rsync", "refusal", 4, rb"", REFUSED % (rb"1150", rb"3\.2\.7"), REFUSED % (rb"11(?:59|68)", rb"3\.2\.7"), True),
+    ("RSYNC_LINE_1168", "rsync", "refusal", 4, rb"", REFUSED % (rb"11(?:50|59)", rb"3\.2\.7"), REFUSED % (rb"1168", rb"3\.2\.7"), True),
+    ("RSYNC_LINE_3_4_1", "rsync", "refusal", 4, rb"", REFUSED % (rb"1150", rb"3\.4\.1"), REFUSED % (rb"11(?:59|68)", rb"3\.4\.1"), True),
 ]
 
 

@@ -82,7 +82,7 @@ jobs:
         timeout-minutes: 10
         env:
           ACCEPT: ${{ inputs.accept }}
-          FIRST: 54e1b4960782f4496eb231121e0b216f63c71ae7
+          FIRST: 3977b60d0db17f0e2da96c00feb54e33333f0088
         run: |
           git fetch -q --depth 1 origin "$FIRST" && git worktree add -q first "$FIRST"
           make -C first -j4 grelvox > /dev/null

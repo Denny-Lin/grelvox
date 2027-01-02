@@ -141,7 +141,7 @@ def special(patches):
 
 def marks(patches):
     """Answers that a fix changed, and things that look like them. Returns the number of wrong ones."""
-    ssh = {"jammy": UBUNTU, "noble": b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n", "trixie": DEBIAN13, "bookworm": DEBIAN12}
+    ssh = {"jammy": UBUNTU, "noble": b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n", "trixie": DEBIAN13, "bookworm": DEBIAN12, "resolute": b"SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3\r\n"}
 
     def group(system, source, port, question, *parts, more=(), closed=None):
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": q, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in ((22, "banner", ssh[system]), *more, (port, question, *parts))]
@@ -198,10 +198,11 @@ def marks(patches):
     ftp = lambda control, last: group("jammy", "proftpd-dfsg", 21, "quoted", b"220 ProFTPD Server (Debian) [a]\r\n", control, last, more=[(21, "banner", b"220 ProFTPD 1.3.7c Server\r\n")])  # noqa: E731
     proxy = lambda system, question, *parts: group(system, "squid", 3128, question, *parts, more=[(3128, "http /", web(b"400", b"squid/%s" % (b"6.13" if system == "trixie" else b"5.7"), b"X-Squid-Error: ERR_INVALID_URL 0\r\n"))])  # noqa: E731
     asked = lambda end: web(b"501", b"squid/6.13", b"X-Squid-Error: ERR_UNSUP_REQ 0\r\n").replace(b"body", b"<pre>GET / HTTP/1.1" + end)  # noqa: E731
-    copy = lambda line: group("jammy", "rsync", 873, "refusal", HELLO, LIST, HELLO, b"@RSYNCD: OK\n", b"\xa1\x8f6k\x1b\0\0\x08ERROR: module is read only\nM\0\0\x08rsync error: syntax or usage error (code 1) at main.c(%s) [Receiver=3.2.7]\n" % line)  # noqa: E731
+    copy = lambda line, system="jammy", version=b"3.2.7": group(system, "rsync", 873, "refusal", greet(system, None), LIST, greet(system, None), b"@RSYNCD: OK\n", b"\xa1\x8f6k\x1b\0\0\x08ERROR: module is read only\nM\0\0\x08rsync error: syntax or usage error (code 1) at main.c(%s) [Receiver=%s]\n" % (line, version))  # noqa: E731
     HELLO, LIST = b"@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n", b"files\tx\n@RSYNCD: EXIT\n"
     greet = lambda system, greeting: b"@RSYNCD: %s sha512 sha256 sha1 md5 md4\n" % (greeting or (b"31.0" if system in ("jammy", "noble") else b"32.0"))  # noqa: E731
     rule = lambda system, line, version, greeting=None: group(system, "rsync", 873, "rule", greet(system, greeting), LIST, greet(system, greeting), b"@RSYNCD: OK\n", b"\x81\xfe", b"$\x8f6k \0\0\x0aUnknown filter rule: `lab rule'\nN\0\0\x0arsync error: syntax or usage error (code 1) at exclude.c(%s) [sender=%s]\n\4\0\0]\1\0\0\0" % (line, version))  # noqa: E731
+    late = [system for system in ("trixie", "resolute") if system in patches]
     lies = [b"@RSYNCD: OK\nrsync error: x (code 1) at %s [%s=3.2.7]\n" % x for x in ((b"main.c(1150)", b"Receiver"), (b"exclude.c(1212)", b"sender"))]
     END = b"\0\0\x0arsync error: syntax or usage error (code 1) at exclude.c(1213) [sender=%s]\n\4\0\0]\1\0\0\0"
     WORDS = [base64.b64encode(x).decode() for x in (HELLO, LIST, HELLO)]
@@ -223,6 +224,7 @@ def marks(patches):
         "Varnish behind another server": is_(varnish(cache(b"404 x"), cache(b"404 x"), port=80), {"mark": False}), "Varnish with a broken control": is_(varnish(b"HTTP/1.1 400 Bad Request\r\n\r\n", cache(b"404 x")), {"mark": False}),
         "ProFTPD before": is_(ftp(b"200 NOOP command successful\r\n", b"200 NOOP command successful\r\n"), {"mark": True}), "ProFTPD with a broken control": is_(ftp(b"500 no\r\n", b"500 no\r\n"), {"mark": False}),
         "rsync and its lines": [is_(copy(n), {"mark": True}) and copy(n)["likely"] for n in (b"1150", b"1159", b"1168")] == sorted({copy(n)["likely"] for n in (b"1150", b"1159", b"1168")}, reverse=True),
+        "rsync 3.4.1 and its lines": all(is_(copy(n, system, b"3.4.1"), {"mark": True}) for system in late for n in (b"1150", b"1159")) and all(copy(b"1150", system, b"3.4.1")["likely"] > copy(b"1159", system, b"3.4.1")["likely"] for system in late),
         "rsync and a rule": rule("jammy", b"1212", b"3.2.7")["likely"] > rule("jammy", b"1213", b"3.2.7")["likely"] > rule("jammy", b"136", b"3.2.8")["likely"] == 0 and rule("bookworm", b"1212", b"3.2.7")["likely"] > rule("bookworm", b"1213", b"3.2.7")["likely"] > rule("bookworm", b"136", b"3.5.0")["likely"] == 0,
         "rsync and a rule on Debian 13": rule("trixie", b"1213", b"3.4.1")["likely"] == sum(v >= "3.5" for v in patches["trixie"]["rsync"]["fixed"].values()) > 0 and is_(rule("trixie", b"1213", b"3.4.1"), {"mark": True}), "rsync of another system": is_(rule("bookworm", b"1212", b"3.2.7", b"31.0"), {"mark": False}) and is_(rule("jammy", b"1212", b"3.2.7", b"32.0"), {"mark": False}),
         "rsync and a text that the owner wrote": all(is_(lied(q, lie, last), {"mark": False, "likely": 0}) for q in ("rule", "refusal") for lie in lies for last in (b"@RSYNCD: AUTHREQD abc\n", b"@ERROR: Unknown module 'x'\n", b"")),
@@ -535,13 +537,14 @@ def main():
                 fine = fine and not said["likely"]  # nothing proves the release
             wrong += not fine
             print("ok   " if fine else "WRONG", source, said["kind"], said["system"], len(said["open"]), list(answers.values())[-1][:60])
+    packages = {name for system in see.SYSTEMS for one in patches.get(system, {}) for name in (one, see.family(one))}
     for answer, source, version in examples.cases():
         said = set()  # the same answer on a computer of each release
-        for ssh in (UBUNTU, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.3\r\n", DEBIAN12, DEBIAN13):
+        for ssh in (UBUNTU, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.3\r\n", b"SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3.2\r\n", DEBIAN12, DEBIAN13):
             raw = [{"ip": "a", "port": 22, "kind": "tcp", "question": "banner", "answers": [base64.b64encode(ssh).decode()]}, answer, *examples.ALSO.get(answer["port"], [])]
             said |= {name for ip, port, name in judge(raw, patches) if port == answer["port"]}
         found = dict(see.shown(answer)[0])
-        fine = found.get(source) == version if version else source not in found and source in {*said, *map(see.family, said)}
+        fine = found.get(source) == version if version else source not in found and (source in {*said, *map(see.family, said)} or source not in packages)  # patch data from before a new release has less
         wrong += not fine
         print("ok   " if fine else "WRONG", "example for", source, version, "" if fine else (found, said))
     for rule in examples.without(answer for raw in CASES for answer in raw):

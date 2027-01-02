@@ -88,6 +88,8 @@ gcc-11
 gcc-12
 gcc-13
 gcc-14
+gcc-15
+gcc-16
 gcc-9
 gcc-defaults
 gdk-pixbuf
@@ -296,6 +298,7 @@ mumble
 munin
 mustache.js
 mysql-8.0
+mysql-8.4
 nagios-nrpe
 nats-server
 ncurses
@@ -317,6 +320,7 @@ ntpsec
 nut
 openjdk-17
 openjdk-21
+openjdk-25
 openjdk-lts
 openjpeg2
 openldap
@@ -337,6 +341,7 @@ php8.1
 php8.2
 php8.3
 php8.4
+php8.5
 pinentry
 pipewire
 pixman
@@ -349,6 +354,7 @@ postgresql-14
 postgresql-15
 postgresql-16
 postgresql-17
+postgresql-18
 postgresql-common
 privoxy
 procps
@@ -367,6 +373,7 @@ python3.10
 python3.11
 python3.12
 python3.13
+python3.14
 qpdf
 qtbase-opensource-src
 rabbitmq-server
@@ -375,6 +382,7 @@ rpcbind
 rsync
 rsyslog
 rtmpdump
+rust-coreutils
 samba
 sed
 sensible-utils
@@ -400,6 +408,7 @@ tiff
 tigervnc
 tinyproxy
 tomcat10
+tomcat11
 tomcat9
 transmission
 twitter-bootstrap3

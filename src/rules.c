@@ -96,6 +96,7 @@ const struct hint hints[] = {
 	{{0}, "Server: nginx\\r", "nginx", NULL, NULL},
 	{{0}, "Server: Apache\\r", "apache2", NULL, NULL},
 	{{0}, "Server: Transmission\\r", "transmission", NULL, NULL},
+	{{0}, OWN ".*<title>Apache Tomcat</title>.*<code>/etc/tomcat11/tomcat-users\\.xml</code>", "tomcat11", NULL, NULL},
 	{{0}, OWN ".*<title>Apache Tomcat</title>.*<code>/etc/tomcat10/tomcat-users\\.xml</code>", "tomcat10", NULL, NULL},
 	{{0}, OWN ".*<title>Apache Tomcat</title>.*<code>/etc/tomcat9/tomcat-users\\.xml</code>", "tomcat9", NULL, NULL},
 	{{5222}, "This server does not serve ", "prosody", NULL, NULL},
@@ -236,6 +237,9 @@ const struct mark marks[] = {
 	{RSYNC_LINE_1168, "rsync", "refusal", 4, "",
 	 "\\A(?:.{4})?\\x1b\\0\\0\\x08ERROR: module is read only\\n.\\0\\0\\x08rsync error: syntax or usage error \\(code 1\\) at main\\.c\\(11(?:50|59)\\) \\[Receiver=3\\.2\\.7\\]\\n\\z",
 	 "\\A(?:.{4})?\\x1b\\0\\0\\x08ERROR: module is read only\\n.\\0\\0\\x08rsync error: syntax or usage error \\(code 1\\) at main\\.c\\(1168\\) \\[Receiver=3\\.2\\.7\\]\\n\\z", true},
+	{RSYNC_LINE_3_4_1, "rsync", "refusal", 4, "",
+	 "\\A(?:.{4})?\\x1b\\0\\0\\x08ERROR: module is read only\\n.\\0\\0\\x08rsync error: syntax or usage error \\(code 1\\) at main\\.c\\(1150\\) \\[Receiver=3\\.4\\.1\\]\\n\\z",
+	 "\\A(?:.{4})?\\x1b\\0\\0\\x08ERROR: module is read only\\n.\\0\\0\\x08rsync error: syntax or usage error \\(code 1\\) at main\\.c\\(11(?:59|68)\\) \\[Receiver=3\\.4\\.1\\]\\n\\z", true},
 };
 const size_t n_marks = sizeof(marks) / sizeof(*marks);
 

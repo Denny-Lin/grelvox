@@ -25,6 +25,7 @@ from order import older
 
 CODENAMES = {about.family[0].lower() + about.number[:2]: code for code, about in see.SYSTEMS.items()}  # {"u22": "jammy"}: how the computers of the lab are called
 # Port: name of the protocol and the source packages behind it, by role of the computer ("" is all).
+TOMCATS = ["tomcat9", "tomcat10", "tomcat11"]
 PORTS = {
     21: ("FTP", {"": "vsftpd", "m": "proftpd-dfsg"}), 2121: ("FTP", {"": "pure-ftpd"}), 22: ("SSH", {"": "openssh"}), 2222: ("SSH", {"": "dropbear"}),
     23: ("Telnet", {"": "inetutils"}), 25: ("SMTP", {"m": "postfix", "r": "exim4"}), 53: ("DNS", {"": "bind9", "r": "dnsmasq"}),
@@ -74,7 +75,9 @@ def truths(work, patches):
             if not re.search(r"^(tcp +LISTEN|udp +UNCONN)\s+\d+\s+\d+\s+(?!127\.|\[::1\])\S*:%d\s" % port, listening, re.M):
                 continue
             for source, version in installed.items():
-                if not fits(source, wanted.get(role, wanted.get("", ""))) or source == "tomcat9" and "tomcat10" in installed:  # then only its library is there
+                if not fits(source, wanted.get(role, wanted.get("", ""))):
+                    continue
+                if source in TOMCATS and any(newer in installed for newer in TOMCATS[TOMCATS.index(source) + 1:]):  # the newest one has the port
                     continue
                 about = patches[system].get(source, {"fixed": {}, "notices": {}, "open": []})
                 first = {c for c in about["fixed"] if see.misses(about, c, version)}

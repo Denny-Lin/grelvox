@@ -49,6 +49,7 @@ EXAMPLES = [ # port, question, program, the version that the rule finds (None: i
     (123, "readvar", "ntpsec", "1.2.1", b'system="Linux/6.1.0", version="ntpd ntpsec-1.2.1",\r\n'), (3478, "binding", "coturn", "4.5.2", b"\0\x08\0\x01\r\x97\xac\x1e\0\x0c\x80\x22\0\x18Coturn-4.5.2 'dan Eider'"),
     (3050, "version", "firebird3.0", "3.0", b"LI-V6.3.8.33535 Firebird 3.0"), (9102, "version", "bacula", "9.6.7", b"2000 OK Bacula 9.6.7 (10 December 2020)"),
     (445, "ntlm", "samba", None, b"NTLMSSP\0\x02\0\0\0" + bytes(36) + b"\x06\x01\0\0\0\0\0\x0f\x02\0\x02\0A\0\x04\0\0\0\x03\0\x02\0a\0"), (3389, "ntlm", "xrdp", None, b"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0"),
+    (8080, "http /", "tomcat11", None, b'HTTP/1.1 200 \r\nAccept-Ranges: bytes\r\nETag: W/"1905-1798870502456"\r\nContent-Type: text/html\r\n\r\n<title>Apache Tomcat</title><code>/etc/tomcat11/tomcat-users.xml</code>'),
     (8080, "http /", "tomcat9", None, b'HTTP/1.1 200 \r\nAccept-Ranges: bytes\r\nETag: W/"1895-1798855491059"\r\nContent-Type: text/html\r\n\r\n<title>Apache Tomcat</title><code>/etc/tomcat9/tomcat-users.xml</code>'),
     (5222, "stream", "prosody", None, b"<stream:error><text xmlns='urn:ietf:params:xml:ns:xmpp-streams'>This server does not serve a</text>"),
     (3690, "greeting", "subversion", None, b"( success ( 2 2 ( ) ( edit-pipeline svndiff1 ) ) ) "), (9418, "error", "git", None, b"0033ERR access denied or repository not exported: /"),
