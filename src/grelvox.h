@@ -144,6 +144,7 @@ struct data {
 int64_t time_of(const struct json *number);
 bool read_day(const char *from, struct tm *to); /* 2027-01-31 */
 void load_data(struct data *data, const char *path);
+void warn_if_less(const struct data *data);
 struct source *source_of(const struct data *data, int system, const char *name);
 const char *plain(struct pool *pool, const char *version);
 const char *upstream(struct pool *pool, const char *version);

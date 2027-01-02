@@ -296,6 +296,7 @@ void load_data(struct data *data, const char *path)
 	const char *why = NULL;
 	struct json *all = read_json(pool, read_file(pool, path), &why), *lines;
 	struct ratings ratings = {0};
+	bool any = false;
 
 	if (!all)
 		die("%s: %s", path, why);
@@ -305,8 +306,11 @@ void load_data(struct data *data, const char *path)
 		const struct json *from = at(all, systems[system].code);
 		struct source *out;
 
-		if (!from || from->kind != OBJECT || !from->n)
+		if (!from) /* the file is older than this release. The others do not need it. */
+			continue;
+		if (from->kind != OBJECT || !from->n)
 			die("%s: no data about %s", path, systems[system].name);
+		any = true;
 		out = take(pool, from->n * sizeof(*out));
 		for (size_t i = 0; i < from->n; i++) {
 			out[i].name = from->names[i].p;
@@ -317,6 +321,8 @@ void load_data(struct data *data, const char *path)
 		data->sources[system] = out;
 		data->n_sources[system] = from->n;
 	}
+	if (!any)
+		die("%s: no data about any system", path);
 	lines = at(all, "postgres lines");
 	for (size_t i = 0; lines && lines->kind == OBJECT && i < lines->n; i++)
 		data->n_lines += lines->in[i].kind == OBJECT ? lines->in[i].n : 0;
@@ -335,6 +341,14 @@ void load_data(struct data *data, const char *path)
 					out->versions[out->n++] = names->in[v].words.p;
 		}
 	data->date = words_at(at(all, "about"), "date");
+}
+
+/* Older data than the program: a computer with a release that it lacks can look like one of the next release */
+void warn_if_less(const struct data *data)
+{
+	for (int system = 0; system < SYSTEMS; system++)
+		if (!data->n_sources[system])
+			fprintf(stderr, "grelvox: the patch data has nothing about %s, so such a computer can be taken for another one: grelvox --update\n", systems[system].name);
 }
 
 struct source *source_of(const struct data *data, int system, const char *name)
@@ -398,7 +412,7 @@ bool update_data(const char *url, const char *path)
 
 		for (size_t k = 0; k < data.n_sources[i]; k++)
 			fixes += data.sources[i][k].n_fixes;
-		if (fixes < 1000) /* each release has several thousand */
+		if (data.n_sources[i] && fixes < 1000) /* each release has several thousand */
 			die("%s: almost no repairs for %s, so the old data stays", url, systems[i].name);
 	}
 	if (!read_day(data.date, &date))

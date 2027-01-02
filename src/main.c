@@ -850,6 +850,7 @@ int main(int argc, char **argv)
 			die("there is no patch data yet. Get it with: grelvox --update");
 	}
 	load_data(&w.data, data);
+	warn_if_less(&w.data);
 	if (!quiet)
 		warn_if_old(&w.data);
 	if (again) /* before the new files begin */

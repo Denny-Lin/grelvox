@@ -472,6 +472,24 @@ with open(os.path.join(FOLDER, "small.json"), "w") as file:
 with open(os.path.join(FOLDER, "fixed.json"), "w") as file:
     json.dump([kept(22, ssh.split(b"Ubuntu")[0] + b"Ubuntu-3ubuntu0.13\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nServer: lighttpd/1.4.63\r\n\r\n", "http /")], file)
 fixed = run("--data", os.path.join(FOLDER, "small.json"), "--recheck", os.path.join(FOLDER, "fixed.json"))
+SHOWN = {"jammy": b"8.9p1 Ubuntu-3ubuntu0.10", "noble": b"9.6p1 Ubuntu-3ubuntu13.3", "bookworm": b"9.2p1 Debian-2+deb12u3", "trixie": b"10.0p2 Debian-7"}
+with open(os.path.join(FOLDER, "each.json"), "w") as file:  # a computer of each release
+    json.dump([dict(kept(22, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), ip="192.0.2.%d" % i) for i, x in enumerate(SHOWN.values(), 1)], file)
+lacking = {}
+for left_out in (None, *SHOWN, "all of them"):
+    with open(os.path.join(FOLDER, "less.json"), "w") as file:
+        json.dump({name: one for name, one in json.load(open(sys.argv[2])).items() if name != left_out and (left_out != "all of them" or name not in SHOWN)}, file)
+    lacking[left_out] = run("--data", os.path.join(FOLDER, "less.json"), "--recheck", os.path.join(FOLDER, "each.json"))
+
+
+def lacks(system):
+    """Without the data of one release nothing changes for the others, and its computers are not called up to date."""
+    whole, less = ({h["host"]: h for h in lacking[name]["json"]["hosts"]} for name in (None, system))
+    other = [address for address in whole if whole[address] != less[address]]
+    return (other == ["192.0.2.%d" % (list(SHOWN).index(system) + 1)] and less[other[0]]["system"] is None and whole[other[0]]["system"] + "," in lacking[system]["errors"]
+            and lacking[system]["errors"].count("has nothing about") == 1)
+
+
 RATED = {"CVE-1": ["low", 9.8], "CVE-2": [None, 9.0], "CVE-3": ["high", None], "CVE-4": [None, 0], "CVE-5": [None, None], "CVE-6": ["medium", 3.9], "CVE-7": ["odd", 11], "CVE-8": 5, "CVE-9": ["critical"], "CVE-10": [7.5, "high"]}
 EDGES = {"CVE-12": [None, 7.0], "CVE-13": [None, 6.9], "CVE-14": [None, 4.0], "CVE-15": [None, 3.9]}
 FILL = {"CVE-1999-%d" % (i * 7919 % 1000): ["low", 1.0] for i in range(1000)}  # not in order
@@ -598,6 +616,7 @@ tests = {
     "a long page does not hide the next question": host(done["large"])["finished"] and OPEN[6081]["visits"] > 2 and any(a["question"] == "no host" and len(a["answers"]) > 1 for a in done["large"]["raw"]),
     "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "is none of Ubuntu" not in two["text"],
+    "data without one release": all(map(lacks, SHOWN)) and not lacking[None]["errors"], "data without any release": lacking["all of them"]["code"] == 2 and "no data about any system" in lacking["all of them"]["errors"],
     "an older release with a part of a known one": host(torn)["system"] is None and host(torn)["mixed"] and "different systems" in torn["text"],
     "a package made for an older release tells that release": host(moved)["system"] == "Debian 12" and not host(moved)["mixed"] and "there is no data for" in moved["text"] and "Not judged: " in moved["text"],
     "one left package or an SSH server built at home tell no release": [(h["system"], h["mixed"]) for h in sorted(left["json"]["hosts"], key=lambda h: h["host"])] == [(None, False)] * 3 + [(None, True)] and left["text"].count("not clear") == 3,
