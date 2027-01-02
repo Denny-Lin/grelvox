@@ -6,6 +6,8 @@ on:
   push:
     paths: ["src/**", "tests/**", lab/see.py, lab/ask.py, "lab/ports*", "docs/**", Makefile, .github/workflows/program.yml]
   workflow_dispatch:
+  schedule:
+    - cron: "23 11 1 * *"  # each month, after the lab
 
 permissions:
   contents: read
@@ -142,3 +144,17 @@ jobs:
         with:
           name: guards-${{ matrix.image }}
           path: work/guards-*
+
+  failed:
+    needs: [data, build, scan, guards]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/failed.sh

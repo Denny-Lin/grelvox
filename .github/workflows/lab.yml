@@ -6,6 +6,8 @@ on:
   push:
     paths: ["lab/**", "!lab/score.py", .github/workflows/lab.yml]
   workflow_dispatch:
+  schedule:
+    - cron: "23 5 1 * *"  # each month with the packages of that day
 
 permissions:
   contents: read
@@ -207,3 +209,17 @@ jobs:
         with:
           name: answers-${{ matrix.os }}
           path: work
+
+  failed:
+    needs: [scan, patches, limits, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/failed.sh

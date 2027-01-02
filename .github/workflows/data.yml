@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: data-${{ github.ref }}
@@ -117,9 +118,6 @@ jobs:
           sed 's/.*/- & -/' data/sources.txt | python3 -I -u lab/patches.py patches.json new/patches.json.gz | grep -v 'versions in the changelog'
           gzip -9n patches.json
           python3 -I data/check.py patches.json.gz new/patches.json.gz
-      - name: Say it where it can be seen  # the run stays green, so that it sends no mail
-        if: failure()
-        run: echo "::warning title=A second site fails::Without ${{ matrix.sites }} the patch data is not the same. See the log."
 
   # Only this job may write, and it only passes the file on: it does not open it. Without a good file there is no
   # artifact, and it stops at the download.
@@ -157,3 +155,17 @@ jobs:
         if: always()
         timeout-minutes: 5
         run: bash data/publish.sh repair
+
+  failed:
+    needs: [make, without, publish]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/failed.sh
