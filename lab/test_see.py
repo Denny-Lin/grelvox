@@ -342,6 +342,10 @@ def times(patches):
         see.guess(small, "jammy", [(port, "clock", {"kind": "exact", "version": clock, "group": [clock], "maybe": set(), **more}), (2, "app", app)])
         return app.get("guess"), app.get("guess fixed")
 
+    # Debian 11 got an update of Apache in the same second as Debian 12.
+    shared = (80, "http /", HTTP + b"Server: Apache/2.4.62 (Debian)\r\nLast-Modified: Fri, 04 Oct 2024 15:21:08 GMT\r\n\r\n")
+    alone = ask(patches, shared).get(("a", 80, "apache2"), {}).get("guess")
+    beside = ask(patches, shared, (53, "version", b"9.16.50-1~deb11u2-Debian")).get(("a", 80, "apache2"), {}).get("guess")
     june = b"Last-Modified: " + email.utils.formatdate(int(next(d for d, v in patches["jammy"]["apache2"]["dates"].items() if v == "2.4.52-1ubuntu4.21")), usegmt=True).encode() + b"\r\n"
     # The days of a package: of its security update, or from the first day on that some could have it to its point release.
     made, dsa, point = ((datetime.date(2023, m, 1) - datetime.date(1970, 1, 1)).days * see.DAY for m in (7, 8, 10))
@@ -402,6 +406,7 @@ def times(patches):
         "the time stays a guess": told()["guess"] <= told()["maybe"] and not told()["guess"] & told()["likely"],
         "without SSH one program speaks only for its own port": "guess" not in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
         "without SSH two programs speak for the computer": "guess" in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (53, "version", b"9.18.39-0ubuntu0.22.04.3-Ubuntu"), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
+        "a date of two releases": alone and beside is None,
         "an old image of PHP does not date its computer": told((8080, "http /", HTTP + b"X-Powered-By: PHP/8.1.2\r\n\r\n"))["guess"] in (None, told()["guess"]),
         "a kernel that still runs": told(ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n")["guess"] == (told((9100, "http /metrics", kernel), ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n"))["guess"],
         "PHP from behind another server does not date its computer": all(told((80, "http /", HTTP + more + b"X-Powered-By: PHP/8.1.2-1ubuntu2.18\r\n\r\n"), ssh=old)["guess"] in (None, told(ssh=old)["guess"]) for more in (b"Via: 1.1 a\r\n", b"Age: 5\r\n", b"Server: nginx\r\n", b"server: nginx\r\n", b"Server: Apache\r\nX-Cache-Status: HIT\r\n")),

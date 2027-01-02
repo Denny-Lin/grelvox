@@ -215,6 +215,10 @@ static void guess_rest(struct state *s, bool proof)
 
 	if (!n_voices)
 		return;
+	/* Debian often makes an update for two releases in the same second. If another release shows itself, a date can be of
+	 * that one. */
+	if (s->report.apart && !proof)
+		return;
 	whole = !s->report.apart && ((proof && s->confirmed) || are_apart(s->pool, voices, n_voices));
 	list = take(s->pool, s->report.n * sizeof(*list));
 	for (size_t i = 0; i < s->report.n; i++)

@@ -528,7 +528,8 @@ class Computer:
         programs = [{port for port, program in speak if program == name} for name in {name for _, name in speak}]
         several = any(not a & b for a in programs for b in programs)
         whole = not self.apart and (self.system in self.proof and self.confirmed or several)
-        if ports:
+        # Debian often makes an update for two releases in the same second. If another release shows itself, a date can be of that one.
+        if ports and not (self.apart and self.system not in self.proof):
             guess(self.patches, self.system, [(port, source, said) for (_, port, source), said in self.out.items() if whole or port in ports])
 
 
