@@ -80,10 +80,10 @@ struct verdict judge_version(struct pool *pool, const struct data *data, int sys
 	struct verdict out = {.source = source, .version = version, .system = system, .kind = UPSTREAM};
 	struct source *about = source_with(pool, data, system, source, version);
 	struct list same, shown = {0};
-	bool is_package = strchr(version, '-') != NULL;
+	bool is_whole = strchr(version, '-') != NULL;
 
 	if (!about) { /* No fix is known for any version of it, so nothing tells whether the package is of the distribution. */
-		out.kind = is_package ? UNLISTED : UPSTREAM;
+		out.kind = is_whole ? UNLISTED : UPSTREAM;
 		out.unknown = true;
 		return out;
 	}
@@ -96,7 +96,7 @@ struct verdict judge_version(struct pool *pool, const struct data *data, int sys
 		same = same_packages(pool, about->past, about->n_past, version);
 	if (same.n) {
 		out.kind = EXACT;
-	} else if (is_package) {
+	} else if (is_whole) {
 		out.kind = FOREIGN;
 	} else {
 		add_possible(pool, &same, about->versions, about->n_versions, &shown);

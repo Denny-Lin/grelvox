@@ -104,8 +104,7 @@ static void squid(struct maker *m)
 	say(m, "GET gopher://lab.invalid/ HTTP/1.1" HOST "\r\n");
 }
 
-/* The pages that are asked for at each port */
-/* Paths that are asked at the usual port of a program */
+/* The pages that are asked for at the usual port of a program */
 struct paths {
 	int port;
 	const char *paths[7];

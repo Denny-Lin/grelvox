@@ -1,4 +1,4 @@
-/* What the files share that judge the answers. see.c calls the others, in the order in which they stand here. */
+/* What the files share that judge the answers. see.c calls the others: see() there shows the order. */
 #ifndef JUDGE_H
 #define JUDGE_H
 

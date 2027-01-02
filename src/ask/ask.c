@@ -210,7 +210,7 @@ bool is_needed(int port, const char *name, const struct answer *answers, size_t 
 	for (size_t i = 0; i < sizeof(only) / sizeof(*only); i++)
 		if (!strcmp(only[i].name, name))
 			return seen(port, only[i].pattern, answers, n);
-	if (starts_with(name, "library") && (port == 25 || port == 465)) /* only Postfix names its release, and nobody uses an answer without that */
+	if (starts_with(name, "library") && plain_port(port) == 25) /* only Postfix names its release, and nobody uses an answer without that */
 		return seen(port, name[7] == 0 ? "Postfix \\((?:Ubuntu|Debian)" : name[8] == 'z' ? "Postfix \\(Debian/GNU\\)" : "Postfix \\(Debian\\)", answers, n);
 	return !(other && seen(other, "Dovecot|^220 |^\\+OK|^\\* OK", answers, n));
 }

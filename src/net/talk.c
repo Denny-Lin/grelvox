@@ -25,7 +25,16 @@ struct talk {
 /* A service that is full or blocks us says so. */
 static bool refuses(struct bytes answer)
 {
-	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|(?:been|are|is) (?:temporarily )?(?:banned|blocked))", (struct bytes){answer.p, answer.n < 20000 ? answer.n : 20000}) || has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |-DENIED |-ERR max number of clients)|is blocked because of many connection errors|is not allowed to connect to this |(?i:too many (?:open )?connections|too many security failures|max connections \\(\\d+\\) reached)", (struct bytes){answer.p, answer.n < 300 ? answer.n : 300});
+	struct bytes page = {answer.p, answer.n < 20000 ? answer.n : 20000};
+	struct bytes start = {answer.p, answer.n < 300 ? answer.n : 300};
+
+	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|"
+		   "(?:been|are|is) (?:temporarily )?(?:banned|blocked))", page) ||
+	       has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |"
+		   "-DENIED |-ERR max number of clients)|"
+		   "is blocked because of many connection errors|is not allowed to connect to this |"
+		   "(?i:too many (?:open )?connections|too many security failures|"
+		   "max connections \\(\\d+\\) reached)", start);
 }
 
 /* Whether the server greets and then answers each line */
@@ -89,7 +98,7 @@ static bool encrypt(struct talk *t, bool anonymous)
 }
 
 /* Sends what step "i" says */
-static bool say(struct talk *t, size_t i, struct bytes data)
+static bool send_step(struct talk *t, size_t i, struct bytes data)
 {
 	if (!data.p)
 		return false;
@@ -141,7 +150,7 @@ static bool take_step(struct talk *t, size_t i)
 	case SEND:
 		break;
 	}
-	return say(t, i, data) && hear(t, i, data.n > 5 && !memcmp(data.p, "HEAD ", 5));
+	return send_step(t, i, data) && hear(t, i, data.n > 5 && !memcmp(data.p, "HEAD ", 5));
 }
 
 /* Whether the server hung up by itself: 1 or 0, or -1 if nobody looked */
@@ -168,8 +177,9 @@ const char *ask(struct pool *pool, const char *ip, int port, const struct questi
 		return "stopped answering";
 	}
 	out->has_closed = true;
-	for (size_t i = 0; i < question->n && !stop_all && take_step(&talk, i); i++)
-		;
+	for (size_t i = 0; i < question->n && !stop_all; i++)
+		if (!take_step(&talk, i))
+			break;
 	if (!out->closed)
 		out->closed = has_closed(&talk.line);
 	hang_up(&talk.line);

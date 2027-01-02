@@ -15,26 +15,26 @@ struct sent {
 	double end, last; /* the time limits: after the last piece, and for all */
 };
 
-struct round {
+struct visit {
 	struct host *host;
 	const struct options *options;
 	struct sent *all, *open[AT_ONCE];
 	size_t n, n_open, left_out;
 };
 
-static bool may_ask(const struct round *r, int port, struct question *question)
+static bool may_ask(const struct visit *r, int port, struct question *question)
 {
 	return question_for_udp(&r->host->pool, port, question) && (r->options->level > 1 || !is_careful(port, question->name));
 }
 
-static bool may_ask_more(const struct round *r)
+static bool may_ask_more(const struct visit *r)
 {
 	if (r->options->level < 2)
 		return r->n_open + r->host->silent + r->host->silent_udp < SILENT_LIMIT;
 	return r->n_open < AT_ONCE;
 }
 
-static void send_question(struct round *r, int port, const struct question *question)
+static void send_question(struct visit *r, int port, const struct question *question)
 {
 	struct bytes data = question->steps[0].data;
 	int fd = begin_patiently(r->host->ip, port, SOCK_DGRAM, r->options);
@@ -52,8 +52,8 @@ static void send_question(struct round *r, int port, const struct question *ques
 	r->open[r->n_open++] = one;
 }
 
-/* Takes what came. Whether nobody is there, and the computer says so */
-static bool is_refused(struct round *r, struct sent *one)
+/* Takes what came. False: nobody is at this port, and the computer says so. */
+static bool take_reply(struct visit *r, struct sent *one)
 {
 	char piece[8192];
 	ssize_t n = recv(one->fd, piece, sizeof(piece), 0);
@@ -62,15 +62,16 @@ static bool is_refused(struct round *r, struct sent *one)
 		put(&one->text, piece, (size_t)n);
 		one->end = one->text.n > ANSWER_LIMIT ? 0 : now() + 0.7 < one->last ? now() + 0.7 : one->last;
 	} else if (errno == ECONNREFUSED) {
-		return r->host->alive = true;
+		r->host->alive = true;
+		return false;
 	} else if (errno != EAGAIN && errno != EINTR) {
 		one->end = 0;
 	}
-	return false;
+	return true;
 }
 
 /* Waits for the next answer or the end of a time limit */
-static void wait_for_answers(struct round *r)
+static void wait_for_answers(struct visit *r)
 {
 	struct pollfd polls[AT_ONCE];
 	double first = now() + 1;
@@ -84,7 +85,7 @@ static void wait_for_answers(struct round *r)
 		return;
 	for (size_t i = r->n_open; i-- > 0;) {
 		struct sent *one = r->open[i];
-		bool refused = polls[i].revents && is_refused(r, one);
+		bool refused = polls[i].revents && !take_reply(r, one);
 
 		if (!refused && now() < one->end)
 			continue;
@@ -94,7 +95,7 @@ static void wait_for_answers(struct round *r)
 	}
 }
 
-static void keep_answers(struct round *r)
+static void keep_answers(struct visit *r)
 {
 	struct host *host = r->host;
 
@@ -114,7 +115,7 @@ static void keep_answers(struct round *r)
 /* Tells how many questions were left out */
 size_t ask_udp(struct host *host, const int *ports, size_t n, const struct options *options)
 {
-	struct round r = {.host = host, .options = options, .all = take(&host->pool, n * sizeof(*r.all))};
+	struct visit r = {.host = host, .options = options, .all = take(&host->pool, n * sizeof(*r.all))};
 	struct question question;
 	size_t next = 0;
 
@@ -128,7 +129,7 @@ size_t ask_udp(struct host *host, const int *ports, size_t n, const struct optio
 	}
 	while (r.n_open)
 		close(r.open[--r.n_open]->fd);
-	for (; next < n && !stop_all; next++)
+	for (; next < n; next++)
 		r.left_out += may_ask(&r, ports[next], &question);
 	keep_answers(&r);
 	return r.left_out;

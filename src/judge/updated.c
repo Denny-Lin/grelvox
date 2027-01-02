@@ -7,7 +7,7 @@
 
 #define SLACK (7 * DAY) /* between two packages, half of it for each. Updates come in parts to some computers, and not every computer asks each day */
 
-struct line {
+struct update {
 	const char *version;
 	double made, following;
 };
@@ -18,14 +18,14 @@ struct span {
 
 static int by_version(const void *a, const void *b)
 {
-	return compare_versions(((const struct line *)a)->version, ((const struct line *)b)->version);
+	return compare_versions(((const struct update *)a)->version, ((const struct update *)b)->version);
 }
 
 /* Each version with the time when people could get it and the time when the next one came that is installed by itself, oldest first */
-static struct line *lines_of_updates(struct pool *pool, const struct source *about, size_t *n)
+static struct update *lines_of_updates(struct pool *pool, const struct source *about, size_t *n)
 {
 	struct list names = {0};
-	struct line *out;
+	struct update *out;
 	double following = INFINITY, soon = INFINITY, came = 0;
 	bool *has_day;
 
@@ -67,7 +67,7 @@ static struct line *lines_of_updates(struct pool *pool, const struct source *abo
 struct part {
 	struct verdict *verdict;
 	bool exact; /* only an exact package tells the time: the version of a project can come from a container */
-	struct line *lines; /* when each of the packages was the newest */
+	struct update *lines; /* when each of the packages was the newest */
 	size_t n_lines;
 	struct list fits; /* those that were at the time of the last update */
 };
@@ -91,7 +91,7 @@ static struct part read_part(const struct state *s, struct verdict *verdict)
 		add_word(s->pool, &mine, plain(s->pool, verdict->group.in[i]));
 	part.lines = lines_of_updates(s->pool, source_of(s->data, s->report.system, verdict->source), &n);
 	for (size_t i = 0; i < n; i++) {
-		struct line line = part.lines[i];
+		struct update line = part.lines[i];
 
 		if (!in_list(&mine, plain(s->pool, line.version)))
 			continue;

@@ -35,14 +35,14 @@ int same_server(int port)
 
 int plain_port(int port)
 {
-	int main = main_of(port, SAME_SERVER, SAME_SERVICE);
+	int plain = main_of(port, SAME_SERVER, SAME_SERVICE);
 
-	return main ? main : port;
+	return plain ? plain : port;
 }
 
 int main_port(int port)
 {
-	int main = main_of(port, SAME_PROGRAM, SAME_PROGRAM);
+	int known = main_of(port, SAME_PROGRAM, SAME_PROGRAM);
 
-	return main ? main : port;
+	return known ? known : port;
 }
