@@ -9,7 +9,7 @@ Standard input has the package lists of the lab (folder truth); only their sourc
                      "made": {version: when it was made}, "times": {version: when people could get it},
                      "secure": {version: when it came as a security update, None if never; others count from "times"},
                      "pro": {CVE: version that only Ubuntu Pro gets}}},
- "about": {"date": the day of the download}}
+ "about": {"date": the day of the download, "from": whose data it is}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
@@ -41,8 +41,8 @@ PRO = {"Ubuntu:Pro:22.04:LTS": "jammy", "Ubuntu:Pro:24.04:LTS": "noble"}
 # The lists of all packages at the release. That part of Ubuntu's archive never changes later.
 RELEASED = {"bookworm": ["https://snapshot.debian.org/archive/debian/20230611T000000Z/dists/bookworm/main/source/Sources.xz"],
             "trixie": ["https://snapshot.debian.org/archive/debian/20250810T000000Z/dists/trixie/main/source/Sources.xz"],
-            "jammy": ["http://archive.ubuntu.com/ubuntu/dists/jammy/%s/source/Sources.xz" % area for area in ("main", "universe")],
-            "noble": ["http://archive.ubuntu.com/ubuntu/dists/noble/%s/source/Sources.xz" % area for area in ("main", "universe")]}
+            "jammy": ["https://archive.ubuntu.com/ubuntu/dists/jammy/%s/source/Sources.xz" % area for area in ("main", "universe")],
+            "noble": ["https://archive.ubuntu.com/ubuntu/dists/noble/%s/source/Sources.xz" % area for area in ("main", "universe")]}
 OUT = {"jammy": 1650499200, "noble": 1714003200, "bookworm": 1686355200, "trixie": 1754697600}  # the day of the release
 OSV = "https://security-metadata.canonical.com/osv/osv-all.tar.xz"
 USN = "https://usn.ubuntu.com/usn-db/database.json.bz2"
@@ -334,7 +334,8 @@ def main():
                 print(system, source, len(found), "versions in the changelog")
     out["postgres lines"] = postgres_lines()
     print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
-    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")}
+    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
+                    "from": "data of Canonical Ltd. (Ubuntu, CC BY-SA 4.0) and of the Debian security team, see data/NOTES.md in github.com/Denny-Lin/grelvox"}
     with open(sys.argv[1], "w") as file:
         json.dump(out, file, default=sorted)
     print({c: (len(s), sum(len(a["fixed"]) for a in s.values())) for c, s in out.items() if c in ("jammy", "noble", "bookworm", "trixie")})

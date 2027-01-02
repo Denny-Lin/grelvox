@@ -1,10 +1,10 @@
 The patch data that `grelvox --update` gets. This is not a release of the program. The file is made new each day.
 
-It is made from these public sources. Only the packages that grelvox can recognise are kept, joined into one file:
+It is made from these public sources. Only the packages of the test computers are kept, joined into one file:
 
-- Ubuntu CVE data and Ubuntu Security Notices, © Canonical Ltd., [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
-- [Debian Security Tracker](https://security-tracker.debian.org/), by the Debian security team
+- [Ubuntu CVE data and Ubuntu Security Notices](https://github.com/canonical/ubuntu-security-notices), © Canonical Ltd., [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+- [Debian Security Tracker](https://security-tracker.debian.org/), by the Debian security team. It is public, but names no licence for its data
 - changelogs, package lists and the history of packages of Ubuntu and Debian
 - a few line numbers of the source code of PostgreSQL
 
-This file is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) too. It comes without any warranty, and neither Canonical nor Debian has checked it.
+The part from Ubuntu, and what was done here to join it all, is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It comes without any warranty. Neither Canonical nor Debian has checked it.
