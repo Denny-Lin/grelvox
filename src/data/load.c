@@ -1,5 +1,5 @@
 /* Reads the patch data of the distributions */
-#include "../rules.h"
+#include "../systems.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -268,5 +268,7 @@ struct source *source_of(const struct data *data, int system, const char *name)
 {
 	struct source key = {.name = name};
 
-	return system < 0 ? NULL : bsearch(&key, data->sources[system], data->n_sources[system], sizeof(key), by_name);
+	if (system < 0 || !data->n_sources[system])
+		return NULL;
+	return bsearch(&key, data->sources[system], data->n_sources[system], sizeof(key), by_name);
 }
