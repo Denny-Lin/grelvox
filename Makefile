@@ -34,6 +34,7 @@ check: grelvox tests/dump tests/questions tests/replay
 	python3 tests/releases.py tests/dump
 	python3 tests/questions.py tests/questions
 	python3 tests/test_truth.py
+	python3 tests/test_lab_run.py
 	tests/replay
 ifdef DATA
 	python3 lab/test_see.py $(DATA) tests/cases.json

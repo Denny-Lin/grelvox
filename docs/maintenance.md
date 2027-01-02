@@ -53,6 +53,10 @@ Wait until it is out, and best until it had some security updates.
 6. After the merge "Program" fails on `main` until "Lab" is through there, because it takes the answers of the last
    complete run, which has none of the new release. Then start it by hand once more.
 
+A run of "Lab" is complete if each of its groups of computers was built and answered. "Program" looks at that itself
+(`tests/lab_run.py`), says what the other runs lack, and names the run and the commit that it uses. If the newest run lacks a
+group, start the failed jobs of "Lab" again.
+
 The other releases stay as they are: each has its own file, and the tests compare the answers of all of them.
 
 ## A release that gets no free updates any more

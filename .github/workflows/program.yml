@@ -23,6 +23,9 @@ jobs:
     timeout-minutes: 15
     continue-on-error: true
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Patch data and answers of the last complete run of the lab
         env:
           GH_TOKEN: ${{ github.token }}
@@ -30,16 +33,21 @@ jobs:
         run: |
           # A branch with a new release needs its own answers: main has none of it.
           runs() { gh run list -w lab.yml -b "$1" -s success -L 10 --json databaseId -q '.[].databaseId'; }
-          for run in $(runs "$GITHUB_REF_NAME") $(runs main); do
-            gh run download $run -n patches -D data && echo "data of run $run" && break
+          jobs() { gh api --paginate "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100" --jq '.jobs[] | [.name, .conclusion] | @tsv'; }
+          # The jobs of the lab may fail without the run itself failing, so each run is looked at.
+          for run in $(runs "$GITHUB_REF_NAME") $(runs main) none; do
+            [ $run != none ] || { echo "WRONG: no complete run of the lab"; exit 1; }
+            echo "Run $run"; rm -rf all from-lab; mkdir all
+            gh run download $run -n patches -D from-lab && gh run download $run -p 'answers-*' -D all || continue
+            jobs $run > jobs.tsv && python3 -I tests/lab_run.py all < jobs.tsv && break
           done
-          mkdir -p all && gh run download $run -p 'answers-*' -D all
-          for d in all/answers-*; do [ ! -s $d/raw.json ] || cp $d/raw.json data/$(basename $d).json; done
-          rm -f data/ragnar-*; gzip data/patches.json; ls -la data
+          echo "Answers and patch data of run $run, commit $(gh run view $run --json headSha -q .headSha)" | tee from-lab/FROM | tee -a "$GITHUB_STEP_SUMMARY"
+          for d in all/answers-*; do cp $d/raw.json from-lab/$(basename $d).json; done
+          rm -f from-lab/ragnar-*; gzip from-lab/patches.json; ls -la from-lab
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: data
-          path: data
+          path: from-lab
 
   build:
     needs: data

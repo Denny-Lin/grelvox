@@ -108,6 +108,10 @@ jobs:
           path: |
             work
             !work/ragnar-cache
+      - name: No computer is missing
+        if: always()
+        run: |
+          if [ -e work/not-built ]; then echo "WRONG: not built:" $(cat work/not-built); exit 1; fi
 
   patches:
     needs: scan
