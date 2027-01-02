@@ -54,12 +54,13 @@ Wait until it is out, and best until it had some security updates.
 5. Look at `WRONG` in both, and write the `BORDER` lines: the last package with the old answer, and the first one with the
    new answer. Where the computers saw both, a line with `NEW` in "Program" has it ready. `tests/releases.py` looks for
    mistakes, and for places outside of the folder that were forgotten.
-6. After the merge "Program" fails on `main` until "Lab" is through there, because it takes the answers of the last
-   complete run, which has none of the new release. Then start it by hand once more.
+6. After the merge "Program" fails on `main` until "Lab" is through there, because no complete run has the new computers
+   before. Then start it by hand once more.
 
-A run of "Lab" is complete if each of its groups of computers was built and answered. "Program" looks at that itself
-(`tests/lab_run.py`), says what the other runs lack, and names the run and the commit that it uses. If the newest run lacks a
-group, start the failed jobs of "Lab" again.
+"Program" takes the answers of the last complete run of "Lab": each computer that `lab/hosts.sh` names now must have been
+built and have answered. It looks at that itself (`tests/lab_run.py`), says what a run lacks, and names the run and the commit
+that it uses. If the newest run lacks something, start the failed jobs of "Lab" again. The same holds after each change of the
+list of computers.
 
 The other releases stay as they are: each has its own file, and the tests compare the answers of all of them.
 
