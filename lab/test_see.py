@@ -146,7 +146,7 @@ def marks(patches):
     def group(system, source, port, question, *parts, more=(), closed=None):
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": q, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in ((22, "banner", ssh[system]), *more, (port, question, *parts))]
         raw[-1].update({} if closed is None else {"closed": closed})
-        said = judge(raw, patches).get(("a", 0 if source == "openssl" else {15672: 5672, 749: 88}.get(port, port), source))
+        said = judge(raw, patches).get(("a", 0 if source == "openssl" else see.MAIN.get(port, port), source))
         return said and {"likely": len(said["likely"]), "mark": said.get("how") == "mark", "weak": "weak" in said, "only": said.get("weak"), "open": len(said["open"]), "group": said.get("group")}
 
     web = lambda status, server, more=b"": b"HTTP/1.1 %s x\r\nServer: %s\r\n%s\r\nbody" % (status, server, more)  # noqa: E731
@@ -221,6 +221,8 @@ def marks(patches):
         "Dovecot of another system": is_(mail(b"Dovecot (Ubuntu)", system="bookworm"), {"mark": False, "likely": 0}), "Dovecot without a name": is_(mail(b"Dovecot", system="trixie"), {"mark": False, "weak": True, "likely": 0}),
         "Dovecot and a second sign": mail(b"Dovecot (Ubuntu)", b"d BAD x\r\ne BAD Missing x\r\n")["likely"] > mail(b"Dovecot (Ubuntu)", b"d BAD x\r\ne BAD Too many x\r\n")["likely"],
         "Varnish with two names": is_(varnish(b"HTTP/1.1 400 Bad Request\r\n\r\n", cache(b"404 x").replace(b"7.7", b"7.1"), system="bookworm", question="two hosts"), {"mark": True}), "Varnish with two names and a broken control": is_(varnish(*[cache(b"404 x").replace(b"7.7", b"7.1")] * 2, system="bookworm", question="two hosts"), {"mark": False}),
+        # What one port leaves open says nothing about the next one.
+        "Varnish behind another server and at its own port": is_(group("trixie", "varnish", 6081, "no host", cache(b"404 x"), cache(b"404 x"), more=[(6081, "http /", cache(b"200 OK")), (80, "http /", cache(b"200 OK")), (80, "no host", cache(b"404 x"), cache(b"404 x"))]), {"mark": True}),
         "Varnish behind another server": is_(varnish(cache(b"404 x"), cache(b"404 x"), port=80), {"mark": False}), "Varnish with a broken control": is_(varnish(b"HTTP/1.1 400 Bad Request\r\n\r\n", cache(b"404 x")), {"mark": False}),
         "ProFTPD before": is_(ftp(b"200 NOOP command successful\r\n", b"200 NOOP command successful\r\n"), {"mark": True}), "ProFTPD with a broken control": is_(ftp(b"500 no\r\n", b"500 no\r\n"), {"mark": False}),
         "rsync and its lines": [is_(copy(n), {"mark": True}) and copy(n)["likely"] for n in (b"1150", b"1159", b"1168")] == sorted({copy(n)["likely"] for n in (b"1150", b"1159", b"1168")}, reverse=True),
