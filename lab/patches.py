@@ -769,8 +769,9 @@ class PatchData:
     def __init__(self, wanted, earlier):
         self.wanted, self.earlier = wanted, earlier
         self.out = {system: collections.defaultdict(empty) for system in see.SYSTEMS}
-        # Debian takes a release off its lists and sites when its updates end. Then it stays as it was on the last day.
-        self.ended = {system for system in CODES["Debian"] if see.SYSTEMS[system].until < ago(0)}
+        # Debian takes a release off its lists and sites some time after its updates end. So it is asked once more on the day
+        # after, for the repairs of the last day, and then it stays as it was.
+        self.ended = {system for system in CODES["Debian"] if see.SYSTEMS[system].until < ago(1)}
         lacks = sorted(self.ended - earlier.keys())
         if lacks:
             raise Down("the updates of %s have ended, so an earlier file with it is needed" % ", ".join(lacks))

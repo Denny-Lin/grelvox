@@ -531,9 +531,10 @@ def make(earlier=None, out=(), broken=None, least=None, taken_back=0):
                 setattr(patches, name, value)
 
 
-def lines_of(*past, wanted=(14, 16)):
+def lines_of(*past, wanted=(14, 16), earlier=None):
     """The lines of PostgreSQL if Ubuntu 22.04 had these packages, and the sites only know 14.0 and 16.0"""
-    data, given = patches.PatchData({"postgresql-%d" % major for major in wanted}, {}), patches.postgres_lines
+    names, given = {"postgresql-%d" % major for major in wanted}, patches.postgres_lines
+    data = patches.PatchData(names, {"postgres lines": earlier} if earlier else {})
     data.out["jammy"]["postgresql-14"]["past"] = list(past)
     patches.postgres_lines = lambda majors: {14: {2: ["14.0"]}, 16: {3: ["16.0"]}}
     try:
@@ -768,14 +769,14 @@ def main():
         asked_for.append(url)
         return page
 
-    yesterday, today = patches.ago(1), patches.ago(0)
+    over, yesterday = patches.ago(2), patches.ago(1)
     hosts = {
         urllib.parse.urlsplit(site).hostname for site in (*patches.DEBIAN_SITES, *patches.SECURITY_SITES, patches.OVAL)
     }
     gone = [
-        ended(yesterday, broken={sites["tracker"]: without_bookworm}),
+        ended(over, broken={sites["tracker"]: without_bookworm}),
         ended(
-            yesterday,
+            over,
             out=[sites["tracker"]],
             broken=dict.fromkeys(hosts, lambda url, page: None if "bookworm" in url else page),
         ),
@@ -790,15 +791,15 @@ def main():
         "a release of Debian whose updates ended stays as it was": all(
             one is not patches.Down and sorted_(one) == sorted_(good) for one in gone
         ),
-        "on the last day it is still asked for": ended(today, broken={sites["tracker"]: without_bookworm})["bookworm"]
+        "on the day after the last one it is still asked for": ended(
+            yesterday, broken={sites["tracker"]: without_bookworm}
+        )["bookworm"]
         != good["bookworm"],
-        "nothing about it is asked for any more": ended(
-            yesterday, out=[sites["tracker"]], broken=dict.fromkeys(hosts, note)
-        )
+        "nothing about it is asked for any more": ended(over, out=[sites["tracker"]], broken=dict.fromkeys(hosts, note))
         and asked_for
         and not [url for url in asked_for if "bookworm" in url],
         "without an earlier file with it there is no new one": [
-            ended(yesterday, earlier)
+            ended(over, earlier)
             for earlier in (None, {part: about for part, about in good.items() if part != "bookworm"})
         ]
         == [patches.Down] * 2,
@@ -838,6 +839,8 @@ def main():
         and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
         "a PostgreSQL whose line no site has yet": lines_of("14.0-1", wanted=(14, 16, 19))
         == {14: {2: ["14.0"]}, 16: {3: ["16.0"]}, 19: {}},
+        "a PostgreSQL that only the earlier file knows": lines_of("14.0-1", earlier={"13": {"1": ["13.0"]}})[13]
+        == {1: ["13.0"]},
         "a PostgreSQL that no site knows": lines_of("14.0-1", "14~beta1-1") == {14: {2: ["14.0"]}, 16: {3: ["16.0"]}}
         and lines_of("14.0-1", "14.1-0ubuntu0.22.04.1") == {14: {}, 16: {3: ["16.0"]}},
         "the lines of PostgreSQL": good["postgres lines"]
