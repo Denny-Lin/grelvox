@@ -1,0 +1,67 @@
+# Installs the program by running the lines of the README on a fresh system, and uses it. A failure only shows in the run
+# and sends no mail.
+name: README
+
+on:
+  push:
+    paths: [README.md, .github/workflows/readme.yml]
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 3 * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: readme-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu:22.04", "ubuntu:24.04", "debian:12", "debian:13"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Do what the README says
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          cat > work.sh <<'END'
+          set -euo pipefail
+          # What everybody has before: an own name, sudo and the lists of packages. man pages are left out of containers.
+          rm -f /etc/dpkg/dpkg.cfg.d/excludes
+          apt-get -qq update && apt-get -qq -y install sudo man-db openssh-server > /dev/null 2>&1
+          useradd -m -s /bin/bash person && echo 'person ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/person
+          mkdir -p /run/sshd && /usr/sbin/sshd
+          # The lines between ```sh and ``` below "## Install"
+          awk '/^## /{here = /^## Install/} here && /^```/{inside = /^```sh/; next} here && inside' /README.md > /home/person/install.sh
+          sed -i 's/apt install /apt install -y /' /home/person/install.sh  # nobody is there to answer
+          cat /home/person/install.sh
+          su - person -c 'set -e; export DEBIAN_FRONTEND=noninteractive; . ./install.sh > install.log 2>&1 || { tail -30 install.log; exit 1; }
+            cd; grelvox --version; grelvox --update; grelvox --dry-run 192.0.2.10 | head -3; man grelvox | head -5
+            code=0; grelvox 127.0.0.1 -o result.json || code=$?; echo "ends with $code"; head -c 300 result.json; echo; [ $code = 0 ]' | tee /tmp/said
+          grep -qE '^127.0.0.1 +(Ubuntu|Debian) ' /tmp/said && echo "INSTALLED on $(. /etc/os-release; echo "$PRETTY_NAME")"
+          END
+          docker run --rm -v "$PWD/work.sh:/work.sh:ro" -v "$PWD/README.md:/README.md:ro" "$SYSTEM" bash /work.sh
+
+  failed:
+    needs: install
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/failed.sh
