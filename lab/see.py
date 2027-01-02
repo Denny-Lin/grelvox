@@ -103,6 +103,7 @@ UNAMES = {"sysdescr": rb"Linux \S+ (\d[^\n]*)", "http /metrics": rb'\nnode_uname
 DEBIAN_KERNEL = rb"Debian (\d[\w.+~]*-[\w.+~]+) \(\d{4}-"
 UBUNTU_KERNEL = rb"^(\d+\.\d+\.\d+-\d+)-([a-z][\w-]*)\W.{0,40}?#(\d[\d.]*(?:~[\d.]+)?)-Ubuntu"
 DAY = 86400
+BUILT = ("redis", "valkey")  # they show a number that only one build has
 
 
 def bare(version):
@@ -267,179 +268,281 @@ def shorter(answer):
     return dict(answer, answers=[part[:4 * (limit // 3)] for part in parts])
 
 
+class Computer:
+    """What the answers of one computer tell. Each step below uses what the steps before it found."""
+
+    def __init__(self, patches, ip, answers):
+        self.patches, self.ip, self.answers = patches, ip, answers  # answers: [(answer, [(source, version)], text)]
+        self.out = {}  # {(address, port, source): verdict}
+        self.own = direct(answers)  # the ports where Tomcat itself answers
+        self.system, self.confirmed, self.apart = None, False, False
+        self.votes = collections.Counter()
+        self.proof, self.dates, self.words = set(), set(), set()  # releases with an exact package, with the date of one, with only the name of the system
+        self.speak = collections.defaultdict(set)  # {release: {(port, program)}}: who names a package of it, or the date of one
+
+    def read(self):
+        self.vote_by_dates()
+        self.vote_by_versions()
+        self.choose_system()
+        self.confirm_by_ssh()
+        self.find_strangers()
+        if self.confirmed:
+            self.proof.update({self.system} & self.dates)
+        self.judge_versions()
+        for answer, versions, text in self.answers:
+            self.judge_dates(answer, versions)
+            if self.system:
+                self.judge_builds(answer, versions, text)
+                self.judge_postgres(answer, text)
+        if self.system:
+            self.judge_hints()
+            self.judge_php()
+            for step in (terrapin, marked, libraries):
+                step(self.patches, self.system, self.ip, self.answers, self.out)
+            self.judge_started()
+            self.judge_kernel()
+        self.lower_certainty()
+        self.judge_by_update()
+        return self.out
+
+    # ---- which release it is ----
+
+    def vote_by_dates(self):
+        for answer, versions, text in self.answers:
+            program = lambda source: (answer["port"], family(source))  # noqa: E731
+            for system, source, _ in dated(self.patches, spoken(answer)):
+                self.votes[system] += 50
+                self.dates.add(system)
+                self.speak[system].add(program(source))
+            for system in SYSTEMS:
+                for source in BUILT:
+                    version = built(self.patches.get(system, {}).get(source, {}), text)
+                    if (source, upstream(version or "")) in versions:
+                        self.speak[system].add(program(source))
+
+    def vote_by_versions(self):
+        foreign = any(re.search(OTHERS, text) for _, _, text in self.answers)
+        for answer, versions, text in self.answers:
+            for source, version in versions:
+                for system in SYSTEMS:
+                    # What stands at other ports can run in a container.
+                    is_itself = source == "openssh" and answer["port"] == 22 and not re.search(OTHERS, text)
+                    self.vote_by_version(system, answer, source, package(version), is_itself)
+            for system, about in SYSTEMS.items():
+                if about.family.encode() in spoken(answer):
+                    self.votes[system] += 5
+                    if not foreign:
+                        self.words.add(system)
+
+    def vote_by_version(self, system, answer, source, version, is_itself):
+        if is_itself and SYSTEMS[system].backport in version:
+            self.votes[system] += 10000  # only the computer itself: a single program can be left from before an upgrade
+            self.proof.add(system)
+        for name in (source, source + "-" + ".".join(version.split(".")[:2])):
+            about = self.patches.get(system, {}).get(name, {})
+            known, past = ({plain(v) for v in about.get(word, [])} for word in ("versions", "past"))
+            same_upstream = upstream(version) in {upstream(v) for v in known}
+            if "-" not in version or plain(version) not in known | past:
+                self.votes[system] += 3 * same_upstream
+                continue
+            self.votes[system] += 100 if plain(version) in known else 50 + 3 * same_upstream
+            self.votes[system] += 10000 * is_itself
+            self.proof.add(system)
+            if not through(answer, source):
+                self.speak[system].add((answer["port"], family(source)))
+
+    def choose_system(self):
+        best = self.votes.most_common(2)
+        if best and (len(best) == 1 or best[0][1] > best[1][1]) and best[0][0] in self.proof | self.dates | self.words:
+            self.system = best[0][0]
+
+    def confirm_by_ssh(self):
+        """Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says:
+        Debian gives updates for two releases the same date. The server at port 22 decides, or else one that names its
+        whole package: another one can run in a container."""
+        fitting = collections.defaultdict(set)  # {how much it counts: {whether it fits}}
+        for answer, versions, text in self.answers:
+            for source, version in versions:
+                if source != "openssh" or not self.system or re.search(OTHERS, text):
+                    continue
+                version = package(version)
+                form = stem if "-" in version else upstream
+                known = self.patches[self.system].get("openssh", {}).get("versions", [])
+                weight = 2 if answer["port"] == 22 else 1 if "-" in version else 0
+                fitting[weight].add(SYSTEMS[self.system].backport in version or form(version) in {form(v) for v in known})
+        if fitting:
+            self.confirmed = fitting[max(fitting)] == {True}
+            self.system = self.system if self.confirmed else None
+
+    def find_strangers(self):
+        """Something here comes from another release: an exact package that only that one has, or an SSH server with a package
+        that the chosen one never had. Then a part of it is a container or another computer, and nobody knows which."""
+        if not self.system:
+            return
+        self.apart = any(self.is_strange(source, package(version), text) for _, versions, text in self.answers for source, version in versions)
+        others = [family.encode() for family in FAMILIES if family != SYSTEMS[self.system].family]
+        for answer, _, text in self.answers:
+            self.apart = self.apart or any(self.names_family(answer, text, word) for word in others)
+
+    def is_strange(self, source, version, text):
+        if "-" not in version or SYSTEMS[self.system].backport in version:
+            return False
+        if re.search(r"~bpo\d", version):
+            return True
+        abouts = {system: self.patches.get(system, {}).get(source, {}) for system in SYSTEMS}
+        homes = {system for system, about in abouts.items() if plain(version) in {plain(v) for v in [*about.get("versions", []), *about.get("past", [])]}}
+        if self.system in homes or source == "openssh" and is_own_ssh(self.patches, self.system, version):
+            return False
+        if source == "openssh":
+            return bool(homes) or not re.search(OTHERS, text)
+        return bool(homes) or is_foreign(self.patches, self.system, source, version)
+
+    @staticmethod
+    def names_family(answer, text, word):
+        """Only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)\""""
+        wide = b"".join(b"\0%c" % letter for letter in word)
+        return (re.search(NAMED % (word, word, word), b"\n" + spoken(answer)) or re.search(TOMCAT % word, text)
+                or answer["port"] == 445 and re.search(SAMBA % wide, text))
+
+    # ---- what each program lacks ----
+
+    def judge(self, source, version, *others):
+        return judge(self.patches, self.system, source, version, *others)
+
+    def judge_versions(self):
+        for answer, versions, text in self.answers:
+            port = answer["port"]
+            for source, version in versions:
+                is_others = re.search(OTHERS, text) and "-" not in version
+                said = judge(self.patches, None if is_others else self.system, source, package(version))
+                if said["kind"] == "upstream":
+                    cautious(said)
+                if through(answer, source):
+                    said["through"] = True
+                if source.startswith("tomcat") and port not in self.own:
+                    if any((source, version) in more and other["port"] in self.own for other, more, _ in self.answers if other["port"] != port):
+                        continue  # the same one stands at its own port
+                    said.update(open=set(), likely=set(), maybe=said["open"] | said["likely"] | said["maybe"], group=[])  # its computer can be another one
+                self.out[self.ip, port, source] = said
+
+    def judge_dates(self, answer, versions):
+        """The date of a file names the package exactly. Where the server also shows a version, both must agree."""
+        named = dated(self.patches, spoken(answer))
+        releases = collections.Counter(source for _, source in {(system, source) for system, source, _ in named})
+        for home, source, version in named:
+            fits = all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source))
+            if home != self.system or not fits:
+                continue
+            said = dict(self.judge(source, version), how="date")
+            if not self.confirmed or releases[source] > 1:  # other releases can have this date
+                said = dict(cautious(said), kind=said["kind"] if self.confirmed else "unsure", shared=releases[source] > 1)
+            self.out[self.ip, answer["port"], source] = said
+
+    def judge_builds(self, answer, versions, text):
+        for source in BUILT:
+            version = built(self.patches[self.system].get(source, {}), text)
+            if version and (source, upstream(version)) in versions:
+                said = dict(self.judge(source, version), how="build")
+                if not self.confirmed:  # another release can have the same package
+                    said = dict(cautious(said), kind="unsure")
+                self.out[self.ip, answer["port"], source] = said
+
+    def judge_postgres(self, answer, text):
+        """An error names the line of the source code."""
+        line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
+        for source in self.patches[self.system] if line else ():
+            if source.startswith("postgresql-"):
+                same = self.patches.get("postgres lines", {}).get(source[11:], {}).get(line.group(1).decode())
+                if same:
+                    self.out[self.ip, answer["port"], source] = dict(cautious(self.judge(source, *same)), how="line")
+
+    def has_family(self, port, source):
+        return any(p == port and family(s) == family(source) for _, p, s in self.out)
+
+    def judge_release(self, port, source, least, below):
+        """The program shows only what it is: then it can be each package of the release."""
+        if not self.has_family(port, source):
+            said = release(self.patches, self.system, source, least, below)
+            if said:
+                self.out[self.ip, port, source] = said
+
+    def judge_hints(self):
+        for answer, _, text in self.answers:
+            for source, least, below in hinted(answer, text, self.patches[self.system]):
+                if not source.startswith("tomcat") or answer["port"] in self.own:
+                    self.judge_release(answer["port"], source, least, below)
+
+    def judge_php(self):
+        for port in behind(self.answers):
+            for source in self.patches[self.system]:
+                if re.fullmatch(r"php\d\.\d", source):
+                    self.judge_release(port, source, None, None)
+
+    def judge_started(self):
+        """What came out after the program started cannot be in it."""
+        for answer, _, text in self.answers:
+            for (_, port, source), said in self.out.items():
+                if port != answer["port"] or said["kind"] != "upstream" or "group" not in said:
+                    continue
+                about = self.patches[self.system].get(source, {})
+                begun = started(answer, text, source, about)
+                late = {c for c in said["maybe"] if begun and about["made"].get(about["fixed"].get(c), 0) > begun}  # some get it before its day
+                said.update(likely=said["likely"] | late, maybe=said["maybe"] - late)
+
+    def judge_kernel(self):
+        running = {True: set(), False: set()}  # {whether another server brought it: kernels}
+        for answer, _, text in self.answers:
+            # Some servers in front only write the names in the head in small letters.
+            passed = answer["question"] == "http /metrics" and (re.search(PASSED, b"\n" + spoken(answer)) or b"\nContent-Type:" not in spoken(answer))
+            running[bool(passed)] |= kernels(answer, text)
+        own = running[False]
+        for version, flavour in sorted(own or running[True]):
+            for source, about in self.patches[self.system].items():
+                fits = source == "linux" or source.startswith("linux-hwe") if flavour == "generic" else re.sub(r"-[\d.]+$", "", source) == "linux-" + flavour
+                if fits and version in {*about["versions"], *about.get("past", [])}:
+                    self.add_kernel(source, version, is_own=len(own) == 1)
+
+    def add_kernel(self, source, version, is_own):
+        said = self.judge(source, version)
+        said.update(open=set(), likely=said["open"] | said["likely"])  # a kernel can be patched while it runs
+        if not is_own:  # of a computer behind this one, or one of several
+            said.update(likely=set(), maybe=said["likely"] | said["maybe"], through=True)
+            said["maybe"] |= self.out.get((self.ip, 0, source), said)["maybe"]
+        self.out[self.ip, 0, source] = said
+
+    # ---- how certain it is ----
+
+    def lower_certainty(self):
+        for said in self.out.values():
+            if not self.confirmed or self.apart:  # an exact package may be in a container: it says nothing about the other services
+                said.update(likely=set(), maybe=said["maybe"] | said["likely"])
+            if self.system not in self.proof:
+                said.update(likely=set(), open=set(), maybe=said["maybe"] | said["likely"] | said["open"])
+                said["kind"] = "unsure" if said["kind"] == "exact" else said["kind"]
+
+    def judge_by_update(self):
+        """Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only
+        for its own port."""
+        speak = self.speak[self.system]
+        ports = {port for port, _ in speak}
+        programs = [{port for port, program in speak if program == name} for name in {name for _, name in speak}]
+        several = any(not a & b for a in programs for b in programs)
+        whole = not self.apart and (self.system in self.proof and self.confirmed or several)
+        if ports:
+            guess(self.patches, self.system, [(port, source, said) for (_, port, source), said in self.out.items() if whole or port in ports])
+
+
 def read(raw, patches):
     """{(address, port, kind): {"system", "source", "version", "kind", "open", "maybe", "newest"}}"""
     hosts = collections.defaultdict(list)
     for answer in raw:
         if answer.get("answers"):
             answer = shorter(answer)
-        if any(answer.get("answers", [])) or answer.get("answers") and "closed" in answer:  # a closed door is an answer too
+        if any(answer.get("answers", [])) or answer.get("answers") and "closed" in answer:  # a closed port is an answer too
             hosts[answer["ip"]].append((answer, *shown(answer)))
     out = {}
     for ip, answers in hosts.items():
-        speak = collections.defaultdict(set)  # {(port, program)} that name a package of the release, or the date of one
-        votes, proof, words, dates = collections.Counter(), set(), set(), set()  # proof: an exact package. dates: the date of one. words: only the name of the system
-        own = direct(answers)
-        foreign = any(re.search(OTHERS, text) for _, _, text in answers)
-        for answer, versions, text in answers:
-            for system, source, version in dated(patches, spoken(answer)):
-                votes[system] += 50
-                dates.add(system)
-                speak[system].add((answer["port"], family(source)))
-            for system, source in ((s, x) for s in SYSTEMS for x in ("redis", "valkey") if (x, upstream(built(patches.get(s, {}).get(x, {}), text) or "")) in versions):
-                speak[system].add((answer["port"], family(source)))
-        for answer, versions, text in answers:
-            for source, version in versions:
-                version = package(version)
-                for system in SYSTEMS:
-                    if SYSTEMS[system].backport in version and source == "openssh" and answer["port"] == 22 and not re.search(OTHERS, text):
-                        votes[system] += 10000  # only the computer itself: a single program can be left from before an upgrade
-                        proof.add(system)
-                    sources = patches.get(system, {})
-                    for name in (source, source + "-" + ".".join(version.split(".")[:2])):
-                        known = {plain(v) for v in sources.get(name, {}).get("versions", [])}
-                        if "-" in version and plain(version) in known | {plain(v) for v in sources.get(name, {}).get("past", [])}:
-                            votes[system] += 100 if plain(version) in known else 50
-                            proof.add(system)
-                            if source == "openssh" and answer["port"] == 22 and not re.search(OTHERS, text):
-                                votes[system] += 10000  # the computer itself: what stands at other ports can run in a container
-                            if not through(answer, source):
-                                speak[system].add((answer["port"], family(source)))
-                            if plain(version) not in known and upstream(version) in {upstream(v) for v in known}:
-                                votes[system] += 3
-                        elif upstream(version) in {upstream(v) for v in known}:
-                            votes[system] += 3
-            for system, about in SYSTEMS.items():
-                if about.family.encode() in spoken(answer):
-                    votes[system] += 5
-                    if not foreign:
-                        words.add(system)
-        best = votes.most_common(2)
-        system = best[0][0] if best and (len(best) == 1 or best[0][1] > best[1][1]) else None
-        system = system if system in proof | dates | words else None
-        # Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says:
-        # Debian gives updates for two releases the same date. The server at port 22 decides, or else one that names its
-        # whole package: another one can run in a container.
-        confirmed, fitting = False, collections.defaultdict(set)
-        for answer, versions, text in answers:
-            for source, version in versions:
-                if source == "openssh" and system and not re.search(OTHERS, text):
-                    mine, form = package(version), stem if "-" in package(version) else upstream
-                    weight = 2 if answer["port"] == 22 else 1 if "-" in mine else 0
-                    fitting[weight].add(SYSTEMS[system].backport in mine or form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])})
-        if fitting:
-            confirmed = fitting[max(fitting)] == {True}
-            system = system if confirmed else None
-        # Something here comes from another release: an exact package that only that one has, or an SSH server with a package
-        # that the chosen one never had. Then a part of it is a container or another computer, and nobody knows which.
-        apart = False
-        for _, versions, text in answers:
-            for source, version in versions:
-                version = package(version)
-                if system and "-" in version and SYSTEMS[system].backport not in version:
-                    have = {s: patches.get(s, {}).get(source, {}) for s in SYSTEMS}
-                    homes = {s for s, about in have.items() if plain(version) in {plain(v) for v in [*about.get("versions", []), *about.get("past", [])]}}
-                    if source == "openssh" and is_own_ssh(patches, system, version):
-                        homes.add(system)
-                    repair = source != "openssh" and is_foreign(patches, system, source, version)
-                    apart = apart or bool(re.search(r"~bpo\d", version)) or system not in homes and bool(homes or repair or source == "openssh" and not re.search(OTHERS, text))
-        for answer, _, text in answers:  # only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)"
-            for word in (family.encode() for family in FAMILIES if system and SYSTEMS[system].family != family):
-                wide = b"".join(b"\0%c" % x for x in word)
-                if (re.search(NAMED % (word, word, word), b"\n" + spoken(answer)) or re.search(TOMCAT % word, text) or answer["port"] == 445 and re.search(SAMBA % wide, text)):
-                    apart = True
-        if confirmed:
-            proof.update({system} & dates)
-        for answer, versions, text in answers:
-            for source, version in versions:
-                said = judge(patches, None if re.search(OTHERS, text) and "-" not in version else system, source, package(version))
-                if said["kind"] == "upstream":
-                    cautious(said)
-                if through(answer, source):
-                    said["through"] = True
-                if source.startswith("tomcat") and answer["port"] not in own:
-                    if any((source, version) in more and other["port"] in own for other, more, _ in answers if other["port"] != answer["port"]):
-                        continue  # the same one stands at its own port
-                    said.update(open=set(), likely=set(), maybe=said["open"] | said["likely"] | said["maybe"], group=[])  # its computer can be another one
-                out[ip, answer["port"], source] = said
-        for answer, versions, text in answers:
-            # The date of a file names the package exactly; where the server also shows a version, both must agree.
-            same = collections.Counter(s for s, _ in {(s, h) for h, s, _ in dated(patches, spoken(answer))})
-            for home, source, version in dated(patches, spoken(answer)):
-                if home == system and all(s == source and starts(upstream(version), upstream(package(v) + "-0")) for s, v in versions if family(s) == family(source)):
-                    said = dict(judge(patches, system, source, version), how="date")
-                    out[ip, answer["port"], source] = said if confirmed and same[source] == 1 else dict(cautious(said), kind=said["kind"] if confirmed else "unsure", shared=same[source] > 1)  # other releases can have this date
-            for source in ("redis", "valkey") if system else ():
-                version = built(patches[system].get(source, {}), text)
-                if version and (source, upstream(version)) in versions:
-                    said = dict(judge(patches, system, source, version), how="build")
-                    out[ip, answer["port"], source] = said if confirmed else dict(cautious(said), kind="unsure")  # another release can have the same package
-            line = re.search(rb"F(?:postmaster|backend_startup)\.c\0L(\d+)", text)
-            if line and system:
-                for source in patches[system]:
-                    if source.startswith("postgresql-"):
-                        same = patches.get("postgres lines", {}).get(source[11:], {}).get(line.group(1).decode())
-                        if same:
-                            out[ip, answer["port"], source] = dict(cautious(judge(patches, system, source, *same)), how="line")
-        if system:
-            for answer, _, text in answers:
-                for source in hinted(answer, text, patches[system]):
-                    name, least, below = source
-                    if name.startswith("tomcat") and answer["port"] not in own:
-                        continue
-                    if not any(i == ip and port == answer["port"] and family(s) == family(name) for i, port, s in out):
-                        said = release(patches, system, name, least, below)
-                        if said:
-                            out[ip, answer["port"], name] = said
-            for port in behind(answers):
-                for name in patches[system]:
-                    if re.fullmatch(r"php\d\.\d", name) and not any(i == ip and p == port and family(s) == "php" for i, p, s in out):
-                        said = release(patches, system, name, None, None)
-                        if said:
-                            out[ip, port, name] = said
-            terrapin(patches, system, ip, answers, out)
-            marked(patches, system, ip, answers, out)
-            libraries(patches, system, ip, answers, out)
-            for answer, _, text in answers:
-                for (i, port, source), said in out.items():
-                    about = patches[system].get(source, {})
-                    if (i, port) == (ip, answer["port"]) and said["kind"] == "upstream" and "group" in said:
-                        begun = started(answer, text, source, about)
-                        late = {c for c in said["maybe"] if begun and about["made"].get(about["fixed"].get(c), 0) > begun}  # some get it before its day
-                        said.update(likely=said["likely"] | late, maybe=said["maybe"] - late)
-            running = {True: set(), False: set()}  # {whether another server brought it: kernels}
-            for answer, _, text in answers:
-                # Some servers in front only write the names in the head in small letters.
-                passed = answer["question"] == "http /metrics" and (re.search(PASSED, b"\n" + spoken(answer)) or b"\nContent-Type:" not in spoken(answer))
-                running[bool(passed)] |= kernels(answer, text)
-            own = running[False]
-            for version, flavour in sorted(own or running[True]):
-                for source in patches[system]:
-                    fits = source == "linux" or source.startswith("linux-hwe") if flavour == "generic" else re.sub(r"-[\d.]+$", "", source) == "linux-" + flavour
-                    if fits and version in {*patches[system][source]["versions"], *patches[system][source].get("past", [])}:
-                        said = judge(patches, system, source, version)
-                        said.update(open=set(), likely=said["open"] | said["likely"])  # a kernel can be patched while it runs
-                        if len(own) != 1:  # of a computer behind this one, or one of several
-                            said.update(likely=set(), maybe=said["likely"] | said["maybe"], through=True)
-                            said["maybe"] |= out.get((ip, 0, source), said)["maybe"]
-                        out[ip, 0, source] = said
-        if not confirmed or apart:  # an exact package may be in a container: it says nothing about the other services
-            for (i, _, _), said in out.items():
-                if i == ip:
-                    said["maybe"] |= said["likely"]
-                    said["likely"] = set()
-        if system not in proof:
-            for (i, _, _), said in out.items():
-                if i == ip:
-                    said["maybe"] |= said["likely"] | said["open"]
-                    said["likely"], said["open"] = set(), set()
-                    said["kind"] = "unsure" if said["kind"] == "exact" else said["kind"]
-        # Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only for its own port.
-        ports = {port for port, _ in speak[system]}
-        programs = [{port for port, program in speak[system] if program == name} for name in {name for _, name in speak[system]}]
-        whole = not apart and (system in proof and confirmed or any(not a & b for a in programs for b in programs))
-        if ports:
-            guess(patches, system, [(port, s, said) for (i, port, s), said in out.items() if i == ip and (whole or port in ports)])
+        out.update(Computer(patches, ip, answers).read())
     return out
 
 
