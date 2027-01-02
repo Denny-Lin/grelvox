@@ -213,8 +213,11 @@ def answers(work, patches):
     names, out = read_names(work), collections.defaultdict(lambda: collections.defaultdict(dict))
     for scanner, (file, read) in READERS.items():
         path = os.path.join(work, file)
+        found = collections.defaultdict(dict)
         if os.path.exists(path):
-            read(path, names, out[scanner])
+            read(path, names, found)
+        if found:  # one that gave nothing did not run
+            out[scanner] = found
     path = os.path.join(work, "raw.json")
     if os.path.exists(path):
         raw = read_json(path)
