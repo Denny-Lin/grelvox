@@ -43,7 +43,10 @@ def read_jobs(lines):
 
 def read_computers(folder):
     """{computer: how many questions it answered}"""
-    names = dict(line.split()[:2] for line in read(folder, "hosts").splitlines())
+    lines = [line.split()[:2] for line in read(folder, "hosts").splitlines()]
+    names = dict(lines)
+    if len(names) < len(lines):
+        raise ValueError("an address stands there two times")
     answered = collections.Counter(
         one["ip"] for one in json.loads(read(folder, "raw.json")) if any(one.get("answers", []))
     )

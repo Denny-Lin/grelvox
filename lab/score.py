@@ -128,7 +128,10 @@ def read_json(path):
 def read_names(work):
     """{address: name} of the computers"""
     with open(os.path.join(work, "hosts")) as file:
-        return dict(line.split() for line in file)
+        lines = [line.split() for line in file]
+    if len(dict(lines)) < len(lines):  # one of them would be lost, and nobody would hear of it
+        sys.exit("WRONG: an address stands two times in %s/hosts" % work)
+    return dict(lines)
 
 
 def installed(work, name):

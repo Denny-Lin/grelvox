@@ -34,11 +34,15 @@ def is_time(value, form):
         return False
 
 
+SAME_PROGRAM = {993: 143, 995: 110, 465: 25, 636: 389, 15672: 5672, 749: 88}  # as in src/ports.c
+# The name of a site, then the path, the question and the place in the page (RFC 3986)
+LINK = r"https://[a-z\d-]+(\.[a-z\d-]+)+(/{0}*(\?({0}|\?)*)?(#({0}|\?)*)?)?".replace(
+    "{0}", r"([\w.~!$&'()*+,;=:@/-]|%[\dA-Fa-f]{2})"
+)
+
+
 def is_link(value):
-    """Whether it has the name of a site, and then only letters that may stand in a link"""
-    return bool(
-        re.fullmatch(r"https://[a-z\d-]+(\.[a-z\d-]+)+(/([\w.~!$&'()*+,;=:@/?#-]|%[\dA-Fa-f]{2})*)?", value, re.A)
-    )
+    return bool(re.fullmatch(LINK, value, re.A))
 
 
 def is_formed(value, form):
@@ -95,19 +99,63 @@ def twice(names):
     return sorted(str(name) for name, number in collections.Counter(names).items() if number > 1)
 
 
+def word_for(score):
+    """The word that belongs to a score of CVSS 3"""
+    steps = ((9, "critical"), (7, "high"), (4, "medium"), (0.1, "low"))
+    return next((word for least, word in steps if score >= least), "negligible")
+
+
 def finding_faults(one, hosts):
     place = one["host"], one["port"] or 0, one["protocol"] or "-", one["source_package"], one["cve"]
     if one["id"] != "%s/%d/%s/%s/%s" % place:
         yield "the id says something else than the fields"
     if (one["severity"] is None) != (one["severity_from"] is None):
         yield "only one of severity and severity_from"
-    if one["host"] not in hosts:
+    if one["severity_from"] == "CVSS" and (one["cvss"] is None or word_for(one["cvss"]) != one["severity"]):
+        yield "the score %s is not %s" % (one["cvss"], one["severity"])
+    if one["severity"] is None and one["cvss"] is not None:
+        yield "a score without its word"
+    if one["link"].rpartition("/")[2] != one["cve"]:
+        yield "the link is not about this CVE"
+    if one["host"] in hosts:
+        yield from misfits(one, hosts[one["host"]])
+    else:
         yield "its computer is not in the list"
-    elif hosts[one["host"]]["system"] is None:
+
+
+def misfits(one, host):
+    """Where a finding and its computer do not fit"""
+    place = one["port"], one["protocol"], one["source_package"]
+    services = {(its["port"], its["protocol"], its["source_package"]): its for its in host["services"]}
+    if host["system"] is None:
         yield "the system of its computer is not known"
+    if place not in services:
+        yield "its service is not in the list"
+    elif not services[place]["judged"] or services[place]["version"] != one["version"]:
+        yield "its service has another version, or nothing can be said about it"
+    if (
+        host["system"]
+        and host["system"].startswith("Debian")
+        and one["severity_from"] == "Ubuntu"
+        and one["cvss"] is not None
+    ):
+        yield "the word of Ubuntu, although CVSS comes first on Debian"
+    if host["system"] and host["system"].startswith("Ubuntu") != ("//ubuntu.com/" in one["link"]):
+        yield "the link is about another system"
+    if (one["certainty"] == "inferred" or one["probably_fixed"]) and host["updated_after"] is None:
+        yield "nobody knows when its computer was updated"
 
 
 def host_faults(one):
+    """Where the fields of a computer do not fit together"""
+    if one["system"] is None and (one["free_updates_until"] or one["updated_after"] or one["updated_before"]):
+        yield "the days of a system that is not known"
+    if one["system"] is None and any(service["judged"] for service in one["services"]):
+        yield "a service is judged, but the system is not known"
+    if not one["answered"] and (one["system"] or one["services"]):
+        yield "something is known, but nothing answered"
+    if one["untried_ports"] and one["finished"]:
+        yield "finished, but not all ports were tried"
     after, before = one["updated_after"], one["updated_before"]
     if after and before and after > before:
         yield "updated after %s and before %s" % (after, before)
@@ -119,6 +167,15 @@ def host_faults(one):
         yield "a port is open, but nothing answered"
     if (one["finished"] is False) != (one["not_finished_because"] is not None):
         yield "only one of not finished and the reason"
+    places = [(service["port"], service["protocol"], service["source_package"]) for service in one["services"]]
+    if twice(places):
+        yield "a service is there two times"
+    known = {port for port, protocol, _ in places if protocol == "tcp"}
+    if known & set(one["unknown_ports"]):
+        yield "a port is unknown, and its service is known"
+    for port in set(one["open_ports"]) - set(one["unknown_ports"]) - known:
+        if SAME_PROGRAM.get(port) not in known:
+            yield "nothing is said about port %d" % port
     for service in one["services"]:
         if (service["port"] is None) != (service["protocol"] is None):
             yield "only one of port and protocol of a service"
@@ -136,6 +193,8 @@ def faults(result):
     for name, ids in (("finding", result["findings"]), ("computer", result["hosts"])):
         for one in twice(one["id" if name == "finding" else "host"] for one in ids):
             yield "%s: this %s is there two times" % (one, name)
+    if len({one["exploited"] is None for one in result["findings"]}) > 1:
+        yield "the list of holes that are used in attacks is there, and is not there"
     for one in result["findings"]:
         yield from ("%s: %s" % (one["id"], fault) for fault in finding_faults(one, hosts))
     for one in result["hosts"]:

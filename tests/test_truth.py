@@ -406,12 +406,25 @@ def whole_lab(without="", more=""):
         return list(truth.other_computers(folders, True)), list(truth.other_computers(folders, False))
 
 
+def one_address(*names):
+    """What truth.py says if these computers have the same address in the list of one group"""
+    with tempfile.TemporaryDirectory() as folder:
+        write(os.path.join(folder, "hosts"), "".join("192.0.2.1 %s\n" % name for name in names))
+        try:
+            return list(truth.other_computers([folder], False))
+        except SystemExit as end:
+            return str(end).replace(folder, "")
+
+
 TWICE = "u22-now is there 2 times"
+TWO_NAMES = "WRONG: an address stands two times in /hosts"
 WHOLE = {
     "all computers of the lab": (whole_lab(), ([], [])),
     "one is not there": (whole_lab(without="u22-now"), (["web: not there: u22-now"], [])),
     "one that nobody judges is not there": (whole_lab(without="r9-now"), ([], [])),
     "one is there two times": (whole_lab(more="u22-now"), ([TWICE], [TWICE])),
+    "two computers with one address": (one_address("u22-now", "u22-better"), TWO_NAMES),
+    "the same in the other order": (one_address("u22-better", "u22-now"), TWO_NAMES),
     "one more than in the list": (
         whole_lab(more="u22-better"),
         (["u22-better is not one of the computers in lab/hosts.sh"], []),

@@ -76,7 +76,7 @@ A small example:
 | `silent_udp_ports` | The same for questions with UDP. Closed ports often say nothing there. |
 | `untried_ports` | How many ports were left out after too many silent ones |
 | `open_ports` | The open ports with TCP |
-| `unknown_ports` | Those of them where the program was not recognised. Nothing can be said about it. |
+| `unknown_ports` | Those of them where the program was not recognised. Nothing can be said about it. An open port that stands neither here nor at a service belongs to the program at its other port: 993 to 143, 995 to 110, 465 to 25, 636 to 389, 15672 to 5672 and 749 to 88. |
 | `services` | Every program that was recognised. `judged: false`: nothing can be said about its repairs. `maybe_behind: true`: it may run on a computer behind this one. |
 
 ## Use it in another program

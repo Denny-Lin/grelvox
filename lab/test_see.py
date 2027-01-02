@@ -2132,9 +2132,21 @@ def count_wrong(patches):
     return wrong
 
 
+def without_days(patches):
+    """The packages whose days the tests need, and which have none: the data is from before they were added"""
+    there = [source for source, one in patches["jammy"].items() if one.get("dates")]
+    return [name for name in data.DATED if not any(re.fullmatch(name, source) for source in there)]
+
+
 def main():
+    patches = json.load(open(sys.argv[1]))
+    if without_days(patches):
+        sys.exit(
+            "WRONG: %s is too old for these tests, run the lab first. It has no days for: %s"
+            % (sys.argv[1], without_days(patches))
+        )
     try:
-        wrong = count_wrong(json.load(open(sys.argv[1])))
+        wrong = count_wrong(patches)
     finally:  # others use the answers too, even if a test breaks off
         if sys.argv[2:]:
             answers = [{**one, "ip": "%d-%s" % (n, one["ip"])} for n, raw in enumerate(CASES) for one in raw]
