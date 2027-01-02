@@ -170,9 +170,10 @@ def truth_of(about, version, family):
     return version, first - unclear, unclear, set(about["open"]) | only_pro
 
 
-def unread(work):
-    """The computers of which the packages or the open ports could not be read. What is missing there would not count, and the
-    share that was found would look better than it is."""
+def unread(work, seen):
+    """The computers of which the packages or the open ports could not be read, or not all of them. What is missing there would
+    not count, and the share that was found would look better than it is. "seen": {computer: its ports with TCP that are open
+    from outside}"""
     for name in read_names(work).values():
         if name[:3] not in CODENAMES:
             continue
@@ -183,13 +184,25 @@ def unread(work):
             continue
         if not packages:
             yield name + ": no packages"
+        unlisted = sorted(port for port in seen.get(name, ()) if not is_open(listening, port))
         if not any(is_open(listening, port) for port in PORTS):
             yield name + ": no open ports"
+        elif unlisted:
+            yield "%s: its list of open ports lacks %s" % (name, ", ".join(map(str, unlisted)))
 
 
-def truths(work, patches):
-    """{(host, port): {source: what truth_of() gives}} for each open port"""
-    lacks = list(unread(work))
+def answered(work):
+    """{computer: its ports with TCP that answered the lab}"""
+    path, names, out = os.path.join(work, "raw.json"), read_names(work), collections.defaultdict(set)
+    for one in read_json(path) if os.path.exists(path) else ():
+        if one["kind"] == "tcp" and any(one.get("answers", [])):
+            out[names[one["ip"]]].add(one["port"])
+    return out
+
+
+def truths(work, patches, seen):
+    """{(host, port): {source: what truth_of() gives}} for each open port. "seen" is the one of unread()"""
+    lacks = list(unread(work, seen))
     if lacks:
         sys.exit("WRONG: nothing to compare with in %s: %s" % (work, "; ".join(lacks)))
     out = collections.defaultdict(dict)
@@ -369,7 +382,7 @@ class Score:
 
     def add(self, work):
         truth, found, names, told = (
-            truths(work, self.patches),
+            truths(work, self.patches, answered(work)),
             answers(work, self.patches),
             read_names(work),
             collections.defaultdict(dict),

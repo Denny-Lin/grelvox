@@ -6,7 +6,8 @@ LEVEL is the folder below each WORK with the results. There are two: with the us
 Each of them counts for itself. Ends with 1 if an update counts as certainly or likely missing that is not missing, if more
 than one of a hundred that are inferred or called probably fixed is wrong, if less than half of what is missing is found, less
 than a quarter on one computer or nothing at one port, if a computer was not built, or if one is silent, not finished or
-called mixed. If the packages or open ports of a computer could not be read, nothing counts.
+called mixed. If the packages or open ports of a computer could not be read, or a port is open that is not in its list, nothing
+counts.
 """
 
 import base64
@@ -108,6 +109,16 @@ def count_computers(work, label, result, raw, end, names):
     return count
 
 
+def seen_open(work, level):
+    """{computer: its ports with TCP that the program found open}"""
+    names, out = score.read_names(work), collections.defaultdict(set)
+    for which in RESULTS.values():
+        path = os.path.join(work, level, "result%s.json" % which)
+        for one in read(path)["hosts"] if os.path.exists(path) else ():
+            out[names[one["host"]]].update(one["open_ports"])
+    return out
+
+
 def compare(patches, work, level, label, truth):
     """All that is counted for one result"""
     here, which = os.path.join(work, level), RESULTS[label]
@@ -161,7 +172,7 @@ def summary(count):
 def main():
     patches, level, works = read(sys.argv[1]), sys.argv[2], sys.argv[3:]
     wrong = ["%s: not built: %s" % (work, read(work, "not-built").split()) for work in works if is_short(work)]
-    truths = {work: score.truths(work, patches) for work in works}
+    truths = {work: score.truths(work, patches, seen_open(work, level)) for work in works}
     for label in RESULTS:
         count = sum((compare(patches, work, level, label, truths[work]) for work in works), collections.Counter())
         print("%s %s: %s" % (level, label, summary(count)))

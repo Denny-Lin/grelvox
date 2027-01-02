@@ -33,9 +33,9 @@ def found(certainty, cves, host=IP, service=SSH, fixed=False):
     return [{**one, "cve": cve, "probably_fixed": fixed} for cve in cves]
 
 
-def host(ip=IP, because=None, answered=True, mixed=False):
+def host(ip=IP, because=None, answered=True, mixed=False, ports=(22,)):
     about = {"host": ip, "finished": not because, "not_finished_because": because}
-    return {**about, "answered": answered, "mixed": mixed}
+    return {**about, "answered": answered, "mixed": mixed, "open_ports": list(ports)}
 
 
 def result(*findings, hosts=None, complete=True):
@@ -228,6 +228,18 @@ CASES = {
         {"computers": {NAME: (computer(SSH)[0], computer(SSH)[1].replace("0.0.0.0:22", "127.0.0.1:22"))}},
         [NAME + ": no open ports"],
     ),
+    "a part of the list is there": (
+        result(GOOD["findings"], hosts=[host(ports=(21, 22))]),
+        GOOD,
+        {},
+        [NAME + ": its list of open ports lacks 21"],
+    ),
+    "only the lab looks at the port that is not in the list": (
+        GOOD,
+        result(GOOD["findings"], hosts=[host(ports=(22, 5301, 15672))]),
+        {},
+        [NAME + ": its list of open ports lacks 5301, 15672"],
+    ),
     "its packages were not read": (
         GOOD,
         GOOD,
@@ -268,6 +280,37 @@ def borders_without_answers():
         ).returncode
 
 
+def score_lab(*answers):
+    """What lab/score.py calls wrong if the lab has these answers: each (port, "tcp" or "udp", the bytes)"""
+    with tempfile.TemporaryDirectory() as folder:
+        write_work(folder, GOOD, GOOD)
+        about = {"ip": IP, "question": "greeting", "time": 1767225600}
+        raw = [
+            {**about, "port": port, "kind": kind, "answers": [base64.b64encode(text).decode()] if text else []}
+            for port, kind, text in answers
+        ]
+        write(os.path.join(folder, "raw.json"), raw)
+        write(os.path.join(folder, "patches.json"), PATCHES)
+        command = [
+            sys.executable,
+            os.path.join(HERE, "..", "lab", "score.py"),
+            os.path.join(folder, "patches.json"),
+            folder,
+        ]
+        done = subprocess.run(command, capture_output=True, text=True)
+        return done.stderr.strip()[-60:] if done.returncode else ""
+
+
+GREETING = b"SSH-2.0-OpenSSH_9.2p1 Debian-2\r\n"
+LAB = {
+    "the lab saw only what is in the list": ([(22, "tcp", GREETING), (21, "tcp", b""), (161, "udp", b"x")], ""),
+    "the lab saw a port that is not in the list": (
+        [(22, "tcp", GREETING), (21, "tcp", b"220 \r\n")],
+        "open ports lacks 21",
+    ),
+}
+
+
 def main():
     tries = {name: ([("work", usual, lab, other)], wanted) for name, (usual, lab, other, wanted) in CASES.items()}
     tries.update(FOLDERS)
@@ -280,7 +323,12 @@ def main():
     if borders_without_answers() != 1:
         wrong += 1
         print("WRONG borders.py is content with no answers")
-    print(wrong, "of", len(tries) + 1, "wrong")
+    for name, (raw, wanted) in LAB.items():
+        said = score_lab(*raw)
+        right = said.endswith(wanted) and bool(said) == bool(wanted)
+        wrong += not right
+        print("ok   " if right else "WRONG", name, "" if right else said)
+    print(wrong, "of", len(tries) + len(LAB) + 1, "wrong")
     sys.exit(bool(wrong))
 
 
