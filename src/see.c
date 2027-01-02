@@ -74,13 +74,6 @@ static void add(struct pool *pool, struct list *list, const char *word)
 	list->in[list->n++] = word;
 }
 
-int plain_port(int port)
-{
-	int other = same_server(port);
-
-	return other ? other : port == 636 ? 389 : port;
-}
-
 static bool on_port(const int *ports, size_t n, int port)
 {
 	for (size_t i = 0; i < n && ports[i]; i++)
@@ -823,8 +816,7 @@ static void marked(struct state *s)
 		for (size_t i = 0; border->last && i < s->n_seen; i++) {
 			const struct seen *seen = &s->seen[i];
 			const struct answer *answer = seen->answer;
-			/* RabbitMQ has its web pages at a port of their own, Kerberos its administration */
-			struct said *said = said_of(s, answer->port == 15672 ? 5672 : answer->port == 749 ? 88 : answer->port, mark->source);
+			struct said *said = said_of(s, main_port(answer->port), mark->source);
 			const struct list *from;
 			struct list same = {0};
 			struct bytes part;

@@ -209,9 +209,14 @@ struct verdict {
 	double from, to; /* when the last update probably was; infinite at an open end */
 };
 
-int plain_port(int port); /* the port without TLS of the same service */
 struct verdict see(struct pool *pool, const struct data *data, struct answer *answers, size_t n);
 void check_rules(void);
+
+/* ---- ports.c: which ports belong together ---- */
+
+int same_server(int port); /* the port without TLS that the same server has, or 0 */
+int plain_port(int port); /* the port without TLS of the same service, or the port itself */
+int main_port(int port); /* the port of the service that the program is known for, or the port itself */
 
 /* ---- ask.c: what is asked ---- */
 
@@ -241,7 +246,6 @@ struct questions questions_for(struct pool *pool, const char *ip, int port);
 bool question_for_udp(struct pool *pool, int port, struct question *question);
 bool is_careful(int port, const char *question); /* not asked on level 1 */
 bool is_needed(int port, const char *question, const struct answer *answers, size_t n);
-int same_server(int port); /* the port without TLS that the same server has, or 0 */
 
 /* ---- net.c ---- */
 

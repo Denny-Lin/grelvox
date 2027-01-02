@@ -131,6 +131,7 @@ def plain(version):
 
 
 SAFE = {993: 143, 995: 110, 465: 25, 636: 389}  # the same service behind TLS
+MAIN = {15672: 5672, 749: 88}  # the web pages of RabbitMQ and the administration of Kerberos: another task of the same program
 
 
 def shown(answer):
@@ -523,7 +524,7 @@ def marked(patches, system, ip, answers, out):
     """Takes away the packages that answer in another way than this server did."""
     for border, source, question, number, whole, old, new, sure in MARKS:
         for answer, _, text in answers:
-            said = out.get((ip, {15672: 5672, 749: 88}.get(answer["port"], answer["port"]), source))  # RabbitMQ has its web pages at a port of their own, Kerberos its administration
+            said = out.get((ip, MAIN.get(answer["port"], answer["port"]), source))
             if answer["question"] != question or border not in SYSTEMS[system].borders or not said or said["kind"] not in ("release", "upstream") or not said.get("group"):
                 continue
             last, first = SYSTEMS[system].borders[border]

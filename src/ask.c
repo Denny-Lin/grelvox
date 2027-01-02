@@ -1128,11 +1128,6 @@ bool is_careful(int port, const char *name)
 	return false;
 }
 
-int same_server(int port)
-{
-	return port == 993 ? 143 : port == 995 ? 110 : port == 465 ? 25 : 0;
-}
-
 static bool seen(int port, const char *pattern, const struct answer *answers, size_t n)
 {
 	for (size_t i = 0; i < n; i++)

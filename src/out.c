@@ -92,7 +92,7 @@ static bool is_empty(const struct host *host)
 /* Whether anything is known about the program behind an open port */
 static bool is_known(const struct verdict *v, int port)
 {
-	port = port == 15672 ? 5672 : port == 749 ? 88 : port; /* other doors of RabbitMQ and Kerberos */
+	port = main_port(port);
 	for (size_t i = 0; i < v->n; i++)
 		if (!v->said[i].udp && *v->said[i].source != '?' && v->said[i].port && plain_port(v->said[i].port) == plain_port(port))
 			return true;
