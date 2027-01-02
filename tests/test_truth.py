@@ -20,11 +20,13 @@ IP, NAME = "192.0.2.1", "d12-now"
 SSH, FTP, DNS, RADIUS, SNMP = (
     ("openssh", 22),
     ("vsftpd", 21),
-    ("unbound", 5301),
+    ("pdns", 5302),
     ("freeradius", 1812),
     ("net-snmp", 161),
 )
 MAIL, IMAP = ("postfix", 25), ("dovecot", 143)
+BINARY = {"openssh": "openssh-server", "net-snmp": "snmpd", "dovecot": "dovecot-imapd", "pdns": "pdns-server"}  # installed
+MORE_PORTS = {"dovecot": (993,)}  # where lab/servers wants it too
 FEW = {MAIL: 50, IMAP: 49}  # missing repairs, where it is not 100
 LISTENING = "tcp LISTEN 0 128 0.0.0.0:%d 0.0.0.0:* \n"
 MISSING = ["CVE-2024-%d" % (1000 + i) for i in range(100)]
@@ -65,8 +67,9 @@ def result(*findings, hosts=None, complete=True):
 
 def computer(*services):
     """(its packages, its open ports)"""
-    packages = "".join("%s %s 2-1\n" % (source, source) for source, _ in services)
-    return packages, "".join(LISTENING % port for _, port in services)
+    packages = "".join("%s %s 2-1\n" % (BINARY.get(source, source), source) for source, _ in services)
+    ports = [port for source, main in services for port in (main, *MORE_PORTS.get(source, ()))]
+    return packages, "".join(LISTENING % port for port in ports)
 
 
 def write(path, what):
@@ -249,7 +252,7 @@ CASES = {
     "nothing at one port of one computer": same_in_both(several(FTP, SSH, least=100)),
     "a port that only the lab looks at": one_silent(DNS, *both(LITTLE)[1:]),
     "a port that says nothing": one_silent(RADIUS),
-    "a port that has to say something": one_silent(SNMP, *both(LITTLE)),
+    "a port that says nothing at level 1": one_silent(SNMP),
     "no result": (None, GOOD, {}, both("no result", "nothing to compare")[:2]),
     "called mixed": (result(GOOD["findings"], hosts=[host(mixed=True)]), GOOD, {}, both("called mixed")[:1]),
     "silent": (GOOD, result(GOOD["findings"], hosts=[host(answered=False)]), {}, both("silent or not finished")[1:]),
@@ -291,6 +294,12 @@ CASES = {
         GOOD,
         {"computers": {NAME: (computer(SSH)[0], computer(SSH)[1].replace("0.0.0.0:22", "127.0.0.1:22"))}},
         [NAME + ": no open ports"],
+    ),
+    "nobody would notice if a server is closed": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: (computer(SSH)[0], computer(SSH, FTP)[1])}},
+        [NAME + ": lab/servers does not say whose port 21 is"],
     ),
     "a part of the list is there": (
         result(GOOD["findings"], hosts=[host(ports=(21, 22))]),
@@ -365,6 +374,11 @@ FOLDERS = {
     "the level that was asked for is bad": (
         [("a", BAD, BAD, {"level": "level2"}), ("a", GOOD, GOOD, {})],
         WRONG,
+        "level2",
+    ),
+    "a port that has to say something at level 2": (
+        [("a", *one_silent(SNMP)[:2], {**one_silent(SNMP)[2], "level": "level2"})],
+        both(LITTLE),
         "level2",
     ),
     "only another level is good": ([("a", GOOD, GOOD, {"level": "level2"}), ("a", BAD, BAD, {})], WRONG),
@@ -513,6 +527,8 @@ VERSIONS = [
     ("9.2p1", "1:9.2p1-2+deb12u3", True),
     ("9.2p1-2+deb12u3", "1:9.2p1-2+deb12u3", True),
     ("9.2p1-2", "1:9.2p1-2+deb12u3", False),
+    ("8.9p1-3", "1:8.9p1-3ubuntu0.13", False),
+    ("3.6.1-4", "3.6.1-14", False),
     ("14.1", "14.15-0ubuntu0.22.04.1", False),
     ("14.10", "14.15-0ubuntu0.22.04.1", False),
     ("11.8.10-0+deb13u1", "1:11.8.10+ds-0+deb13u1", True),
@@ -536,7 +552,7 @@ def main():
         right = right and all(line.startswith(truth.NOT_VALID) == bool(wanted) for line in sums)
         wrong += not right
         print("ok   " if right else "WRONG", name, "" if right else (end, said, sums))
-    hidden = [port for port in IMPORTANT if port in truth.silent_ports("usual ports")]
+    hidden = [port for port in IMPORTANT if port in truth.silent_ports("level1", "usual ports")]
     if hidden:
         wrong += 1
         print("WRONG truth.py wants nothing at", hidden)

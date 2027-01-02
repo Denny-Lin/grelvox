@@ -1,7 +1,8 @@
 # Where each server of the lab must listen on every computer that has its package. A server that never starts is not missed by any
-# sum, because nothing is expected at a closed port. tests/truth.py looks at this list.
-# package (a pattern), port
+# sum, because nothing is expected at a closed port. tests/truth.py looks at this list, and knows nothing of a server without a line.
+# package (a pattern), port, and the letter in the names of the computers if it only runs on some of those that have it
 apache2 80
+apache2 443
 apcupsd 3551
 asterisk 5060
 bacula-fd 9102
@@ -17,13 +18,16 @@ distcc 3632
 dnsmasq 53
 docker-registry 5000
 dovecot-imapd 143
+dovecot-imapd 993
 dovecot-pop3d 110
+dovecot-pop3d 995
 dropbear-bin 2222
 etcd-server 2379
 exim4-daemon-light 25
 firebird[34]\.0-server 3050
 freeradius 1812
 gearman-job-server 4730
+git 9418
 haproxy 8404
 icecast2 8000
 inetutils-telnetd 23
@@ -35,15 +39,17 @@ krb5-kdc 88
 lighttpd 80
 mariadb-server(-[\d.]+)? 3306
 memcached 11211
+minidlna 1900
 minidlna 8200
 mosquitto 1883
 mpd 6600
 mumble-server 64738
 munin-node 4949
-mysql-server-[\d.]+ 3306
+mysql-server(-[\d.]+)? 3306
 nagios-nrpe-server 5666
 nats-server 4222
 nginx 8080
+nginx 8443
 ngircd 6667
 nsd 5304
 ntpsec 123
@@ -61,12 +67,15 @@ prometheus-node-exporter 9100
 prosody 5222
 pure-ftpd 2121
 rabbitmq-server 5672
+rabbitmq-server 15672
 redis-server 6379
 rpcbind 111
+rsync 873 m
+samba 139
 samba 445
 slapd 389
 snmpd 161
-spamd 783
+spamassassin 783
 squid 3128
 subversion 3690
 tftpd-hpa 69
@@ -75,6 +84,7 @@ tigervnc-standalone-server 5901
 tinyproxy 8888
 tomcat\d+ 8080
 transmission-daemon 9092
+unbound 853
 unbound 5301
 valkey-server 6379
 varnish 6081

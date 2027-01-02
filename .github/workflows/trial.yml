@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        names: [u22-b1]
+        names: [u22-b1 u22-b2, u24-b1 u26-b1, d12-2023 d13-t1]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     continue-on-error: true

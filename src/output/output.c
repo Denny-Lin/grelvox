@@ -58,12 +58,14 @@ bool is_empty(const struct host *host)
 /* Whether anything is known about the program behind an open port */
 bool knows_port(const struct report *report, int port)
 {
-	port = main_port(port);
-	for (size_t i = 0; i < report->n; i++)
-		if (!report->verdicts[i].udp && *report->verdicts[i].source != '?' &&
-		    report->verdicts[i].port &&
-		    plain_port(report->verdicts[i].port) == plain_port(port))
+	port = plain_port(main_port(port));
+	for (size_t i = 0; i < report->n; i++) {
+		const struct verdict *verdict = &report->verdicts[i];
+
+		if (!verdict->udp && verdict->port && *verdict->source != '?' &&
+		    plain_port(main_port(verdict->port)) == port)
 			return true;
+	}
 	return false;
 }
 

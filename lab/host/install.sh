@@ -79,6 +79,9 @@ if [ "$quiet" = yes ]; then
 fi
 if [ $db = mariadb-server ]; then
     printf '[mysqld]\nbind-address = 0.0.0.0\n' > /etc/mysql/mariadb.conf.d/99-lab.cnf
+    # the first one of Ubuntu 22.04 cannot make its own tables while the computer is made, and does not start without them
+    mkdir -p /etc/systemd/system/mariadb.service.d
+    printf '[Service]\nExecStartPre=+/bin/sh -c "[ -d /var/lib/mysql/mysql ] || mariadb-install-db --user=mysql"\n' > /etc/systemd/system/mariadb.service.d/lab.conf
 else
     printf '[mysqld]\nbind-address = 0.0.0.0\nmysqlx-bind-address = 127.0.0.1\n' > /etc/mysql/mysql.conf.d/zz-lab.cnf
 fi
