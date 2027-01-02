@@ -639,7 +639,7 @@ tests = {
     "where port 22 leads to a container, the rest is not judged by it": any(f["port"] == 22 and f["certainty"] == "certain" for f in forwarded["json"]["findings"]) and not any(f["port"] != 22 and f["certainty"] != "maybe" for f in forwarded["json"]["findings"]),
     "a program that names the other system": all((h["host"], h["mixed"], any(f["host"] == h["host"] and f["port"] == 3128 and f["certainty"] == "likely" for f in names["json"]["findings"])) == ("192.0.2.%d" % (i + 1), i < FOREIGN, i >= FOREIGN)
                                                  for i, h in enumerate(sorted(names["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3])))) and names["text"].count("A part of it belongs to another release") == FOREIGN,
-    "an older release is not known": "is none of Ubuntu 22.04" in older["text"] and not older["json"]["findings"] and not host(older)["mixed"],
+    "an older release is not known": "is none of Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13\n" in older["text"] and not older["json"]["findings"] and not host(older)["mixed"],
     "a long page does not hide the next question": host(done["large"])["finished"] and OPEN[6081]["visits"] > 2 and any(a["question"] == "no host" and len(a["answers"]) > 1 for a in done["large"]["raw"]),
     "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "is none of Ubuntu" not in two["text"],

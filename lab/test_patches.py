@@ -378,7 +378,13 @@ def main():
         now_and_then.append(url)
         return b"{}" if re.search("source_name=(openssh|squid)&", url) else page
     make(good, broken={"api.launchpad.net": moody})
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "sources.txt")) as file:
+        sources = set(file.read().split())
+    lists = patches.DATED + patches.SHOWN + patches.BUILT + patches.TIMED
+    followed = {source for source in sources for name in lists if re.fullmatch(name, source)}
     checks = {
+        "every name in the lists is a package": all(any(re.fullmatch(name, source) for source in sources) for name in lists),
+        "programs with a new package for each version": {source for source in sources if re.match(r"(mariadb|mysql|php|tomcat|postgresql-\d)", source)} <= followed,
         "what Ubuntu repaired": app["fixed"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2]} and app["open"] == ["CVE-2024-3", "CVE-2024-4", "CVE-2024-6"],
         "what only Ubuntu Pro has": app["pro"] == {"CVE-2024-4": u[1] + "+esm1"},
         "the notices": app["notices"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2], "CVE-2024-4": u[1] + "+esm1"},
