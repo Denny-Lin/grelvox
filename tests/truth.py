@@ -32,6 +32,7 @@ OF_ALL, OF_ONE_PORT = 9 / 10, 1 / 3
 # What runs there does not say enough to know its package. Nothing has to be found there.
 SILENT = {23, 1812, 3050, 3260, 5901, 64738}
 NOT_USUAL = {5070, 5301, 5302, 5303, 5304, 9092, 9095}  # nobody looks there without -p
+NOT_VALID = "NOT VALID, see below: "
 RESULTS = {"usual ports": "", "all ports of the lab": "-lab"}  # what stands behind "result" in the name of the file
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
 BUSY = "port 119 turns us away"
@@ -204,12 +205,16 @@ def summary(count):
 
 
 def other_computers(works, all_of_them):
-    """What is not right with the list of computers, in words. The sums cannot show it: they are as good without a computer."""
+    """What is not right with the list of computers, in words. The sums cannot show it: they are as good without a computer, and
+    one more can make them better."""
     there = collections.Counter(name for work in works for name in score.read_names(work).values())
     for name, number in sorted(there.items()):
         if number > 1:
             yield "%s is there %d times" % (name, number)
-    for group, names in sorted(lab_run.wanted().items()) if all_of_them else ():
+    wanted = lab_run.wanted() if all_of_them else {}
+    for name in sorted(there.keys() - set().union(*wanted.values())) if all_of_them else ():
+        yield "%s is not one of the computers in lab/hosts.sh" % name
+    for group, names in sorted(wanted.items()):
         absent = sorted(name for name in names if name not in there and name[:3] in score.CODENAMES)
         if absent:
             yield "%s: not there: %s" % (group, ", ".join(absent))
@@ -221,11 +226,14 @@ def main():
     wrong = ["%s: not built: %s" % (work, read(work, "not-built").split()) for work in works if is_short(work)]
     wrong += other_computers(works, all_of_them)
     truths = {work: score.truths(work, patches, seen_open(work, level)) for work in works}
+    sums = []
     for label in RESULTS:
         compared = [compare(patches, work, level, label, truths[work]) for work in works]
         count, places = (sum(some, collections.Counter()) for some in zip(*compared))
-        print("%s %s: %s" % (level, label, summary(count)))
+        sums.append("%s %s: %s" % (level, label, summary(count)))
         wrong += ["%s: %s" % (label, fault) for fault in [*faults(count), *gaps(places, len(works) > 1)]]
+    for line in sums:
+        print(NOT_VALID + line if wrong else line)  # nobody shall copy them if something is wrong
     for fault in wrong:
         print("WRONG:", fault)
     sys.exit(bool(wrong))

@@ -7,6 +7,7 @@ import base64
 import collections
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -85,7 +86,8 @@ def write_work(work, usual, lab, ends=("0", "0"), raw=(), not_built="", computer
 
 
 def judge(*works, level="level1", options=()):
-    """(how truth.py ends, what it calls wrong) for these folders: each (its name, the two results, and what else there is)"""
+    """(how truth.py ends, what it calls wrong, the lines with the sums) for these folders: each (its name, the two results, and
+    what else there is)"""
     with tempfile.TemporaryDirectory() as folder:
         write(os.path.join(folder, "patches.json"), PATCHES)
         for name, usual, lab, other in works:
@@ -98,7 +100,8 @@ def judge(*works, level="level1", options=()):
             text=True,
         )
     said = [line[7:] for line in (done.stdout + done.stderr).splitlines() if line.startswith("WRONG: ")]
-    return done.returncode, said or done.stderr.splitlines()[-1:]
+    sums = [line for line in done.stdout.splitlines() if re.match("(%s)?level" % truth.NOT_VALID, line)]
+    return done.returncode, said or done.stderr.splitlines()[-1:], sums
 
 
 GOOD = result(found("certain", MISSING))
@@ -390,10 +393,10 @@ LAB = {
 }
 
 
-def whole_lab(without="", again=""):
-    """What truth.py says about a list of folders with all computers of the lab, without one and with one a second time"""
+def whole_lab(without="", more=""):
+    """What truth.py says about a list of folders with all computers of the lab, without one and with one more"""
     with tempfile.TemporaryDirectory() as folder:
-        groups = {**lab_run.wanted(), "again": [again] if again else []}
+        groups = {**lab_run.wanted(), "one more": [more] if more else []}
         for group, names in groups.items():
             write(os.path.join(folder, group, "hosts"), "".join("192.0.2.1%d %s\n" % one for one in enumerate(names)))
         if without:
@@ -408,7 +411,11 @@ WHOLE = {
     "all computers of the lab": (whole_lab(), ([], [])),
     "one is not there": (whole_lab(without="u22-now"), (["web: not there: u22-now"], [])),
     "one that nobody judges is not there": (whole_lab(without="r9-now"), ([], [])),
-    "one is there two times": (whole_lab(again="u22-now"), ([TWICE], [TWICE])),
+    "one is there two times": (whole_lab(more="u22-now"), ([TWICE], [TWICE])),
+    "one more than in the list": (
+        whole_lab(more="u22-better"),
+        (["u22-better is not one of the computers in lab/hosts.sh"], []),
+    ),
 }
 
 
@@ -430,10 +437,13 @@ def main():
     tries.update(TOGETHER)
     wrong = 0
     for name, (works, wanted, *level) in tries.items():
-        end, said = judge(*works, **({"level": level[0]} if level else {}))
+        end, said, sums = judge(*works, **({"level": level[0]} if level else {}))
         right = end == bool(wanted) and len(said) == len(wanted) and all(b in a for a, b in zip(said, wanted))
+        # if it cannot compare anything, there are no sums at all
+        right = right and len(sums) in ((0, 2) if wanted else (2,))
+        right = right and all(line.startswith(truth.NOT_VALID) == bool(wanted) for line in sums)
         wrong += not right
-        print("ok   " if right else "WRONG", name, "" if right else (end, said))
+        print("ok   " if right else "WRONG", name, "" if right else (end, said, sums))
     hidden = [port for port in IMPORTANT if port in truth.silent_ports("usual ports")]
     if hidden:
         wrong += 1

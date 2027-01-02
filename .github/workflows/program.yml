@@ -161,7 +161,7 @@ jobs:
         run: |
           gunzip -k data/patches.json.gz; bad=0
           for level in 1 2; do python3 tests/truth.py data/patches.json level$level --all work/program-* > said-$level.txt || bad=1; done
-          grep -hE '^level|^WRONG' said-1.txt said-2.txt | tee -a "$GITHUB_STEP_SUMMARY"; exit $bad
+          grep -hE '^(NOT VALID|level|WRONG)' said-1.txt said-2.txt | tee -a "$GITHUB_STEP_SUMMARY"; exit $bad
 
   guards:
     needs: data

@@ -9,6 +9,7 @@ import collections
 import datetime
 import json
 import os
+import re
 import sys
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "output.schema.json")) as its_file:
@@ -34,7 +35,10 @@ def is_time(value, form):
 
 
 def is_link(value):
-    return value.startswith("https://") and value.isascii() and value.isprintable() and " " not in value
+    """Whether it has the name of a site, and then only letters that may stand in a link"""
+    return bool(
+        re.fullmatch(r"https://[a-z\d-]+(\.[a-z\d-]+)+(/([\w.~!$&'()*+,;=:@/?#-]|%[\dA-Fa-f]{2})*)?", value, re.A)
+    )
 
 
 def is_formed(value, form):
@@ -139,6 +143,8 @@ def faults(result):
 
 
 def main():
+    if not sys.argv[1:]:
+        sys.exit(__doc__)
     number = 0
     for path in sys.argv[1:]:
         with open(path) as file:
