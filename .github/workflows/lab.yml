@@ -28,18 +28,14 @@ jobs:
       matrix:
         role: [web, more, rest, exam, exam-more, second, second-more, second-rest, third, third-more, third-rest, fourth, fourth-more, fourth-rest, fifth, fifth-more, fifth-rest, sixth, sixth-more, sixth-rest, seventh, seventh-more, seventh-rest, eighth, eighth-more, eighth-rest, ninth, ninth-more, ninth-rest, maria, edge-rest, other, other-more]
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 150
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: "1.27.5"
       - name: Start the computers
         run: |
-          sudo apt-get -qq update && sudo apt-get -qq -y install nmap > /dev/null
           bash lab/hosts.sh ${{ matrix.role }}
           cut -d' ' -f1 work/hosts > work/ips
       - name: Raw answers
@@ -47,13 +43,22 @@ jobs:
         run: |
           time python3 lab/ask.py work/hosts lab/ports lab/ports-udp --slow > work/raw.json
           python3 -c "import json; a = json.load(open('work/raw.json')); print(len(a), 'questions,', sum(any(x.get('answers', [])) for x in a), 'answered')"
-      # The other scanners are only there for a comparison. The answers of the computers count also if one of them cannot be had.
+      # The other scanners are only there for a comparison. The answers of the computers count also if one of them cannot be had or
+      # never ends.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          go-version: "1.27.5"
       - name: Get the scanners
         if: always()
         continue-on-error: true
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          sudo apt-get -qq update && sudo apt-get -qq -y install nmap > /dev/null
           mkdir -p work/ragnar
           curl -sSfL -o work/ragnar/distro_cve.py "https://raw.githubusercontent.com/PierreGode/Ragnar/$RAGNAR/distro_cve.py"
           pip -q install requests
@@ -64,6 +69,7 @@ jobs:
       - name: Nmap with vulners
         if: always()
         continue-on-error: true
+        timeout-minutes: 20
         run: |
           nmap --version | head -1
           # Databases block an address after many visits without a login; each scanner starts unblocked.
@@ -77,6 +83,7 @@ jobs:
       - name: Patch data of the distributions through Ragnar
         if: always()
         continue-on-error: true
+        timeout-minutes: 10
         run: |
           time python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar-once.json
           # It stops asking ubuntu.com after one slow answer and keeps what it has. Give it more chances.
@@ -92,6 +99,7 @@ jobs:
       - name: Babylon
         if: always()
         continue-on-error: true
+        timeout-minutes: 40
         run: |
           # Databases block an address after many visits without a login; each scanner starts unblocked.
           for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done
@@ -104,6 +112,7 @@ jobs:
           ~/babylon/babylon scans export 1 --format json -o work/babylon.json
       - name: What one question leaves in the logs
         if: always()
+        timeout-minutes: 10
         run: |
           for host in $(grep -E ' [ud][0-9]+[mr]?-now' work/hosts | cut -d' ' -f2 || true); do bash lab/noise.sh $host > work/noise-$host & done
           wait; cat work/noise-* || true
@@ -140,6 +149,7 @@ jobs:
       - name: Ragnar once more
         # with the data of Ubuntu from here, because ubuntu.com does not answer it in time
         continue-on-error: true
+        timeout-minutes: 15
         run: |
           pip -q install requests
           for d in answers/answers-*/; do
