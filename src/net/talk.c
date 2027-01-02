@@ -41,7 +41,7 @@ bool is_talk(const struct question *question)
 /* An IRC server can be silent while it looks for the name of the visitor, and nobody has to answer the last words. */
 static bool may_end(int port, const struct question *question, size_t i)
 {
-	return !is_talk(question) || i + 1 >= question->n || port == 6667;
+	return !is_talk(question) || i + 1 >= question->n || port == IRC;
 }
 
 /* NULL, or what is wrong with the answer to step "i". "spoke": something came
