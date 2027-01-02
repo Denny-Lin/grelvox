@@ -283,6 +283,7 @@ lz4
 lzo2
 mailcap
 mariadb
+mariadb-10.6
 mbedtls
 mecab
 memcached

@@ -537,17 +537,24 @@ def built(source, found):
     return {"%x" % crc64(b"%s%s%d000000000" % (b"valkey" if source == "valkey" else b"", see.upstream(v).encode(), date)): v for date, v in found.items()}
 
 
+def at_release(system):
+    """{source: version} of all packages at the release. These lists never change."""
+    if system in CODES["Debian"]:
+        next_day = datetime.datetime.fromtimestamp(OUT[system] + see.DAY, datetime.timezone.utc).strftime("%Y%m%d")
+        lists = [["https://snapshot.debian.org/archive/debian/%sT000000Z/dists/%s/main/source/Sources.xz" % (next_day, system)]]
+    else:
+        lists = [["%s/dists/%s/%s/source/Sources.xz" % (site, system, area) for site in UBUNTU_SITES] for area in ("main", "universe")]
+    return {source: version for places in lists for source, version in packages(load(places, packed, needed=True, seconds=600))}
+
+
 def released(system, wanted):
-    """{source: version} at the release"""
+    """{source: version} at the release, of the packages in the list"""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "released.json")) as file:
         known = json.load(file).get(system, {})  # null: the release did not have it
-    # The lists of all packages at the release never change. data/released.json has what they say about the packages of the
-    # lab, so they are only needed for a new package or a new release.
-    if not wanted <= known.keys():
-        next_day = datetime.datetime.fromtimestamp(OUT[system] + see.DAY, datetime.timezone.utc).strftime("%Y%m%d")
-        lists = [["https://snapshot.debian.org/archive/debian/%sT000000Z/dists/%s/main/source/Sources.xz" % (next_day, system)]] if system in CODES["Debian"] \
-            else [["%s/dists/%s/%s/source/Sources.xz" % (site, system, area) for site in UBUNTU_SITES] for area in ("main", "universe")]
-        known = {source: version for urls in lists for source, version in packages(load(urls, packed, needed=True, seconds=600))}
+    lacks = sorted(wanted - known.keys())
+    if lacks:
+        print("data/released.json lacks", system, *lacks[:5], "- make it new with data/released.py")
+        known = at_release(system)
     out = {source: known[source] for source in wanted if known.get(source)}
     print(system, "had", len(out), "of the wanted packages at its release")
     return out

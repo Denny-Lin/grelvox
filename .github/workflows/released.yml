@@ -1,0 +1,30 @@
+# Looks whether data/released.json fits data/sources.txt and the releases. If it does not, the right file is kept as the
+# artifact "released": copy it to data/. A failure only shows in the run and sends no mail.
+name: Versions at the release
+
+on:
+  push:
+    paths: [data/sources.txt, data/released.json, data/released.py, src/systems/list.h, .github/workflows/released.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: python3 -I -u data/released.py released.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: released
+          path: released.json
+          retention-days: 14
+      - name: Compare it with the one that is here
+        run: |
+          if cmp released.json data/released.json; then echo "It fits"; else echo "WRONG: copy the artifact to data/released.json"; exit 1; fi

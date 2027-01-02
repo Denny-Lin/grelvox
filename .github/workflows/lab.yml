@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [web, more, rest, exam, exam-more, second, second-more, second-rest, third, third-more, third-rest, fourth, fourth-more, fourth-rest, fifth, fifth-more, fifth-rest, sixth, sixth-more, sixth-rest, seventh, seventh-more, seventh-rest, eighth, eighth-more, eighth-rest, ninth, ninth-more, ninth-rest, edge-rest, other, other-more]
+        role: [web, more, rest, exam, exam-more, second, second-more, second-rest, third, third-more, third-rest, fourth, fourth-more, fourth-rest, fifth, fifth-more, fifth-rest, sixth, sixth-more, sixth-rest, seventh, seventh-more, seventh-rest, eighth, eighth-more, eighth-rest, ninth, ninth-more, ninth-rest, maria, edge-rest, other, other-more]
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     continue-on-error: true

@@ -60,7 +60,7 @@ if [ "$role" = more ]; then
     ready
     exit
 fi
-db=mariadb-server; [ "$ID" = ubuntu ] && db=mysql-server
+db=mariadb-server; [ "$ID" = ubuntu ] && [ "$role" != maria ] && db=mysql-server
 apt-get -qq -y install --no-install-recommends openssh-server apache2 libapache2-mod-php nginx $db bind9 vsftpd > /dev/null
 dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${source:Package} ${source:Version}\n' | sed -n 's/^installed //p' > /lab/packages
 
@@ -77,8 +77,10 @@ if [ "$quiet" = yes ]; then
     echo 'DebianBanner no' > /etc/ssh/sshd_config.d/lab.conf
     sed -i 's/^options {/options { version "none";/' /etc/bind/named.conf.options
 fi
-printf '[mysqld]\nbind-address = 0.0.0.0\nmysqlx-bind-address = 127.0.0.1\n' > /etc/mysql/conf.d/zz-lab.cnf
-[ "$ID" = debian ] && printf '[mysqld]\nbind-address = 0.0.0.0\n' > /etc/mysql/mariadb.conf.d/99-lab.cnf && rm /etc/mysql/conf.d/zz-lab.cnf
-[ "$ID" = ubuntu ] && mv /etc/mysql/conf.d/zz-lab.cnf /etc/mysql/mysql.conf.d/zz-lab.cnf
+if [ $db = mariadb-server ]; then
+    printf '[mysqld]\nbind-address = 0.0.0.0\n' > /etc/mysql/mariadb.conf.d/99-lab.cnf
+else
+    printf '[mysqld]\nbind-address = 0.0.0.0\nmysqlx-bind-address = 127.0.0.1\n' > /etc/mysql/mysql.conf.d/zz-lab.cnf
+fi
 systemctl disable systemd-resolved || true
 dbuser; ready

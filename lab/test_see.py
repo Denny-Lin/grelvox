@@ -496,6 +496,9 @@ def main():
     _, build = max((v, n) for n, v in patches["jammy"]["redis"]["built"].items())
     info = b"$99\r\n# Server\r\nredis_version:6.0.16\r\nredis_build_id:%s\r\n"
     good.append(({22: UBUNTU, 6379: info % build.encode()}, 6379, "redis"))
+    if "mariadb-10.6" in patches["jammy"]:  # the number belongs to the name of the package there
+        number, revision = see.plain(patches["jammy"]["mariadb-10.6"]["past"][-1]).split("-", 1)
+        good.append(({22: UBUNTU, 3306: b"Z\0\0\0\n5.5.5-%s-MariaDB-%s\0" % (number.encode(), revision.encode())}, 3306, "mariadb"))
     bad = [  # answers by port, port and source that must not be exact and must have no sure CVE
         ({22: DEBIAN12, 3306: b"J\0\0\0\n5.5.5-10.11.3-MariaDB-1:10.11.3+maria~deb12\0"}, 3306, "mariadb"),
         ({22: DEBIAN13, 3306: b"J\0\0\0\n11.8.2-MariaDB-ubu2404\0"}, 3306, "mariadb"),

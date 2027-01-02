@@ -224,6 +224,12 @@ u26r-release ubuntu:resolute-20260421 release  no  ninth-rest
 u26r-now    ubuntu:resolute-20260421 now      no  ninth-rest
 u26r-r1     ubuntu:resolute-20260421 20260716 no  ninth-rest
 u26r-r2     ubuntu:resolute-20260421 20260818 yes ninth-rest
+u22-b1      ubuntu:jammy-20220428    release  no  maria
+u22-b2      ubuntu:jammy-20220428    20240118 no  maria
+u22-b3      ubuntu:jammy-20220428    20250330 yes maria
+u22-b4      ubuntu:jammy-20220428    now      no  maria
+u24-b1      ubuntu:noble-20240423    20241120 no  maria
+u26-b1      ubuntu:resolute-20260421 20260710 no  maria
 d11-x1      debian:bullseye-20230904 20250801 no  other
 u20-x1      ubuntu:focal             now      no  other
 d11m-x1     debian:bullseye-20230904 20250801 no  other-more
@@ -238,6 +244,7 @@ d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 # "eighth" has new random days, for the time of the last update and for the questions to Unbound and Kerberos.
 # "edge" has days just before and after the fixes that Unbound and the administration of Kerberos are asked for.
 # "ninth" has Ubuntu 26.04, also on random days.
+# "maria" has MariaDB on Ubuntu, where the other computers have MySQL.
 # "other" has releases that are not in the patch data: no CVE may be sure or likely there.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
