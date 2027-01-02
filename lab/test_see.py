@@ -511,6 +511,13 @@ def main():
         ({22: b"SSH-2.0-OpenSSH_8.2p1 Ubuntu-4\r\n"}, 22, "openssh"), ({22: b"SSH-2.0-OpenSSH_9.9p1 Debian-3\r\n"}, 22, "openssh"),
         ({22: b"SSH-2.0-OpenSSH_9.3p1 Ubuntu-1ubuntu3\r\n"}, 22, "openssh"),
         ({22: UBUNTU, 80: HTTP + b"X-Powered-By: PHP/8.1.29-1+ubuntu22.04.1+deb.sury.org+1\r\n"}, 80, "php8.1"),
+        # packages of the projects themselves, of the cloud archive, and made again for an older release
+        ({22: UBUNTU, 3306: b"Z\0\0\0\n5.5.5-10.6.18-MariaDB-ubu2204\0"}, 3306, "mariadb"), ({22: UBUNTU, 3306: b"J\0\0\0\n5.5.5-10.6.18-MariaDB-1:10.6.18+maria~ubu2204\0"}, 3306, "mariadb"),
+        ({22: DEBIAN12, 80: HTTP + b"X-Powered-By: PHP/8.2.20-1+0~20240607.50+debian12~1.gbp0d0c2c\r\n"}, 80, "php8.2"),
+        ({22: DEBIAN12, 80: HTTP + b"\r\n2BAB\r\n<!DOCTYPE html>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.6.12-1+deb12u1~bpo11+1, released"}, 80, "haproxy"),
+        ({22: UBUNTU, 80: HTTP + b"\r\n2BAB\r\n<!DOCTYPE html>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.8.5-1ppa1~jammy, released"}, 80, "haproxy"),
+        ({22: UBUNTU, 80: HTTP + b"\r\n2BAB\r\n<!DOCTYPE html>\n<html><head><title>Statistics Report for HAProxy</title>\n<a>HAProxy version 2.4.24-0ubuntu0.22.04.1~cloud0, released"}, 80, "haproxy"),
+        ({22: DEBIAN12, 22022: b"SSH-2.0-OpenSSH_10.0p1 Debian-7~bpo12+1\r\n"}, 22022, "openssh"),
         ({22: UBUNTU, 80: http(b"nginx", date)}, 80, "apache2"), ({22: UBUNTU, 80: http(b"Apache", b"Age: 9\r\n" + date)}, 80, "apache2"),
         ({22: DEBIAN13, 80: http(b"Apache/2.4.65 (Rocky Linux)")}, 80, "apache2"), ({22: UBUNTU, 6379: b"redis_version:6.0.16\r\n"}, 6379, "redis"),
         ({22: UBUNTU, 6379: info % b"0123456789abcdef"}, 6379, "redis"), ({6379: info % build.encode()}, 6379, "redis"), ({22: DEBIAN12, 6379: info % build.encode()}, 6379, "redis"),
