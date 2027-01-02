@@ -149,7 +149,17 @@ DATED = ["apache2", "cups", r"tomcat\d+", "icecast2", "transmission", "cockpit",
 
 BUILT = ["redis", "valkey"]  # their build id comes from the date of the package
 # Sources whose servers show the whole version of the package. The data of Debian does not name all of them.
-SHOWN = ["openssh", "bind9", r"mariadb(?:-[\d.]+)?", r"mysql-[\d.]+", "haproxy", "asterisk", "zookeeper", r"php[\d.]+"]
+SHOWN = [
+    "openssh",
+    "bind9",
+    r"mariadb(?:-[\d.]+)?",
+    r"mysql-[\d.]+",
+    "haproxy",
+    "asterisk",
+    "zookeeper",
+    r"php[\d.]+",
+    "cyrus-imapd",
+]
 
 # Other services that hide their version, or show only the one of the project: the date of each package tells
 # which ones a computer can have that was last updated at a known time.
@@ -176,6 +186,8 @@ TIMED = [
     "varnish",
     "unbound",
     "pdns",
+    "pdns-recursor",
+    "nsd",
     "openjdk-lts",
     "prosody",
     "zabbix",

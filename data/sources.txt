@@ -43,6 +43,7 @@ cryptsetup
 cups
 cups-filters
 curl
+cyrus-imapd
 cyrus-sasl2
 dash
 dav1d
@@ -315,6 +316,7 @@ ngircd
 ngtcp2
 node-jquery
 node-moment
+nsd
 nspr
 nss
 ntpsec
@@ -336,6 +338,7 @@ pcre2
 pcre3
 pcsc-lite
 pdns
+pdns-recursor
 perl
 pgbouncer
 php8.1

@@ -27,7 +27,10 @@ OUTDATED = (
     "  OUTDATED  %s has had no free updates since %s. Holes found later are not listed here: install a newer release"
 )
 # ports with questions that the program does not look at by itself: Windows, and services that only the lab has there
-UNUSUAL = {"tcp": {135, 1433, 5070, 5301, 5302, 5985, 8222, 9092, 9095}, "udp": {5070, 5301, 5302}}
+UNUSUAL = {
+    "tcp": {135, 1433, 5070, 5301, 5302, 5303, 5304, 5985, 8222, 9092, 9095},
+    "udp": {5070, 5301, 5302, 5303, 5304},
+}
 FILE = "ubuntu-22.04.h"
 MISTAKES = {  # what: (file, what stands there, what comes instead, who has to notice it)
     "no mistake": (FILE, "SYSTEM(", "SYSTEM(", "nobody"),

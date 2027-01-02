@@ -31,7 +31,7 @@ OF_ONE_GROUP, OF_ONE_COMPUTER = 3 / 4, 1 / 4
 OF_ALL, OF_ONE_PORT = 9 / 10, 1 / 3
 # What runs there does not say enough to know its package. Nothing has to be found there.
 SILENT = {23, 1812, 3050, 3260, 5901, 64738}
-NOT_USUAL = {5070, 5301, 5302, 9092, 9095}  # nobody looks there without -p
+NOT_USUAL = {5070, 5301, 5302, 5303, 5304, 9092, 9095}  # nobody looks there without -p
 RESULTS = {"usual ports": "", "all ports of the lab": "-lab"}  # what stands behind "result" in the name of the file
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
 BUSY = "port 119 turns us away"

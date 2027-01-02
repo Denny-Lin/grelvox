@@ -40,7 +40,7 @@ void ask_squid(struct maker *m);
 void ask_library(struct maker *m, bool mail);
 void ask_dns(struct maker *m);
 void ask_dns_5301(struct maker *m);
-void ask_dns_5302(struct maker *m);
+void ask_dns_version(struct maker *m);
 void ask_dns_tls(struct maker *m);
 void ask_dns_udp(struct maker *m);
 void ask_smb(struct maker *m);

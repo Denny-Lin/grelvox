@@ -608,7 +608,7 @@ TCP = {
         CROWD,
     ],
     5301: [("version", [dns(b"version.bind", True)]), CROWD],
-    5302: [("version", [dns(b"version.bind", True)])],
+    **{port: [("version", [dns(b"version.bind", True)])] for port in (5302, 5303, 5304)},
     853: [("version", ["tls", dns(b"version.bind", True)]), PADDING],
     110: [("capa", [None, b"CAPA\r\n", b"QUIT\r\n"])],
     143: [("capability", IMAP)],
@@ -704,7 +704,7 @@ PATHS = {
 SIP = b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/UDP lab;branch=z9hG4bK1;rport\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nContact: <sip:lab@lab>\r\nMax-Forwards: 0\r\nContent-Length: 0\r\n\r\n"
 # (port, name, what is sent)
 UDP = [
-    *((port, "version", dns(b"version.bind", False)) for port in (53, 5301, 5302)),
+    *((port, "version", dns(b"version.bind", False)) for port in (53, 5301, 5302, 5303, 5304)),
     (69, "read", b"\x00\x01lab-not-there\x00octet\x00"),
     (111, "dump", bytes.fromhex("1234567800000000000000020001 86a00000000200000004".replace(" ", "")) + bytes(16)),
     (123, "readvar", bytes([0x16, 2, 0, 1]) + bytes(8)),

@@ -141,7 +141,7 @@ void ask_dns_5301(struct maker *m)
 	crowd(m);
 }
 
-void ask_dns_5302(struct maker *m)
+void ask_dns_version(struct maker *m)
 {
 	version(m);
 }

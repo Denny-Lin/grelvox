@@ -138,12 +138,14 @@ static const struct service {
 } services[] = {
 	{80, ask_web_80}, {8080, ask_web}, {443, ask_web_tls}, {8443, ask_web_tls}, {6081, ask_varnish}, {3128, ask_squid},
 	{21, ask_ftp_21}, {2121, ask_ftp}, {25, ask_mail}, {465, ask_mail_tls}, {110, ask_pop}, {995, ask_pop_tls}, {143, ask_imap}, {993, ask_imap_tls},
-	{53, ask_dns}, {5301, ask_dns_5301}, {5302, ask_dns_5302}, {853, ask_dns_tls},
+	{53, ask_dns}, {5301, ask_dns_5301}, {5302, ask_dns_version}, {5303, ask_dns_version}, {5304, ask_dns_version},
+	{853, ask_dns_tls},
 	{88, ask_kerberos}, {389, ask_ldap}, {636, ask_ldap_tls},
 	{445, ask_smb}, {3389, ask_desktop}, {5985, ask_winrm},
 	{873, ask_rsync}, {1883, ask_mosquitto}, {5666, ask_nrpe}, {64738, ask_mumble},
 }, udp_services[] = {
-	{53, ask_dns_udp}, {5301, ask_dns_udp}, {5302, ask_dns_udp}, {161, ask_snmp},
+	{53, ask_dns_udp}, {5301, ask_dns_udp}, {5302, ask_dns_udp}, {5303, ask_dns_udp}, {5304, ask_dns_udp},
+	{161, ask_snmp},
 };
 
 static void ask_simple(struct maker *m, const struct simple *from)

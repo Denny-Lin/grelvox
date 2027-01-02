@@ -9,11 +9,11 @@ tomcat=tomcat10
 case ${2:-} in now | 20260716) ! apt-cache show tomcat11 > /dev/null 2>&1 || tomcat=tomcat11 ;; esac
 for p in openssh-server exim4-daemon-light lighttpd $tomcat tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
     influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc krb5-admin-server \
-    freeradius nagios-nrpe-server munin-node git subversion distcc minidlna unbound pdns-server pdns-backend-bind \
+    freeradius nagios-nrpe-server munin-node git subversion distcc minidlna unbound pdns-server pdns-backend-bind pdns-recursor nsd \
     dnsmasq beanstalkd gearman-job-server tgt docker-registry cockpit-ws varnish tinyproxy privoxy firebird3.0-server firebird4.0-server \
     dropbear-bin prometheus-node-exporter prometheus-node-exporter-collectors prometheus zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd \
     mumble-server clamav-daemon spamd spamassassin nut-server coturn pgbouncer transmission-daemon bacula-fd \
-    valkey-server apcupsd inn2; do
+    cyrus-imapd cyrus-pop3d valkey-server apcupsd inn2; do
     apt-cache show "$p" > /dev/null 2>&1 || { echo "$p not in this distribution" >> /lab/skipped; continue; }
     timeout 600 apt-get -qq -y install --no-install-recommends "$p" > /tmp/out 2>&1 || { echo "$p not installed: $(tail -1 /tmp/out)" >> /lab/skipped; dpkg --configure -a > /dev/null 2>&1; }
 done
@@ -53,6 +53,11 @@ edit /etc/default/distcc 's/^STARTDISTCC=.*/STARTDISTCC="true"/; s/^ALLOWEDNETS=
 openssl req -x509 -newkey rsa:2048 -nodes -days 3000 -subj /CN=lab.test -keyout /etc/unbound/lab.key -out /etc/unbound/lab.pem 2> /dev/null; chown unbound /etc/unbound/lab.key
 put /etc/unbound/unbound.conf.d/lab.conf <<< $'server:\n port: 5301\n interface: 0.0.0.0\n interface: 0.0.0.0@853\n tls-port: 853\n tls-service-key: /etc/unbound/lab.key\n tls-service-pem: /etc/unbound/lab.pem\n access-control: 0.0.0.0/0 allow'
 [ -d /etc/powerdns ] && printf 'local-address=0.0.0.0\nlocal-port=5302\n' > /etc/powerdns/pdns.d/lab.conf
+case "$(pdns_recursor --version 2>&1)" in
+    *"Recursor 4."*) printf 'local-address=0.0.0.0\nlocal-port=5303\n' > /etc/powerdns/recursor.conf ;;
+    *"Recursor "*) rm -f /etc/powerdns/recursor.conf; printf 'incoming:\n  listen: [0.0.0.0]\n  port: 5303\n' > /etc/powerdns/recursor.yml ;;
+esac
+put /etc/nsd/nsd.conf.d/lab.conf <<< $'server:\n ip-address: 0.0.0.0\n port: 5304'
 put /etc/dnsmasq.d/lab.conf <<< $'port=53\nbind-interfaces\nno-resolv'
 systemctl disable systemd-resolved unbound-resolvconf > /dev/null 2>&1
 edit /etc/default/beanstalkd 's/^BEANSTALKD_LISTEN_ADDR=.*/BEANSTALKD_LISTEN_ADDR=0.0.0.0/'
@@ -86,7 +91,7 @@ edit /etc/default/apcupsd 's/^ISCONFIGURED=.*/ISCONFIGURED=yes/'
 unit vnc "/usr/bin/Xtigervnc :1 -SecurityTypes VncAuth -PasswordFile /etc/lab-vnc -localhost=0"
 printf 'labpass\n' | tigervncpasswd -f > /etc/lab-vnc 2> /dev/null || printf 'labpass\n' | vncpasswd -f > /etc/lab-vnc 2> /dev/null
 for s in exim4 lighttpd tomcat11 tomcat10 tomcat9 rabbitmq-server zookeeper nats-server etcd influxdb asterisk kamailio prosody \
-    ngircd inetd krb5-kdc krb5-admin-server freeradius nagios-nrpe-server munin-node inn2 distcc minidlna unbound pdns dnsmasq beanstalkd \
+    ngircd inetd krb5-kdc krb5-admin-server freeradius nagios-nrpe-server munin-node inn2 distcc minidlna unbound pdns pdns-recursor nsd cyrus-imapd dnsmasq beanstalkd \
     gearman-job-server tgt docker-registry varnish tinyproxy privoxy firebird3.0 firebird4.0 prometheus-node-exporter prometheus \
     zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd mumble-server clamav-daemon spamd spamassassin \
     nut-server coturn pgbouncer transmission-daemon bacula-fd valkey-server apcupsd ssh; do
