@@ -256,6 +256,14 @@ SNMP = der(
         ),
     ),
 )
+# Version 3 begins with this question, which has no name and no password: what is the number of this server?
+ENGINE = der(
+    0x30,
+    der(2, b"\x03"),
+    der(0x30, der(2, b"\x01"), der(2, b"\0\xff\xe3"), der(4, b"\x04"), der(2, b"\x03")),
+    der(4, der(0x30, der(4), der(2, b"\0"), der(2, b"\0"), der(4), der(4), der(4))),
+    der(0x30, der(4), der(4), der(0xA0, der(2, b"\x01"), der(2, b"\0"), der(2, b"\0"), der(0x30))),
+)
 TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 TLS.check_hostname, TLS.verify_mode = False, ssl.CERT_NONE
 ANONYMOUS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NRPE encrypts without a certificate
@@ -687,28 +695,30 @@ PATHS = {
     3128: [b"/", b"/squid-internal-static/icons/SN.png"],
 }
 SIP = b"OPTIONS sip:lab SIP/2.0\r\nVia: SIP/2.0/UDP lab;branch=z9hG4bK1;rport\r\nFrom: <sip:lab@lab>;tag=1\r\nTo: <sip:lab@lab>\r\nCall-ID: 1@lab\r\nCSeq: 1 OPTIONS\r\nContact: <sip:lab@lab>\r\nMax-Forwards: 0\r\nContent-Length: 0\r\n\r\n"
-UDP = {
-    53: ("version", dns(b"version.bind", False)),
-    5301: ("version", dns(b"version.bind", False)),
-    5302: ("version", dns(b"version.bind", False)),
-    69: ("read", b"\x00\x01lab-not-there\x00octet\x00"),
-    111: ("dump", bytes.fromhex("1234567800000000000000020001 86a00000000200000004".replace(" ", "")) + bytes(16)),
-    123: ("readvar", bytes([0x16, 2, 0, 1]) + bytes(8)),
-    161: ("sysdescr", SNMP),
-    64738: ("ping", bytes(4) + b"lab12345"),
-    1900: (
+# (port, name, what is sent)
+UDP = [
+    *((port, "version", dns(b"version.bind", False)) for port in (53, 5301, 5302)),
+    (69, "read", b"\x00\x01lab-not-there\x00octet\x00"),
+    (111, "dump", bytes.fromhex("1234567800000000000000020001 86a00000000200000004".replace(" ", "")) + bytes(16)),
+    (123, "readvar", bytes([0x16, 2, 0, 1]) + bytes(8)),
+    (161, "engine", ENGINE),
+    (161, "sysdescr", SNMP),
+    (64738, "ping", bytes(4) + b"lab12345"),
+    (
+        1900,
         "search",
         b'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n',
     ),
-    3478: ("binding", b"\x00\x01\x00\x00\x21\x12\xa4\x42" + b"lab123456789"),
-    5060: ("options", SIP),
-    5070: ("options", SIP),
-    1812: ("status", b"\x0c\x01\x00\x14" + bytes(16)),
-    5353: (
+    (3478, "binding", b"\x00\x01\x00\x00\x21\x12\xa4\x42" + b"lab123456789"),
+    (5060, "options", SIP),
+    (5070, "options", SIP),
+    (1812, "status", b"\x0c\x01\x00\x14" + bytes(16)),
+    (
+        5353,
         "services",
         bytes.fromhex("000000000001000000000000095f7365727669636573075f646e732d7364045f756470056c6f63616c00000c0001"),
     ),
-}
+]
 
 
 def read(sock, wait):
@@ -795,8 +805,7 @@ def needed(port, name, out):
     return not (port in LATE and seen(LATE[port], rb"Dovecot|^220 |^\+OK|^\* OK"))
 
 
-def udp(ip, port):
-    name, data = UDP[port]
+def udp(ip, port, name, data):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect((ip, port))
         sock.send(data)
@@ -821,11 +830,13 @@ def one_host(line):
                 if isinstance(error, ConnectionRefusedError):
                     break
                 out.append({"ip": ip, "port": port, "kind": "tcp", "question": name, "error": str(error)})
-    for port in (p for p in UDP_PORTS if p in UDP and (p, UDP[p][0]) not in SKIP):
+    for port, name, data in UDP:
+        if port not in UDP_PORTS or (port, name) in SKIP:
+            continue
         try:
-            out.append(udp(ip, port))
+            out.append(udp(ip, port, name, data))
         except OSError as error:
-            out.append({"ip": ip, "port": port, "kind": "udp", "question": "", "error": repr(error)})
+            out.append({"ip": ip, "port": port, "kind": "udp", "question": name, "error": repr(error)})
     return out
 
 

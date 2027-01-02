@@ -178,7 +178,7 @@ struct questions questions_for(struct pool *pool, const char *ip, int port)
 	return m.out;
 }
 
-bool question_for_udp(struct pool *pool, int port, struct question *out)
+struct questions questions_for_udp(struct pool *pool, int port)
 {
 	struct maker m = { .pool = pool };
 
@@ -188,10 +188,7 @@ bool question_for_udp(struct pool *pool, int port, struct question *out)
 			step(&m, SEND, simple_udp[i].says);
 		}
 	ask_service(&m, udp_services, sizeof(udp_services) / sizeof(*udp_services), port);
-	if (!m.out.n)
-		return false;
-	*out = m.out.in[0];
-	return true;
+	return m.out;
 }
 
 /* Not for everybody: guards write down the key exchange that stops and the unknown name; SNMP needs

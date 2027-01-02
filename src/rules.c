@@ -106,6 +106,12 @@ const struct hint hints[] = {
 	  "xrdp",
 	  NULL,
 	  "0.10" },
+	/* the number of the server begins with the one of the project: 8072 */
+	{ { 161 },
+	  "\\x02\\x01\\x03.{0,40}\\x04[\\x09-\\x20]\\x80\\0\\x1f\\x88",
+	  "net-snmp",
+	  NULL,
+	  NULL },
 	{ { 389 }, "OpenLDAProotDSE", "openldap", NULL, NULL },
 	{ { 53, 5301, 5302 },
 	  "authors\\x04bind.{0,4000}(?:Evan Hunt|\\nhostmaster\\xc0)",

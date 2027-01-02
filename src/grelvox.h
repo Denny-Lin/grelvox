@@ -253,7 +253,7 @@ struct questions {
 extern const int usual_ports[], usual_udp_ports[];
 extern const size_t n_usual_ports, n_usual_udp_ports;
 struct questions questions_for(struct pool *pool, const char *ip, int port);
-bool question_for_udp(struct pool *pool, int port, struct question *question);
+struct questions questions_for_udp(struct pool *pool, int port); /* each has one packet */
 bool is_careful(int port, const char *question); /* not asked on level 1 */
 bool is_needed(int port, const char *question, const struct answer *answers, size_t n);
 

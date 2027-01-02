@@ -271,12 +271,12 @@ def udp_silent(port):
 
 
 def heard():
-    """The ports with UDP that got a question since the last time"""
-    out = set()
+    """{port with UDP: its questions since the last time}"""
+    out = {}
     for port, sock in UDP.items():
         try:
-            while sock.recv(65536):
-                out.add(port)
+            while question := sock.recv(65536):
+                out.setdefault(port, []).append(question)
         except OSError:
             pass
     return out
@@ -1157,9 +1157,10 @@ one_file = subprocess.run(
     stderr=subprocess.PIPE,
 )
 heard()
-if 161 in UDP:
-    run("-p", "161", HERE)
-snmp_heard = heard()
+snmp = {}
+for level in ("1", "2") if 161 in UDP else ():
+    alone = run("-p", "161", "--level", level, HERE)
+    snmp[level] = heard()[161], host(alone)["silent_udp_ports"]
 both = run("-p", "143,993", HERE) if 993 in OPEN else None
 ports = {s["port"]: s for h in good["json"]["hosts"] for s in h["services"]}
 visits = OPEN[2222]["visits"]
@@ -1464,7 +1465,9 @@ tests = {
     and len(narrow_heard) == 2
     and narrow["code"] == 3
     and "2 questions with UDP were left out" in why(narrow),
-    "no SNMP on level 1": not snmp_heard,
+    "SNMP gets no word on level 1, and two questions are one silent port": not snmp
+    or [(len(got), sum(b"public" in one for one in got), silent) for got, silent in snmp.values()]
+    == [(1, 0, 1), (2, 1, 1)],
     "level 2 tries all": host(wide)["silent_ports"] == len(SILENT)
     and host(wide)["untried_ports"] == 0
     and wide["code"] == 0,

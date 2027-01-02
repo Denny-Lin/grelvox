@@ -193,6 +193,14 @@ EXAMPLES = [  # port, question, program, the version that the rule finds (None: 
         None,
         WEB + b'\r\n<script type="text/javascript" src="cockpit/static/login.js"></script>',
     ),
+    (
+        161,
+        "engine",
+        "net-snmp",
+        None,
+        bytes.fromhex("3068020103300e020101020300ffe3040100020103042130")
+        + bytes.fromhex("1f041180001f8880a1b2c3d4e5f6a7b80000000002010102012a0400040004003030"),
+    ),
     (6432, "startup", "pgbouncer", None, b"E\0\0\0:SFATAL\0C08P01\0Mbad packet header: '0000000800040000'\0\0"),
 ]
 # Tomcat itself answers
@@ -215,7 +223,7 @@ def cases():
         yield {
             "ip": "a",
             "port": port,
-            "kind": "udp" if port in UDP else "tcp",
+            "kind": "udp" if port in {one[0] for one in UDP} else "tcp",
             "question": question,
             "answers": [base64.b64encode(one).decode() for one in answers],
         }, source, version

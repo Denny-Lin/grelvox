@@ -17,12 +17,17 @@ static void print_bytes(struct bytes data)
 static size_t count_udp(const struct work *w)
 {
 	struct pool pool = { 0 };
-	struct question question;
 	size_t n = 0;
 
-	for (size_t i = 0; i < w->n_udp_ports; i++)
-		n += question_for_udp(&pool, w->udp_ports[i], &question) &&
-		     (w->options.level > 1 || !is_careful(w->udp_ports[i], question.name));
+	for (size_t i = 0; i < w->n_udp_ports; i++) {
+		struct questions all = questions_for_udp(&pool, w->udp_ports[i]);
+		bool asked = false;
+
+		for (size_t k = 0; k < all.n; k++)
+			asked = asked || w->options.level > 1 ||
+				!is_careful(w->udp_ports[i], all.in[k].name);
+		n += asked;
+	}
 	drop(&pool);
 	return n;
 }
@@ -69,10 +74,10 @@ void dry_run(const struct work *w)
 			print_question(w, w->ports[i], false, &all.in[k]);
 	}
 	for (size_t i = 0; i < w->n_udp_ports; i++) {
-		struct question question;
+		struct questions all = questions_for_udp(&pool, w->udp_ports[i]);
 
-		if (question_for_udp(&pool, w->udp_ports[i], &question))
-			print_question(w, w->udp_ports[i], true, &question);
+		for (size_t k = 0; k < all.n; k++)
+			print_question(w, w->udp_ports[i], true, &all.in[k]);
 	}
 	if (few)
 		printf("... and the other %zu ports with TCP only get a connection that waits for a greeting\n",

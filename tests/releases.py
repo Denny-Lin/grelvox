@@ -166,7 +166,7 @@ def places():
     """{what: whether it is so} for what stands in more than one place"""
     printed = subprocess.run(sys.argv[1], stdout=subprocess.PIPE, check=True).stdout.decode().split("\n")[:-1]
     usual = {tuple(line.split()[1:]) for line in printed if line.startswith("usual ")}
-    asked = {"tcp": {*ask.HTTP, *ask.PATHS, *ask.TCP}, "udp": {*ask.UDP}}
+    asked = {"tcp": {*ask.HTTP, *ask.PATHS, *ask.TCP}, "udp": {one[0] for one in ask.UDP}}
     computers = re.search(r"hosts='\n(.*?)\n'", read("lab", "hosts.sh"), re.S)[1]
     groups = {line.split()[-1] for line in computers.split("\n")}
     told = [line for line in printed if not line.startswith("usual ")]

@@ -284,11 +284,10 @@ static void find_ports(struct round *r, const int *ports, size_t n)
 	}
 }
 
-/* Leaves room for the answers with UDP */
-static void collect_answers(struct round *r, size_t n_udp)
+static void collect_answers(struct round *r)
 {
 	struct host *host = r->host;
-	size_t total = n_udp;
+	size_t total = 0;
 
 	for (size_t i = 0; i < r->n; i++)
 		total += r->ports[i].n;
@@ -370,7 +369,7 @@ void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports
 
 	find_ports(&r, ports, n);
 	ask_at_the_same_time(&r);
-	collect_answers(&r, n_udp);
+	collect_answers(&r);
 	if (!host->unfinished && r.refusals < 2 && !stop_all)
 		left_udp = ask_udp(host, udp_ports, n_udp, options);
 	host->unfinished = why_unfinished(&r, n, left_udp);

@@ -87,7 +87,7 @@ int main(int argc, char **argv)
 	for (int i = 2; i < argc; i++) {
 		int port = atoi(argv[i]);
 		struct questions all = questions_for(&pool, argv[1], port);
-		struct question udp;
+		struct questions udp = questions_for_udp(&pool, port);
 
 		for (size_t q = 0; q < all.n; q++) {
 			printf("tcp %d%s %s |", port,
@@ -96,11 +96,11 @@ int main(int argc, char **argv)
 				print_step(&pool, &all.in[q].steps[k], argv[1], port);
 			putchar('\n');
 		}
-		if (question_for_udp(&pool, port, &udp)) {
-			printf("udp %d%s %s |", port, is_careful(port, udp.name) ? " careful" : "",
-			       udp.name);
-			for (size_t k = 0; k < udp.n; k++)
-				print_step(&pool, &udp.steps[k], argv[1], port);
+		for (size_t q = 0; q < udp.n; q++) {
+			printf("udp %d%s %s |", port,
+			       is_careful(port, udp.in[q].name) ? " careful" : "", udp.in[q].name);
+			for (size_t k = 0; k < udp.in[q].n; k++)
+				print_step(&pool, &udp.in[q].steps[k], argv[1], port);
 			putchar('\n');
 		}
 		for (size_t q = 0; q < all.n; q++)

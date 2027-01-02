@@ -124,6 +124,8 @@ HINTS = [
     ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"),
     ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"),
+    # the number of the server begins with the one of the project: 8072
+    ({161}, rb"\x02\x01\x03.{0,40}\x04[\x09-\x20]\x80\0\x1f\x88", "net-snmp", None, None),
     ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
     ({53, 5301, 5302}, rb"authors\x04bind.{0,4000}(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
     (None, rb"Server: nginx\r", "nginx", None, None),

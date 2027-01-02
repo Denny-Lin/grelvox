@@ -88,7 +88,7 @@ def same_name(line):
     return re.sub(r"send:EBQABE1RVFQEAgA8AA\S+", "send:CONNECT", line)
 
 
-ports = sorted({*ask.HTTP, *ask.PATHS, *ask.TCP, *ask.UDP, 7})
+ports = sorted({*ask.HTTP, *ask.PATHS, *ask.TCP, *(one[0] for one in ask.UDP), 7})
 lab = []
 for port in ports:
     web = [("http " + p.decode(), [ask.http(p)]) for p in ask.PATHS.get(port, [b"/"])] + ask.MORE.get(port, [])
@@ -97,8 +97,7 @@ for port in ports:
         lab.append(
             "tcp %d%s %s | %s" % (port, " careful" if (port, name) in ask.SLOW else "", name, shown(steps, port))
         )
-    if port in ask.UDP:
-        name, data = ask.UDP[port]
+    for name, data in [one[1:] for one in ask.UDP if one[0] == port]:
         lab.append(
             "udp %d%s %s | %s" % (port, " careful" if (port, name) in ask.SLOW else "", name, shown([data], port))
         )
