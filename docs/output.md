@@ -28,7 +28,7 @@ A small example:
 |---|---|
 | `format` | Number of this format. It grows when a field changes its meaning or goes away. New fields can come without that. |
 | `program` | Name and version of the program |
-| `started` | When it began, in UTC. With `--recheck` that is when the answers were judged again. When they came stands in the file with the answers, as `time` of each |
+| `started` | When it began. All times here are in UTC and look like this, without parts of a second. With `--recheck` that is when the answers were judged again. When they came stands in the file with the answers, as `time` of each |
 | `data_date` | Day of the patch data. Repairs that came later are not in it. `null` if the data does not say it |
 | `level` | The level of the questions; `null` for `--recheck` |
 | `findings` | One entry for each repair that is missing or may be missing |

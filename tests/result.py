@@ -1,9 +1,12 @@
 """Looks whether a result is as docs/output.schema.json says, and whether its fields fit together.
 
 python3 tests/result.py RESULT.json...
+
+This is for results of this version only: no other field may be there. Whoever reads results should let new fields pass.
 """
 
 import collections
+import datetime
 import json
 import os
 import sys
@@ -19,6 +22,23 @@ KINDS = {
     "object": [dict],
     "array": [list],
 }
+# Times are always in UTC and without parts of a second, so they can be compared as words.
+TIMES = {"date": "%Y-%m-%d", "date-time": "%Y-%m-%dT%H:%M:%SZ"}
+
+
+def is_time(value, form):
+    try:
+        return datetime.datetime.strptime(value, form).strftime(form) == value
+    except ValueError:
+        return False
+
+
+def is_link(value):
+    return value.startswith("https://") and value.isascii() and value.isprintable() and " " not in value
+
+
+def is_formed(value, form):
+    return is_link(value) if form == "uri" else is_time(value, TIMES[form])
 
 
 def same(a, b):
@@ -40,6 +60,14 @@ def unlike(value, schema, place):
         yield "%s cannot be %r" % (place, value)
     elif "const" in schema and not same(value, schema["const"]):
         yield "%s must be %r" % (place, schema["const"])
+    elif (
+        kinds
+        and type(value) in (int, float)
+        and not schema.get("minimum", value) <= value <= schema.get("maximum", value)
+    ):
+        yield "%s is too small or too big: %r" % (place, value)
+    elif isinstance(value, str) and "format" in schema and not is_formed(value, schema["format"]):
+        yield "%s is no %s: %r" % (place, schema["format"], value)
     elif isinstance(value, dict):
         names = set(schema["properties"])
         if set(value) != names or names != set(schema["required"]):
@@ -50,7 +78,10 @@ def unlike(value, schema, place):
         for rule in schema.get("allOf", ()):
             then = rule.get("then" if is_part(value, rule["if"]) else "else")
             if then and not is_part(value, then):
-                yield "%s breaks a rule about %s" % (place, " and ".join([*rule["if"]["properties"], *then["properties"]]))
+                yield "%s breaks a rule about %s" % (
+                    place,
+                    " and ".join([*rule["if"]["properties"], *then["properties"]]),
+                )
     elif isinstance(value, list):
         for one in value:
             yield from unlike(one, schema["items"], "an entry of " + place)

@@ -64,15 +64,15 @@
           "silent_ports": {"type": "integer", "minimum": 0},
           "silent_udp_ports": {"type": "integer", "minimum": 0},
           "untried_ports": {"type": "integer", "minimum": 0},
-          "open_ports": {"type": "array", "items": {"type": "integer"}},
-          "unknown_ports": {"type": "array", "items": {"type": "integer"}},
+          "open_ports": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 65535}},
+          "unknown_ports": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 65535}},
           "services": {
             "type": "array",
             "items": {
               "type": "object",
               "required": ["port", "protocol", "source_package", "version", "judged", "maybe_behind"],
               "properties": {
-                "port": {"type": ["integer", "null"]},
+                "port": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535},
                 "protocol": {"enum": ["tcp", "udp", null]},
                 "source_package": {"type": "string"},
                 "version": {"type": ["string", "null"]},
