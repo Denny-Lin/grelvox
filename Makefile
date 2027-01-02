@@ -36,6 +36,8 @@ check: grelvox tests/dump tests/questions tests/replay
 	python3 tests/questions.py tests/questions
 	tests/replay
 ifdef DATA
+	python3 lab/test_see.py $(DATA) tests/cases.json
+	python3 tests/same.py tests/dump $(DATA) tests/cases.json
 	python3 tests/net.py ./grelvox $(DATA)
 	python3 tests/attack.py ./grelvox $(DATA)
 endif
@@ -58,6 +60,6 @@ tests/dump: tests/dump.o $(OBJECTS)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f grelvox tests/dump tests/questions tests/replay tests/mixed.json src/*.o tests/*.o
+	rm -f grelvox tests/dump tests/questions tests/replay tests/cases.json tests/mixed.json src/*.o tests/*.o
 
 .PHONY: check clean install

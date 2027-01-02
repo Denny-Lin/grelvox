@@ -91,6 +91,8 @@ int main(int argc, char **argv)
 				print_level(&own, s, "guess", 0, GUESS_MISSING);
 				print_level(&own, s, "fixed", 0, GUESS_FIXED);
 				print_list("group", s->group);
+				if (s->has_weak)
+					print_list("weak", s->weak);
 				putchar('\n');
 			}
 			drop(&own);

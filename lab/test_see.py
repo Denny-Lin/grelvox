@@ -1,6 +1,8 @@
 """Programs that do not come from the distribution must never count as its packages.
 
-  python3 lab/test_see.py PATCHES
+  python3 lab/test_see.py PATCHES [CASES.json]
+
+It writes all the answers to CASES.json, so that tests/same.py can look whether the program judges them like lab/see.py.
 """
 import base64
 import bz2
@@ -21,6 +23,7 @@ import urllib.error
 import zipfile
 from email.utils import formatdate
 
+import examples
 import patches as data
 import see
 from ask import CROWD, FLAVOUR, HEADS, PADDING, RULE, SHARES, SLOW, TCP, needed, open_new, read_here, tcp, write_here
@@ -32,13 +35,21 @@ PACKED = lzma.compress(bytes(range(256)) * 400)
 SAMBA = b"NTLMSSP\0\2\0\0\0" + bytes(36) + b"\6\1\0\0\0\0\0\x0f" + b"\2\0\2\0A\0\4\0\2\0\0\0\3\0\2\0a\0"
 
 
+CASES = []  # the answers of each call
+
+
+def judge(raw, patches):
+    CASES.append(raw)
+    return see.read(raw, patches)
+
+
 def http(server, more=b""):
     return HTTP + b"Server: " + server + b"\r\n" + more
 
 
 def ask(patches, *answers, time=0):
     """Answers as (port, question, text)"""
-    return see.read([{"ip": "a", "port": p, "kind": "tcp", "question": q, "time": time, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in answers], patches)
+    return judge([{"ip": "a", "port": p, "kind": "tcp", "question": q, "time": time, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in answers], patches)
 
 
 
@@ -135,7 +146,7 @@ def marks(patches):
     def group(system, source, port, question, *parts, more=(), closed=None):
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": q, "answers": [base64.b64encode(t).decode() for t in ts]} for p, q, *ts in ((22, "banner", ssh[system]), *more, (port, question, *parts))]
         raw[-1].update({} if closed is None else {"closed": closed})
-        said = see.read(raw, patches).get(("a", 0 if source == "openssl" else {15672: 5672, 749: 88}.get(port, port), source))
+        said = judge(raw, patches).get(("a", 0 if source == "openssl" else {15672: 5672, 749: 88}.get(port, port), source))
         return said and {"likely": len(said["likely"]), "mark": said.get("how") == "mark", "weak": "weak" in said, "only": said.get("weak"), "open": len(said["open"]), "group": said.get("group")}
 
     web = lambda status, server, more=b"": b"HTTP/1.1 %s x\r\nServer: %s\r\n%s\r\nbody" % (status, server, more)  # noqa: E731
@@ -155,6 +166,7 @@ def marks(patches):
     library = lambda alert, banner=ready, more=(), helped=b"500 5.5.2 Error: command not recognized\r\n", system="noble": group(system, "openssl", 25, "library", banner, b"250 a\r\n", b"220 go\r\n", hello, b"\x15\3\3\0\2\2" + alert, more=[(25, "ehlo", banner, b"250 a\r\n", helped), *more])  # noqa: E731
     other = [(80, "http /", web(b"200", b"Apache/2.4.58 (Ubuntu)")), (80, "library", hello, b"\x15\3\3\0\2\2\x14")]
     broker = lambda closed: group("jammy", "mosquitto", 1883, "first", b"", more=[(1883, "version", b"\x20\2\0\0", b"\x90\3\0\1\0\x30\x32\0\x13$SYS/broker/versionmosquitto version 2.0.11")], closed=closed)  # noqa: E731
+    master = lambda address: group("jammy", "squid", 3128, "http /", web(b"400", b"squid/5.9", b"X-Squid-Error: ERR_INVALID_URL 0\r\n") + b'<a href="mailto:webmaster%s">' % address)  # noqa: E731
     bind = lambda question, *codes: (group("jammy", "bind9", 53, question, *map(dns, codes), more=named) or {"mark": None})["mark"]  # noqa: E731
     mail = lambda greeting, last=b"d OK NOOP completed.\r\n", system="jammy": group(system, "dovecot", 143, "capability", b"* OK [CAPABILITY IMAP4rev1] %s ready.\r\n" % greeting, last)  # noqa: E731
     icon = lambda control: group("jammy", "squid", 3128, "gopher", control, denied)  # noqa: E731
@@ -250,6 +262,8 @@ def marks(patches):
         "OpenSSL of a web server": is_(group("jammy", "openssl", 443, "library", hello, b"\x15\3\3\0\2\2\x50", more=[(443, "http /", b"certificate", web(b"200", b"Apache/2.4.52 (Ubuntu)"))]), {"mark": True}),
         "OpenSSL behind a page about Ubuntu": group("jammy", "openssl", 443, "library", hello, b"\x15\3\3\0\2\2\x50", more=[(443, "http /", b"certificate", web(b"200", b"Apache") + b"(Ubuntu)")]) is None,
         "one service not started again": is_(library(b"\x50", more=other), {"likely": 0}),
+        "the address on a page of Squid only helps the guess": all(is_(master(x), {"mark": False, "weak": y, "likely": 0}) for x, y in ((b"?subject=CacheErrorInfo%20-%20ERR", True), (b"", True), (b"?subject=x", False))),
+        "before and after the fix for it": "5.9-0ubuntu0.22.04.2" in set(master(b"?subject=CacheErrorInfo")["only"]) - set(master(b"")["only"]),
         "Mosquitto that waits only helps the guess": is_(broker(False), {"mark": False, "weak": True, "likely": 0}), "Mosquitto without that sign": is_(broker(None), {"mark": False, "weak": False}),
         "BIND before": bind("labels", 0, 0) and bind("chain", 0, 0) and bind("class", 5), "BIND after": bind("labels", 0, 1) and bind("chain", 0, 1) and bind("class", 1), "BIND with a broken control": not bind("chain", 1, 1) and not bind("labels", 1, 0),
         "Dovecot of Ubuntu": is_(mail(b"Dovecot (Ubuntu)"), {"mark": True}), "Dovecot from elsewhere": is_(mail(b"Dovecot"), {"mark": False, "likely": 0}),
@@ -504,20 +518,35 @@ def main():
     wrong = special(patches) + marks(patches) + times(patches)
     for answers, port, source, known in hidden:
         raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]
-        said = see.read(raw, patches).get(("a", port, source))
+        said = judge(raw, patches).get(("a", port, source))
         fine = (said is not None and said["kind"] == "release" and not said["open"]) if known else said is None
         wrong += not fine
         print("ok   " if fine else "WRONG", source, said and (said["kind"], len(said["likely"]), len(said["maybe"])), list(answers.values())[-1][:60])
     for cases, wanted in ((good, True), (bad, False)):
         for answers, port, source in cases:
             raw = [{"ip": "a", "port": p, "kind": "tcp", "question": "", "answers": [base64.b64encode(t).decode()]} for p, t in answers.items()]
-            said = see.read(raw, patches).get(("a", port, source), {"kind": "none", "open": set(), "likely": set(), "system": None})
+            said = judge(raw, patches).get(("a", port, source), {"kind": "none", "open": set(), "likely": set(), "system": None})
             exact = said["kind"] == "exact"
             fine = exact if wanted else not exact and not said["open"]
             if not wanted and not any(a in (UBUNTU, DEBIAN12, DEBIAN13) for a in answers.values()):
                 fine = fine and not said["likely"]  # nothing proves the release
             wrong += not fine
             print("ok   " if fine else "WRONG", source, said["kind"], said["system"], len(said["open"]), list(answers.values())[-1][:60])
+    for answer, source, version in examples.cases():
+        said = set()  # the same answer on a computer of each release
+        for ssh in (UBUNTU, b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.3\r\n", DEBIAN12, DEBIAN13):
+            raw = [{"ip": "a", "port": 22, "kind": "tcp", "question": "banner", "answers": [base64.b64encode(ssh).decode()]}, answer, *examples.ALSO.get(answer["port"], [])]
+            said |= {name for ip, port, name in judge(raw, patches) if port == answer["port"]}
+        found = dict(see.shown(answer)[0])
+        fine = found.get(source) == version if version else source not in found and source in {*said, *map(see.family, said)}
+        wrong += not fine
+        print("ok   " if fine else "WRONG", "example for", source, version, "" if fine else (found, said))
+    for rule in examples.without(answer for raw in CASES for answer in raw):
+        wrong += 1
+        print("WRONG no example for", rule)
+    if sys.argv[2:]:
+        with open(sys.argv[2], "w") as file:
+            json.dump([{**answer, "ip": "%d-%s" % (n, answer["ip"])} for n, raw in enumerate(CASES) for answer in raw], file)
     sys.exit(wrong > 0)
 
 
