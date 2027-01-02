@@ -20,6 +20,7 @@ SYSTEM(
 	BORDER(SQUID_TRANSFER, "7.2-2ubuntu2", "7.7-0ubuntu0.26.04.2")
 	BORDER(SAMBA_SIGNING, "2:4.23.6+dfsg-1ubuntu2.2", "2:4.23.6+dfsg-1ubuntu2.8")
 	BORDER(TOMCAT_CHUNKED, "10.1.55-1ubuntu2~26.04.1", "10.1.63~us1-0ubuntu1~26.04.1")
+	BORDER(TOMCAT_SHORT, "10.1.40-1ubuntu1", "10.1.55-1ubuntu2~26.04.1")
 	BORDER(RABBITMQ_CONNECTION, "4.0.5-10ubuntu5", "4.0.5-10ubuntu5.3")
 	/* here 3.5 greets with 33 already, so this only shows the packages before it */
 	BORDER(RSYNC_3_5_AFTER_3_4, "3.4.1+ds1-7ubuntu0.3", "3.5.2+ds1-2ubuntu0.26.04.1")

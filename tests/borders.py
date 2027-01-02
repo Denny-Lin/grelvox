@@ -8,6 +8,9 @@ The program and lab/see.py read the same files, so comparing them does not show 
 really installed decides: one that answers like the packages before a repair must be older than the first repaired one, and
 one that answers like a repaired one must be newer than the last old one. Ends with 1 if one does not fit. Each line also
 says between which packages the computers saw the change, for that is how exactly the border was tested.
+
+Where a release has no BORDER yet and the computers saw the change, a line with NEW says how it would look. Read the answers
+before you take it: the fewer computers there are, the wider it is.
 """
 
 import collections
@@ -57,11 +60,13 @@ def main():
     seen, wrong = collections.defaultdict(lambda: {"before": set(), "after": set()}), 0
     work, path = sys.argv[1], (sys.argv + [os.path.join(sys.argv[1], "raw.json")])[2]
     for border, system, version, which, name in signs(work, path):
-        if border not in see.SYSTEMS[system].borders or not version or not which:
+        if not version or not which:
             continue
-        last, first = see.SYSTEMS[system].borders[border]
-        if version not in seen[system, border][which] and not (
-            older(version, first) if which == "before" else older(last, version)
+        last, first = see.SYSTEMS[system].borders.get(border, (None, None))
+        if (
+            first
+            and version not in seen[system, border][which]
+            and not (older(version, first) if which == "before" else older(last, version))
         ):
             wrong += 1
             print(
@@ -70,6 +75,11 @@ def main():
             )
         seen[system, border][which].add(version)
     order = functools.cmp_to_key(lambda a, b: older(b, a) - older(a, b))
+    for (system, border), versions in sorted(seen.items()):
+        if border not in see.SYSTEMS[system].borders and versions["before"] and versions["after"]:
+            last, first = max(versions["before"], key=order), min(versions["after"], key=order)
+            if older(last, first):
+                print('NEW %s: BORDER(%s, "%s", "%s")' % (system, border, last, first))
     for system, about in see.SYSTEMS.items():
         for border, (last, first) in about.borders.items():
             old, new = seen[system, border]["before"], seen[system, border]["after"]
