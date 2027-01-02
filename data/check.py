@@ -221,19 +221,33 @@ def attacks(new, old, days):
         yield "%d are gone from the list of attacks" % len(before - now)
 
 
-def postgres_lines(new, old):
-    """Without the line of a new version the program takes it for an older one. A main version can have no lines at all:
-    then lab/patches.py did not find them, and the program only says less about it."""
-    lines, before = new.get("postgres lines", {}), old.get("postgres lines", {})
-    if not lines:
-        yield "no lines of PostgreSQL"
+def postgres_versions(new):
+    """{main version: {version: a system that has or had it}}"""
+    out = {}
     for system in SYSTEMS:
         for source, about in new.get(system, {}).items():
-            major = source[11:] if source.startswith("postgresql-") else ""
-            named = {str(version) for versions in lines.get(major, {}).values() for version in versions}
-            lacks = sorted({found[0] for found in (re.match(r"\d+\.\d+", version) for version in about.get("past") or ()) if found and named} - named)
-            if lacks:
-                yield "PostgreSQL %s: no line for version %s, which %s has" % (major, lacks[-1], system)
+            if re.fullmatch(r"postgresql-\d+", source):
+                found = (re.match(r"\d+\.\d+", version) for version in about.get("past") or ())
+                out.setdefault(source[11:], {}).update({one[0]: system for one in found if one})
+    return out
+
+
+def postgres_lines(new, old):
+    """Without the line of a new version the program takes it for an older one. Until lab/patches.py finds that line, the main
+    version has no lines at all, and the program only says less about it."""
+    lines, before = new.get("postgres lines", {}), old.get("postgres lines", {})
+    if not any(lines.values()):
+        yield "no lines of PostgreSQL"
+    for major, versions in postgres_versions(new).items():
+        named = {str(version) for some in lines.get(major, {}).values() for version in some}
+        known = {str(version) for some in before.get(major, {}).values() for version in some}
+        lacks = sorted(versions.keys() - named)
+        if major not in lines:
+            yield "PostgreSQL %s: nothing about its lines" % major
+        elif lacks and named:
+            yield "PostgreSQL %s: no line for version %s, which %s has" % (major, lacks[-1], versions[lacks[-1]])
+        elif lacks and known and versions.keys() <= known:
+            yield "PostgreSQL %s: its lines are gone, and no version is new" % major
     for major, was in before.items():
         now = lines.get(major)
         if now != {} and any(version not in (now or {}).get(line, ()) for line, versions in was.items() for version in versions):

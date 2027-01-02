@@ -13,6 +13,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
+import older  # noqa: E402
 
 
 def empty(part, *sources):
@@ -327,6 +328,9 @@ BROKEN = {
     **{"no " + part: empty(part) for part in check.PARTS},
     "no nginx": lambda data: data["jammy"].pop("nginx"), "no trixie": lambda data: data.pop("trixie"),
     "no lines of PostgreSQL": lambda data: data.pop("postgres lines"), "a PostgreSQL less": lambda data: data["postgres lines"].pop("14"),
+    "a PostgreSQL loses its lines": lambda data: data["postgres lines"].update({"14": {}}),
+    "every PostgreSQL loses its lines": lambda data: (new_postgres(data), data["postgres lines"].update(dict.fromkeys(data["postgres lines"], {}))),
+    "nothing about the lines of a PostgreSQL": lambda data: data["postgres lines"].pop("18"),
     "less lines of PostgreSQL": lambda data: data["postgres lines"]["14"].popitem(),
     "an invented line of PostgreSQL": lambda data: data["postgres lines"].update({"17": {"1": [0], "2": [1], "3": [2], "4": [3]}}),
     "repairs of apache2 in an old version": older_repair, "a few repairs in old versions": some_older, "nothing new from Ubuntu": lambda data: data["about"].update(newest="2026-06-01"),
@@ -359,6 +363,12 @@ def main():
         right = bool(found) == (name in BROKEN)
         missed += not right
         print("ok   " if right else "WRONG", name, "-", found[0] if found else "no fault")
+    some = {"Ubuntu 22.04": 1000, "Debian 12": 100}
+    for name, today_finds, day_before, wrong in (("as before", some, some, False), ("no file before", some, {}, False), ("a little less", {**some, "Debian 12": 91}, some, False), ("one more system", {**some, "Debian 13": 1}, some, False),
+                                     ("the older program refuses it", {}, some, True), ("the same without a file before", {}, {}, True), ("less for one system", {**some, "Debian 12": 89}, some, True), ("nothing for one system", {"Ubuntu 22.04": 1000}, some, True)):
+        said = older.fault(today_finds, day_before)
+        missed += bool(said) != wrong
+        print("ok   " if bool(said) == wrong else "WRONG", "the older program:", name, "-", said or "no fault")
     first = {**{"no " + part: (empty(part), "no %s at all" % part) for part in check.NEEDED}, "no lines of PostgreSQL": (lambda data: data.pop("postgres lines"), "no lines"),
              "another repair of openssh": (lambda data: data["noble"]["openssh"]["fixed"].update({"CVE-2024-6387": "1:1"}), "is not repaired by"),
              "an old entry from Ubuntu": (lambda data: data["about"].update(newest=ago(data, "newest", 40)), "last entry from Ubuntu"),

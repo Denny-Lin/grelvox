@@ -25,14 +25,21 @@ def findings(program, answers, data):
     return collections.Counter(systems[one["host"]] for one in result["findings"])
 
 
+def fault(now, before):
+    """What is wrong with the findings, or an empty word"""
+    if not now:
+        return "the older program cannot use the new patch data"
+    less = [system for system in before if now.get(system, 0) < before[system] * 0.9]
+    return "the older program finds less for " + ", ".join(less) if less else ""
+
+
 def main():
     program, answers, new, *old = sys.argv[1:]
     now = findings(program, answers, new)
     before = findings(program, answers, old[0]) if old else {}
-    less = [system for system in before if now.get(system, 0) < before[system] * 0.9]
     print("With the new patch data the older program finds", dict(now), "and with the file before", dict(before))
-    if not now or less:
-        sys.exit("WRONG: the older program cannot use the new patch data" + "".join(", it finds less for %s" % system for system in less))
+    if fault(now, before):
+        sys.exit("WRONG: " + fault(now, before))
 
 
 if __name__ == "__main__":
