@@ -113,10 +113,10 @@ are built by [lab](lab), and [this job](.github/workflows/program.yml) scans the
   logs what it refuses, or a guard for a whole network, sees that somebody tries many ports. MySQL and MariaDB can block
   the computer that runs grelvox after 100 visits in a row
 
-## Use the result in other tools
+## Use the result in other programs
 
-`grelvox 192.0.2.0/24 -o result.json` writes one JSON file. Each CVE at each port is one entry, also those that
-are only maybe missing:
+grelvox finds missing updates. It does not install them, and it does not attack. Another program can read the result and do the
+next step. `grelvox 192.0.2.0/24 -o result.json` writes the file for it. One entry is one missing repair:
 
 ```json
 {"id": "192.0.2.10/22/tcp/openssh/CVE-2024-6387", "host": "192.0.2.10", "port": 22, "protocol": "tcp",
@@ -126,25 +126,35 @@ are only maybe missing:
  "link": "https://ubuntu.com/security/CVE-2024-6387"}
 ```
 
-[The description](docs/output.md) explains every field, and a [JSON Schema](docs/output.schema.json) is next to it. A list of
-what to repair, one line for each package (needs `jq`):
+Most programs have a format of their own, so a small converter stands between. grelvox does not bring one, so that it stays small.
+Here is what well-known programs read:
+
+| You want to | Program | What it reads |
+|---|---|---|
+| Install the updates | Ansible | [A list of computers](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/yaml_inventory.html) |
+| Install them on Ubuntu | Landscape | [Calls to its API](https://ubuntu.com/landscape/docs/reference/api/legacy-api-endpoints/packages/) |
+| Check a hole in a second way | Nuclei | [A list of targets](https://docs.projectdiscovery.io/opensource/nuclei/input-formats) |
+| Do a security test that you are allowed to do | Metasploit | [A list of addresses, or the XML of Nmap](https://docs.rapid7.com/metasploit/importing-data/) |
+| Keep a list of open work | DefectDojo | [JSON or CSV](https://docs.defectdojo.com/supported_tools/parsers/file/generic/) |
+| | Faraday | [A plugin that you write](https://docs.faradaysec.com/Basic-plugin-development/) |
+| Write tickets | Jira | [CSV](https://support.atlassian.com/jira-cloud-administration/docs/import-data-from-a-csv-file/) |
+| Search and draw charts | Splunk | [JSON events](https://help.splunk.com/en/splunk-enterprise/get-started/get-data-in/10.0/get-data-with-http-event-collector/format-events-for-http-event-collector) |
+| | Elasticsearch | [JSON lines](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk) |
+
+To write a converter, read:
+
+- [docs/connect.md](docs/connect.md): which field goes where in each of these programs, and what to take care of
+- [docs/output.md](docs/output.md): what each field means
+- [docs/output.schema.json](docs/output.schema.json): the same as a JSON Schema
+
+Often `jq` is enough. This lists what to repair, one line for each package:
 
 ```sh
 jq -r '.findings[] | select(.certainty == "certain" or .certainty == "likely")
        | [.host, .source_package] | @tsv' result.json | sort -u
 ```
 
-grelvox only finds. It has no converters, so that it stays small. A short script of your own can connect it, for example:
-
-| You want to | Take | Give it to |
-|---|---|---|
-| Install the updates | `host` | Ansible, or your own update script |
-| Keep a list of open work | `id`, `cve`, `severity`, `certainty`, `link` | A ticket system, or DefectDojo (Generic Findings Import; it also wants a title and a text) |
-| Check a finding in a second way | `host`, `port`, `cve` | `dpkg -l` on the computer, or Nuclei if it has a template that really tries that CVE, and does not only compare the version |
-| Get a warning when something is missing | the number at the end, see below | A CI job, your monitoring |
-| See what is new since last time | `id` in two files, after choosing by `certainty` | a few lines of script. An `id` that is gone can also mean: not reached this time |
-
-The number at the end (`echo $?`):
+A script can also look at the number at the end (`echo $?`):
 
 | Number | Meaning |
 |---|---|
@@ -153,22 +163,7 @@ The number at the end (`echo $?`):
 | 2 | Wrong use, a file that cannot be read, or no patch data yet |
 | 3 | A computer was not finished, or `--update` failed. If an update is missing too, it is 1 |
 
-Such a script should know:
-
-- Act on its own only for `certain` and `likely`. Let a person look at `inferred` and `maybe`. `"probably_fixed": true` is a
-  `maybe` whose repair is most likely there already
-- No finding does not mean that a computer is safe. Look at these as well:
-  - `complete`, `answered` and `finished`: whether everything could be asked
-  - `system`: `null` if it is not known, then nothing can be judged
-  - `judged` of each service, and `unknown_ports`: programs that grelvox cannot judge
-  - `silent_ports`: a firewall hides what is there. Some silent ports alone leave `finished` at `true`
-- Silent addresses of a network do not change the number at the end. A single computer that you named does (3)
-- `version` and `name` come from the network. Treat them as untrusted text
-- `source_package` is not the name for `apt install`: the source `openssh` makes `openssh-server`, and `openssl` makes
-  `libssl3`. The simplest way is to update the whole computer
-- `severity` is the word of Ubuntu, or for Debian the one that belongs to the CVSS score (`severity_from` says which), and can be `null`. `exploited` says whether the hole is known to be used in attacks
-
-Did you build a connection to another tool? Tell us in an issue, and it can be listed here.
+Did you build a connection to another program? Tell us in an issue, and it can be listed here.
 
 ## License
 

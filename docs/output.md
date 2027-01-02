@@ -81,18 +81,8 @@ A small example:
 
 ## Use it in another program
 
-- Look at `complete`, and at `answered`, `finished`, `silent_ports` and `unknown_ports` of each host before you treat "no finding" as good news.
-- Act on `certain` and `likely`. Let a person, or the computer itself (`dpkg -l`), check the others.
-- To repair: update the package of `source_package` at least to `fixed_in`, then restart the service.
-- To see what is new, compare the `id` of two files.
-
-With `jq`, all missing repairs that are certain or likely, as lines:
-
-```sh
-jq -r '.findings[] | select(.certainty == "certain" or .certainty == "likely") | [.host, .port, .source_package, .cve, .severity, .fixed_in] | @tsv' result.json
-```
-
-The texts in `version` and `name` come from the network. Treat them as untrusted.
+[connect.md](connect.md) says what to take care of, and which field goes where in Ansible, Landscape, Nuclei, Metasploit, DefectDojo,
+Faraday, Jira, Splunk and Elasticsearch.
 
 ## Kept answers
 
