@@ -4,10 +4,10 @@
 set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq -y install openssl dns-root-data > /dev/null  # Unbound does not start without the second
-for p in openssh-server exim4-daemon-light lighttpd tomcat10 tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
+for p in openssh-server exim4-daemon-light lighttpd tomcat11 tomcat10 tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
     influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc krb5-admin-server \
     freeradius nagios-nrpe-server munin-node git subversion distcc minidlna unbound pdns-server pdns-backend-bind \
-    dnsmasq beanstalkd gearman-job-server tgt docker-registry cockpit-ws varnish tinyproxy privoxy firebird3.0-server \
+    dnsmasq beanstalkd gearman-job-server tgt docker-registry cockpit-ws varnish tinyproxy privoxy firebird3.0-server firebird4.0-server \
     dropbear-bin prometheus-node-exporter prometheus-node-exporter-collectors prometheus zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd \
     mumble-server clamav-daemon spamd spamassassin nut-server coturn pgbouncer transmission-daemon bacula-fd \
     valkey-server apcupsd inn2; do
@@ -30,7 +30,7 @@ edit /etc/exim4/update-exim4.conf.conf "s/^dc_eximconfig_configtype=.*/dc_eximco
 update-exim4.conf 2> /dev/null
 rabbitmq-plugins enable --offline rabbitmq_management > /tmp/out 2>&1 || echo "no web pages of rabbitmq: $(tail -1 /tmp/out)" >> /lab/skipped
 if [ "${1:-no}" = yes ]; then  # Tomcat without its version
-    edit /etc/tomcat10/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'
+    for t in 10 11; do [ ! -d /etc/tomcat$t ] || edit /etc/tomcat$t/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'
     edit /etc/tomcat9/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'
 fi
 edit /etc/nats-server.conf 's/127.0.0.1/0.0.0.0/'
@@ -62,7 +62,7 @@ systemctl disable cockpit.socket > /dev/null 2>&1; rm -f /lib/systemd/system/coc
 unit cockpit "$(ls /usr/lib/cockpit/cockpit-ws /usr/libexec/cockpit-ws 2> /dev/null | head -1) --no-tls -p 9095"
 edit /etc/tinyproxy/tinyproxy.conf 's/^Allow .*//'
 edit /etc/privoxy/config 's/^listen-address.*//' && echo 'listen-address 0.0.0.0:8118' >> /etc/privoxy/config
-edit /etc/firebird/3.0/firebird.conf 's/^#\?RemoteBindAddress.*/RemoteBindAddress =/'
+for v in 3.0 4.0; do [ ! -d /etc/firebird/$v ] || edit /etc/firebird/$v/firebird.conf 's/^#\?RemoteBindAddress.*/RemoteBindAddress =/'; done
 mkdir -p /etc/dropbear; unit dropbear "/bin/sh -c 'exec \$(command -v dropbear) -F -R -p 2222'"
 edit /etc/zabbix/zabbix_agentd.conf 's/^Server=.*/Server=0.0.0.0\/0/'
 echo 'restrict 172.30.0.0 mask 255.255.255.0' >> /etc/ntpsec/ntp.conf
@@ -83,9 +83,9 @@ edit /etc/apcupsd/apcupsd.conf 's/^NISIP .*/NISIP 0.0.0.0/'
 edit /etc/default/apcupsd 's/^ISCONFIGURED=.*/ISCONFIGURED=yes/'
 unit vnc "/usr/bin/Xtigervnc :1 -SecurityTypes VncAuth -PasswordFile /etc/lab-vnc -localhost=0"
 printf 'labpass\n' | tigervncpasswd -f > /etc/lab-vnc 2> /dev/null || printf 'labpass\n' | vncpasswd -f > /etc/lab-vnc 2> /dev/null
-for s in exim4 lighttpd tomcat10 tomcat9 rabbitmq-server zookeeper nats-server etcd influxdb asterisk kamailio prosody \
+for s in exim4 lighttpd tomcat11 tomcat10 tomcat9 rabbitmq-server zookeeper nats-server etcd influxdb asterisk kamailio prosody \
     ngircd inetd krb5-kdc krb5-admin-server freeradius nagios-nrpe-server munin-node inn2 distcc minidlna unbound pdns dnsmasq beanstalkd \
-    gearman-job-server tgt docker-registry varnish tinyproxy privoxy firebird3.0 prometheus-node-exporter prometheus \
+    gearman-job-server tgt docker-registry varnish tinyproxy privoxy firebird3.0 firebird4.0 prometheus-node-exporter prometheus \
     zabbix-agent ntpsec tftpd-hpa rpcbind pure-ftpd icecast2 mpd mumble-server clamav-daemon spamd spamassassin \
     nut-server coturn pgbouncer transmission-daemon bacula-fd valkey-server apcupsd ssh; do
     systemctl enable "$s" > /dev/null 2>&1

@@ -22,5 +22,6 @@
  *                libraries in rules.c */
 #include "ubuntu-22.04.h"
 #include "ubuntu-24.04.h"
+#include "ubuntu-26.04.h"
 #include "debian-12.h"
 #include "debian-13.h"

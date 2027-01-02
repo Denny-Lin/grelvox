@@ -210,6 +210,20 @@ u24r-e1     ubuntu:noble-20240423    20261120 no  edge-rest
 u24r-e2     ubuntu:noble-20240423    20261205 no  edge-rest
 d13r-e1     debian:trixie-20250811   20261115 no  edge-rest
 d13r-e2     debian:trixie-20250811   20261205 no  edge-rest
+u26-release ubuntu:resolute-20260421 release  no  ninth
+u26-now     ubuntu:resolute-20260421 now      no  ninth
+u26-r1      ubuntu:resolute-20260421 20260619 no  ninth
+u26-r2      ubuntu:resolute-20260421 20260820 yes ninth
+u26-r3      ubuntu:resolute-20260421 20260902 no  ninth
+u26-r4      ubuntu:resolute-20260421 20261203 yes ninth
+u26m-release ubuntu:resolute-20260421 release  no  ninth-more
+u26m-now    ubuntu:resolute-20260421 now      no  ninth-more
+u26m-r1     ubuntu:resolute-20260421 20260515 no  ninth-more
+u26m-r2     ubuntu:resolute-20260421 20261126 no  ninth-more
+u26r-release ubuntu:resolute-20260421 release  no  ninth-rest
+u26r-now    ubuntu:resolute-20260421 now      no  ninth-rest
+u26r-r1     ubuntu:resolute-20260421 20260716 no  ninth-rest
+u26r-r2     ubuntu:resolute-20260421 20260818 yes ninth-rest
 d11-x1      debian:bullseye-20230904 20250801 no  other
 u20-x1      ubuntu:focal             now      no  other
 d11m-x1     debian:bullseye-20230904 20250801 no  other-more
@@ -223,6 +237,7 @@ d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 # "seventh" has new random days, for the question that makes rsync name its version.
 # "eighth" has new random days, for the time of the last update and for the questions to Unbound and Kerberos.
 # "edge" has days just before and after the fixes that Unbound and the administration of Kerberos are asked for.
+# "ninth" has Ubuntu 26.04, also on random days.
 # "other" has releases that are not in the patch data: no CVE may be sure or likely there.
 # With names or roles as arguments, only those.
 [ $# = 0 ] || hosts=$(for n in "$@"; do grep -E "^$n | $n\$" <<< "$hosts"; done)
@@ -230,7 +245,7 @@ mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|edge|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|edge|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|ninth|edge|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|ninth|edge|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "$1" >> ../work/not-built; echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"
