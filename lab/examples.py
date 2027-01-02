@@ -194,6 +194,31 @@ EXAMPLES = [  # port, question, program, the version that the rule finds (None: 
         WEB + b'\r\n<script type="text/javascript" src="cockpit/static/login.js"></script>',
     ),
     (
+        2181,
+        "envi",
+        "openjdk-lts",
+        "11.0.30",
+        b"Environment:\nzookeeper.version=3.4.13-6ubuntu4.1--1, built on Fri, 01 Dec 2023 17:14:44 +0100\nhost.name=a\n"
+        b"java.version=11.0.30\njava.vendor=Ubuntu\njava.home=/usr/lib/jvm/java-11-openjdk-amd64\n",
+    ),
+    (
+        3389,
+        "ntlm",
+        "xrdp",
+        None,
+        b"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\x01\0\0\0",
+        b"certificate",
+        b"\x03\0\0\x09\x02\xf0\x80!\x80",
+    ),
+    (
+        23,
+        "banner",
+        "inetutils",
+        None,
+        b"\xff\xfb%\xff\xfb&\xff\xfd\x18\xff\xfd \xff\xfd#\xff\xfd'\xff\xfd$",
+        b"\xff\xfb\x03",
+    ),
+    (
         161,
         "engine",
         "net-snmp",

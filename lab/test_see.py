@@ -27,7 +27,22 @@ from email.utils import formatdate
 import examples
 import patches as data
 import see
-from ask import CROWD, FLAVOUR, HEADS, PADDING, RULE, SHARES, SLOW, TCP, needed, open_new, read_here, tcp, write_here
+from ask import (
+    CROWD,
+    FLAVOUR,
+    HEADS,
+    PADDING,
+    PICTURE,
+    RULE,
+    SHARES,
+    SLOW,
+    TCP,
+    needed,
+    open_new,
+    read_here,
+    tcp,
+    write_here,
+)
 
 HTTP = b"HTTP/1.1 200 OK\r\n"
 UBUNTU, DEBIAN12, DEBIAN13 = (
@@ -549,8 +564,37 @@ def marks(patches):
     php = lambda first, second, last=b"GET,HEAD", control=b"GET,HEAD", server=b"Apache/2.4.72 (Debian)": bool(
         group("trixie", "php8.4", 80, "allowed", allow(first, control, server), allow(second, last, server))
     )  # noqa: E731
-    asks = lambda server: needed(
-        80, "allowed", [{"port": 80, "question": "http /", "answers": [base64.b64encode(web(b"200", server)).decode()]}]
+    asks = lambda server, question="http /", code=b"200", more=b"": needed(
+        80,
+        "allowed",
+        [{"port": 80, "question": question, "answers": [base64.b64encode(web(code, server, more)).decode()]}],
+    )  # noqa: E731
+    picture = lambda year, server=b"Apache", **more: asks(
+        server, more=b"Last-Modified: Thu, 04 Apr %d 19:54:06 GMT\r\n" % year, **{"question": PICTURE, **more}
+    )  # noqa: E731
+    framed = b"X-Frame-Options: SAMEORIGIN\r\nContent-Security-Policy: frame-ancestors 'self'\r\n"
+    bittorrent = lambda system, more=b"", before=b"": group(
+        system,
+        "transmission",
+        9092,
+        "http /transmission/rpc",
+        b"HTTP/1.1 403 Forbidden\r\n"
+        + before
+        + b"Server: Transmission\r\n"
+        + more
+        + b"Date: Sat, 02 Jan 2027 14:26:22 GMT\r\n\r\n<h1>403: Forbidden</h1>",
+    )  # noqa: E731
+    repaired = lambda system: patches[system]["transmission"]["fixed"]["CVE-2026-38978"]  # noqa: E731
+    before_it = lambda system: sorted(
+        v for v in patches[system]["transmission"]["past"] if see.older(v, repaired(system))
+    )  # noqa: E731
+    small_ssh = lambda system, version, more=b"", end=b"\0\0\0\x0crsa-sha2-512": group(
+        system,
+        "dropbear",
+        2222,
+        "banner",
+        b"SSH-2.0-dropbear_%s\r\n" % version,
+        b"\0\0\1\xfc\x08\x14diffie-hellman-group14-sha256" + more + end,
     )  # noqa: E731
     invalid = web(b"400", b"squid/5.7", b"X-Squid-Error: ERR_INVALID_URL 0\r\n")
     checks = {
@@ -738,6 +782,74 @@ def marks(patches):
                 ),
             )
         ),
+        "Apache that hides its version gets the question if its package is new enough": [
+            picture(2018),
+            picture(2024),
+            picture(2024, b"Apache/2"),
+            picture(2024, b"Apache/2.4"),
+            picture(2017),
+            picture(2024, b"Apache/2.2"),
+            picture(2024, b"Apache-Coyote"),
+            picture(2024, question="http /"),
+            picture(2024, code=b"404"),
+            asks(b"Apache"),
+        ]
+        == [True] * 4 + [False] * 6,
+        "Transmission with and without the repair": [
+            [
+                is_(bittorrent(system), {"mark": True, "likely": 1, "group": before_it(system)}),
+                is_(bittorrent(system, framed), {"mark": True, "likely": 0, "group": [repaired(system)]}),
+                # a server in front of it can set one of them, or forget the file of yesterday
+                is_(bittorrent(system, framed[:29]), {"mark": False}),
+                is_(bittorrent(system, b"Via: 1.1 varnish\r\n"), {"mark": False}),
+                is_(bittorrent(system, before=framed), {"mark": False}),
+            ]
+            for system in ("jammy", "noble", "resolute", "trixie")
+        ]
+        == [[True] * 5] * 4,
+        "the Java of ZooKeeper counts only if Ubuntu made it": [
+            bool(
+                group(
+                    "jammy",
+                    "openjdk-lts",
+                    2181,
+                    "envi",
+                    b"Environment:\nhost.name=a\njava.version=11.0.21\njava.vendor=%s\njava.home=/usr\n" % vendor,
+                )
+            )
+            for vendor in (b"Ubuntu", b"Eclipse Adoptium", b"Ubuntu of somebody")
+        ]
+        == [True, False, False],
+        "the end of a conversation with xrdp shows that it is 0.10": [
+            bool(
+                group(
+                    system,
+                    "xrdp",
+                    3389,
+                    "ntlm",
+                    b"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\x01\0\0\0",
+                    b"certificate",
+                    b"\x03\0\0\x09\x02\xf0\x80!\x80",
+                )
+            )
+            for system in ("trixie", "bookworm")
+        ]
+        == [True, False],
+        "Transmission of Debian 12, which never got it": is_(bittorrent("bookworm"), {"mark": False}),
+        "Dropbear with and without the repair": [
+            [
+                fixed in small_ssh(system, version, more)["group"]
+                for more in (b"", b",kex-strict-s-v00@openssh.com")
+                for fixed in (old, new)
+            ]
+            for system, version, old, new in (
+                ("jammy", b"2020.81", "2020.81-5", "2020.81-5ubuntu0.1"),
+                ("bookworm", b"2022.83", "2022.83-1", "2022.83-1+deb12u1"),
+            )
+        ]
+        == [[True, False, False, True]] * 2,
+        "Dropbear whose list broke off": {"2020.81-5", "2020.81-5ubuntu0.1"}
+        <= set(small_ssh("jammy", b"2020.81", end=b"")["group"]),
         "questions for SIP": needed(5070, "options", []),
         "no library question for Dovecot": not any(
             n.startswith("library") for p in (110, 143, 993, 995) for n, _ in TCP[p]
@@ -1057,6 +1169,20 @@ def times(patches):
         }
     }
 
+    def rabbit(version, server=b"Cowboy"):
+        """What is found where the management pages of RabbitMQ have the day of its newest package but one in Ubuntu 22.04.
+        "version": what it says at its main port"""
+        day = next(int(d) for d, v in patches["jammy"]["rabbitmq-server"]["dates"].items() if v == "3.9.27-0ubuntu0.5")
+        page = b"HTTP/1.1 200 OK\r\nlast-modified: %s\r\nserver: %s\r\nvary: origin\r\n\r\n<title>RabbitMQ Management</title>"
+        main = b"\1\0\0\0\0\1\0\0\x0a\0\x0a\x07productS\0\0\0\x08RabbitMQ\x07versionS\0\0\0%c%s"
+        said = ask(
+            patches,
+            (22, "banner", UBUNTU),
+            (15672, "http /", page % (formatdate(day, usegmt=True).encode(), server)),
+            *([(5672, "header", main % (len(version), version))] if version else []),
+        )
+        return {at: one for at, one in said.items() if at[2] == "rabbitmq-server"}
+
     def infer(clock, esm=(), port=1, days=(100, 200, 300), **more):
         small["jammy"]["app"]["times"] = at(*days)
         app = {
@@ -1375,6 +1501,19 @@ def times(patches):
         == infer("2")
         == infer("2", kind="unsure", how="build", group=["1", "2", "3", "4"]),
         "a program that is not exact tells no time": infer("2", kind="upstream") == (set(), set()),
+        # the web pages say which package runs at the main port
+        "the day of the pages of RabbitMQ": [
+            {(port, said["version"], said["kind"]) for (_, port, _), said in rabbit(*one).items()}
+            for one in ((b"3.9.27",), (None,), (b"3.9.13",))
+        ]
+        == [
+            {(5672, "3.9.27-0ubuntu0.5", "exact")},
+            {(15672, "3.9.27-0ubuntu0.5", "exact")},
+            {(15672, "3.9.27-0ubuntu0.5", "exact"), (5672, "3.9.13", "upstream")},
+        ],
+        "it is never certain": [(said["open"], bool(said["likely"])) for said in rabbit(b"3.9.27").values()]
+        == [(set(), True)],
+        "pages in small letters that are not of RabbitMQ": rabbit(None, b"HAProxy") == {},
         "one from behind tells no time": infer("2", through=True) == (set(), set()),
         "what still runs tells only the beginning": infer("2", port=0) == (set(), set())
         and infer("4", port=0) == infer("4"),

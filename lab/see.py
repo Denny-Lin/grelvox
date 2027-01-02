@@ -74,6 +74,8 @@ RULES = [
     ({873}, rb"@RSYNCD: ([\d.]+)", "?rsync protocol"),
     ({1883}, rb"mosquitto version ([\d.]+)", "mosquitto"),
     ({2181}, rb"[Zz]ookeeper.version[:=] ?([\w.+~-]*?\w)-(?:-1|\$\{|[0-9a-f]{20})", "zookeeper"),
+    # only the old ZooKeeper of Ubuntu 22.04 tells everybody which Java it has
+    ({2181}, rb"\njava\.version=(11\.[\d.]+)\njava\.vendor=Ubuntu\n", "openjdk-lts"),
     ({3493}, rb"upsd ([\d.]+)", "nut"),
     ({3310}, rb"ClamAV ([\d.]+)", "clamav"),
     ({4222}, rb'"version":"([\d.]+)"', "nats-server"),
@@ -124,6 +126,22 @@ HINTS = [
     ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"),
     ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"),
+    # a newer one takes TLS and then ends the conversation in its own way
+    (
+        {3389},
+        rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\x01\0\0\0.*\x03\0\0\x09\x02\xf0\x80\x21\x80",
+        "xrdp",
+        "0.10",
+        None,
+    ),
+    # only this telnetd begins with the two offers to log in and to encrypt
+    (
+        {23},
+        rb"\xff\xfb%\xff\xfb&\xff\xfd\x18\xff\xfd \xff\xfd#\xff\xfd'\xff\xfd\$",
+        "inetutils",
+        None,
+        None,
+    ),
     # the number of the server begins with the one of the project: 8072
     ({161}, rb"\x02\x01\x03.{0,40}\x04[\x09-\x20]\x80\0\x1f\x88", "net-snmp", None, None),
     ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
@@ -617,7 +635,14 @@ class Computer:
                 said = dict(
                     cautious(said), kind=said["kind"] if self.confirmed else "unsure", shared=releases[source] > 1
                 )
-            self.out[self.ip, answer["port"], source] = said
+            port = answer["port"]
+            # The web pages of RabbitMQ say what runs at its main port, if the version there is the same. Something in front
+            # of them does not show.
+            if port in MAIN:
+                cautious(said)
+                main = self.out.get((self.ip, MAIN[port], source))
+                port = MAIN[port] if main and starts(upstream(version), main["version"]) else port
+            self.out[self.ip, port, source] = said
 
     def judge_builds(self, answer, versions, text):
         for source in BUILT:
@@ -784,6 +809,7 @@ CROWD_BAD = rb"\x00\x26\x12%s\x81\x81\x00\x01\x00\x00\x00\x00\x00\x01\x09localho
 # sure. A container of another release of the same family looks the same.
 DOVECOT_GREETING = {"family": rb"Dovecot \(%s\)"}
 CACHED = {"cached": CACHE}  # an answer out of the memory of a program in front can be an old one, and tells nothing
+UNFRAMED = rb"(?:(?!\r\n\r\n|X-Frame-Options|Content-Security-Policy).)*"
 VARNISH_PORT = {"port": 6081}  # only sure there: at other ports a program in front can repair the broken question
 MARKS = [
     ("DOVECOT_NOOP", "dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", True, DOVECOT_GREETING),
@@ -910,6 +936,19 @@ MARKS = [
         rb"^HTTP/1\.1 403 .*?\nX-Squid-Error: ERR_ACCESS_DENIED",
         rb"^HTTP/1\.1 400 .*?\nX-Squid-Error: ERR_INVALID_URL",
         True,
+    ),
+    # the fix forbids other pages to show this one in a frame
+    (
+        "TRANSMISSION_FRAME",
+        "transmission",
+        "http /transmission/rpc",
+        0,
+        rb"",
+        rb"^HTTP/1\.1 " + UNFRAMED + rb"\nServer: Transmission\r\n" + UNFRAMED + rb"\r\n\r\n",
+        rb"^HTTP/1\.1 (?:(?!\r\n\r\n).)*\nServer: Transmission\r\nX-Frame-Options: SAMEORIGIN\r\n"
+        rb"Content-Security-Policy: frame-ancestors 'self'\r\n",
+        True,
+        CACHED,
     ),
     ("MOSQUITTO_FIRST", "mosquitto", "first", "closed", rb"", rb"open", rb"closed", False),
     # Only a server from before the fix signs with GMAC. One that does not can have a setting against it, so that tells nothing.
@@ -1333,19 +1372,13 @@ def offered(text):
 
 
 def terrapin(patches, system, ip, answers, out):
-    """A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages of one version of OpenSSH."""
-    fix = patches[system].get("openssh", {}).get("fixed", {}).get("CVE-2023-48795")
-    for answer, _, text in answers:
-        said = out.get((ip, answer["port"], "openssh"))
-        if (
-            fix
-            and said
-            and said["kind"] == "upstream"
-            and "group" in said
-            and offered(text)
-            and answer["question"] == "key exchange"
-        ):
-            about, strict = patches[system]["openssh"], b"kex-strict-s" in text
+    """A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages of one version of OpenSSH
+    and of Dropbear, which sends its list without a question."""
+    for source, (answer, _, text) in ((source, one) for source in ("openssh", "dropbear") for one in answers):
+        about, said = patches[system].get(source, {}), out.get((ip, answer["port"], source))
+        fix = about.get("fixed", {}).get("CVE-2023-48795")
+        if fix and said and said["kind"] == "upstream" and "group" in said and offered(text):
+            strict = b"kex-strict-s" in text
             same = [
                 v
                 for v in {*about["versions"], *about.get("past", [])}
@@ -1419,20 +1452,26 @@ def is_foreign(patches, system, source, version):
     )
 
 
+# The server of RabbitMQ writes the names in the head in small letters. HAProxy does that too, with those of any server behind
+# it, so in other answers they do not count.
+RABBITMQ_DATE = rb"\nlast-modified: ([^\r\n]{1,99})\r\nserver: Cowboy\b"
+
+
 def dated(patches, text):
     """[(system, source, version)] for the dates of files (Last-Modified) that are the date of a package, newest last"""
-    out, stamps = [], set()
+    out, stamps, rabbit = [], set(), re.findall(RABBITMQ_DATE, text)
     server = re.search(rb"\nServer: ([A-Za-z]+)", text)
+    server = "rabbitmq" if rabbit else server and server.group(1).decode().lower()
     if re.search(CACHE, text):
         return out  # the file may come from another computer
-    dates = set(re.findall(rb"Last-Modified: ([^\r\n]{1,99})", text))
+    dates = set(rabbit or re.findall(rb"Last-Modified: ([^\r\n]{1,99})", text))
     for date in dates if len(dates) < 10 else ():
         with contextlib.suppress(ValueError, TypeError):
             stamps.add(int(email.utils.parsedate_to_datetime(date.decode()).timestamp()))
     for stamp in map(str, sorted(stamps)):
         for system in SYSTEMS:
             for source, about in patches.get(system, {}).items():
-                if stamp in about.get("dates", {}) and (not server or server.group(1).decode().lower() in source):
+                if stamp in about.get("dates", {}) and (not server or server in source):
                     out.append((system, source, about["dates"][stamp]))
     return out
 

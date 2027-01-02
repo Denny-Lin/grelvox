@@ -18,6 +18,7 @@ SYSTEM(
 	BORDER(KRB5_FLAVOUR, "1.22.1-2ubuntu4.1", "1.22.1-2ubuntu4.4")
 	BORDER(NGINX_HEADS, "1.28.3-2ubuntu1", "1.28.3-2ubuntu1.5")
 	BORDER(SQUID_TRANSFER, "7.2-2ubuntu2", "7.7-0ubuntu0.26.04.2")
+	BORDER(TRANSMISSION_FRAME, "4.1.1+dfsg-1ubuntu1", "4.1.1+dfsg-1ubuntu1.1")
 	BORDER(SAMBA_SIGNING, "2:4.23.6+dfsg-1ubuntu2.2", "2:4.23.6+dfsg-1ubuntu2.8")
 	BORDER(TOMCAT_CHUNKED, "10.1.55-1ubuntu2~26.04.1", "10.1.63~us1-0ubuntu1~26.04.1")
 	BORDER(TOMCAT_SHORT, "10.1.40-1ubuntu1", "10.1.55-1ubuntu2~26.04.1")

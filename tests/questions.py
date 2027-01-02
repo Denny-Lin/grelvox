@@ -27,6 +27,9 @@ SAID = [  # the same as in questions.c
     b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\n\r\n",
     b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n",
     b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.6 (CentOS)\r\n\r\n",
+    b"HTTP/1.1 200 OK\r\nServer: Apache\r\nLast-Modified: Thu, 04 Apr 2024 19:54:06 GMT\r\n\r\n",
+    b"HTTP/1.1 200 OK\r\nServer: Apache\r\nLast-Modified: Thu, 06 Apr 2017 19:54:06 GMT\r\n\r\n",
+    b"HTTP/1.1 404 Not Found\r\nServer: Apache\r\nLast-Modified: Thu, 04 Apr 2024 19:54:06 GMT\r\n\r\n",
     b"HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.40 (Debian)</h3>",
     b"HTTP/1.1 200 OK\r\nX-Varnish: 2\r\n\r\n",
     b"HTTP/1.1 200 OK\r\nserver: Cowboy\r\n\r\n<title>RabbitMQ Management</title>",
@@ -39,9 +42,9 @@ SAID = [  # the same as in questions.c
 def needed(port, name):
     """Whether the lab asks this after each of those answers, at the same port and at the other port of the same server"""
     return "".join(
-        str(int(bool(ask.needed(port, name, [{"port": at, "answers": [base64.b64encode(said).decode()]}]))))
+        str(int(bool(ask.needed(port, name, [{"port": at, "question": to, "answers": [base64.b64encode(said)]}]))))
         for said in SAID
-        for at in (port, ask.LATE.get(port, 0))
+        for at, to in ((port, "http /"), (port, ask.PICTURE), (ask.LATE.get(port, 0), "http /"))
     )
 
 

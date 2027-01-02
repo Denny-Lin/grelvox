@@ -43,15 +43,16 @@ static int by_time(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-/* The times of the files that a web server sent, each once, sorted. None if they are too many. */
-static size_t read_stamps(struct pool *pool, struct bytes text, int64_t stamps[MANY_DATES])
+/* The times of the files that a web server sent, each once, sorted. None if they are too many.
+ * "pattern": where a time stands */
+static size_t read_stamps(struct pool *pool, struct bytes text, const char *pattern,
+			  int64_t stamps[MANY_DATES])
 {
 	struct list dates = { 0 };
 	struct match match;
 	size_t n = 0;
 
-	for (size_t at = 0;
-	     dates.n < MANY_DATES && find("Last-Modified: ([^\\r\\n]{1,99})", text, at, &match);
+	for (size_t at = 0; dates.n < MANY_DATES && find(pattern, text, at, &match);
 	     at = match.to[0])
 		add_word(pool, &dates, group(pool, text, &match, 1));
 	if (dates.n == MANY_DATES)
@@ -85,14 +86,23 @@ static const char *server_name(struct pool *pool, struct bytes text)
 	return name;
 }
 
+/* The server of RabbitMQ writes the names in the head in small letters. HAProxy does that too, with
+ * those of any server behind it, so in other answers they do not count. */
+#define RABBITMQ_DATE "\\nlast-modified: ([^\\r\\n]{1,99})\\r\\nserver: Cowboy\\b"
+#define ANY_DATE "Last-Modified: ([^\\r\\n]{1,99})"
+
 /* The dates of files (Last-Modified) that are the date of a package, newest last */
 struct dated *dated_packages(const struct state *s, const struct seen *seen, size_t *n)
 {
 	int64_t stamps[MANY_DATES];
 	struct dated *out = NULL;
-	const char *server = server_name(s->pool, seen->spoken);
+	bool rabbit = has(RABBITMQ_DATE, seen->spoken);
+	const char *server = rabbit ? "rabbitmq" : server_name(s->pool, seen->spoken);
 	/* the file behind a cache may come from another computer */
-	size_t n_stamps = has(CACHE, seen->spoken) ? 0 : read_stamps(s->pool, seen->spoken, stamps);
+	size_t n_stamps = has(CACHE, seen->spoken) ?
+				  0 :
+				  read_stamps(s->pool, seen->spoken,
+					      rabbit ? RABBITMQ_DATE : ANY_DATE, stamps);
 
 	*n = 0;
 	for (size_t i = 0; i < n_stamps; i++)

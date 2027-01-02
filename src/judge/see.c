@@ -85,6 +85,17 @@ static int count_releases(const struct dated *dates, size_t n, const char *sourc
 	return count;
 }
 
+/* The port of the program that a file belongs to. The web pages of RabbitMQ say what runs at its
+ * main port, if the version there is the same. */
+static int port_of_file(struct state *s, int port, const struct dated *dated)
+{
+	const struct verdict *verdict = verdict_of(s, main_port(port), dated->source);
+
+	return verdict && is_start(upstream(s->pool, dated->version), verdict->version) ?
+		       main_port(port) :
+		       port;
+}
+
 /* The date of a file names the package exactly. Where the server also shows a version, both must
  * agree. */
 static void judge_dates(struct state *s, const struct seen *seen)
@@ -95,7 +106,7 @@ static void judge_dates(struct state *s, const struct seen *seen)
 	for (size_t i = 0; i < n; i++) {
 		const char *source = dates[i].source;
 		struct verdict verdict;
-		int releases;
+		int releases, port = seen->answer->port;
 
 		if (dates[i].system != s->report.system || !agrees(s->pool, seen, &dates[i]))
 			continue;
@@ -108,7 +119,10 @@ static void judge_dates(struct state *s, const struct seen *seen)
 			verdict.kind = s->confirmed ? verdict.kind : UNSURE;
 			verdict.shared = releases > 1;
 		}
-		set_verdict(s, seen->answer->port, seen->answer->udp, source, verdict);
+		if (main_port(port) != port) /* something in front of its pages does not show */
+			never_certain(&verdict);
+		set_verdict(s, port_of_file(s, port, &dates[i]), seen->answer->udp, source,
+			    verdict);
 	}
 }
 

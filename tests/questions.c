@@ -61,6 +61,9 @@ static void print_needed(int port, const char *name)
 		BYTES("HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\n\r\n"),
 		BYTES("HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n"),
 		BYTES("HTTP/1.1 200 OK\r\nServer: Apache/2.4.6 (CentOS)\r\n\r\n"),
+		BYTES("HTTP/1.1 200 OK\r\nServer: Apache\r\nLast-Modified: Thu, 04 Apr 2024 19:54:06 GMT\r\n\r\n"),
+		BYTES("HTTP/1.1 200 OK\r\nServer: Apache\r\nLast-Modified: Thu, 06 Apr 2017 19:54:06 GMT\r\n\r\n"),
+		BYTES("HTTP/1.1 404 Not Found\r\nServer: Apache\r\nLast-Modified: Thu, 04 Apr 2024 19:54:06 GMT\r\n\r\n"),
 		BYTES("HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.40 (Debian)</h3>"),
 		BYTES("HTTP/1.1 200 OK\r\nX-Varnish: 2\r\n\r\n"),
 		BYTES("HTTP/1.1 200 OK\r\nserver: Cowboy\r\n\r\n<title>RabbitMQ Management</title>"),
@@ -72,10 +75,13 @@ static void print_needed(int port, const char *name)
 	printf("needed %d %s | ", port, name);
 	for (size_t i = 0; i < sizeof(said) / sizeof(*said); i++) {
 		struct bytes part = said[i];
-		struct answer here = { .port = port, .parts = &part, .n = 1 };
-		struct answer there = { .port = same_server(port), .parts = &part, .n = 1 };
+		struct answer here = { .port = port, .question = "http /", .parts = &part, .n = 1 };
+		struct answer picture = here, there = here;
 
-		printf("%d%d", is_needed(port, name, &here, 1), is_needed(port, name, &there, 1));
+		picture.question = "http /icons/openlogo-75.png";
+		there.port = same_server(port);
+		printf("%d%d%d", is_needed(port, name, &here, 1),
+		       is_needed(port, name, &picture, 1), is_needed(port, name, &there, 1));
 	}
 	putchar('\n');
 }

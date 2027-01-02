@@ -132,10 +132,10 @@ static bool offers_whole_list(struct bytes text)
 }
 
 /* A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages
- * of one version of OpenSSH. */
-void apply_terrapin(struct state *s)
+ * of one version of OpenSSH and of Dropbear, which sends its list without a question. */
+static void apply_terrapin_to(struct state *s, const char *source)
 {
-	struct source *about = source_of(s->data, s->report.system, "openssh");
+	struct source *about = source_of(s->data, s->report.system, source);
 	const char *fix = NULL;
 
 	for (size_t i = 0; about && i < about->n_fixes; i++)
@@ -143,12 +143,11 @@ void apply_terrapin(struct state *s)
 			fix = about->fixes[i].version;
 	for (size_t i = 0; fix && i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
-		struct verdict *verdict = verdict_of(s, seen->answer->port, "openssh");
+		struct verdict *verdict = verdict_of(s, seen->answer->port, source);
 		struct list same = { 0 }, group = { 0 };
 		bool strict;
 
 		if (!verdict || verdict->kind != UPSTREAM || !verdict->has_group ||
-		    !same_words(seen->answer->question, "key exchange") ||
 		    !offers_whole_list(seen->text))
 			continue;
 		strict = has("kex-strict-s", seen->text);
@@ -165,6 +164,12 @@ void apply_terrapin(struct state *s)
 		verdict->group = group;
 		weigh_fixes(verdict, &same, LIKELY);
 	}
+}
+
+void apply_terrapin(struct state *s)
+{
+	apply_terrapin_to(s, "openssh");
+	apply_terrapin_to(s, "dropbear");
 }
 
 /* The part of the answers that the rule looks at. An empty one only counts if the server kept the

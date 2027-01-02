@@ -26,6 +26,7 @@ SYSTEM(
 	BORDER(SQUID_MAIL, "5.9-0ubuntu0.22.04.2", "5.9-0ubuntu0.22.04.4")
 	BORDER(SQUID_TRANSFER, "5.9-0ubuntu0.22.04.7", "5.9-0ubuntu0.22.04.8")
 	BORDER(SQUID_GOPHER, "5.7-0ubuntu0.22.04.1", "5.7-0ubuntu0.22.04.2")
+	BORDER(TRANSMISSION_FRAME, "3.00-2ubuntu2.1", "3.00-2ubuntu2.2")
 	BORDER(MOSQUITTO_FIRST, "2.0.11-1ubuntu1", "2.0.11-1ubuntu1.1")
 	BORDER(SAMBA_SIGNING, "2:4.15.13+dfsg-0ubuntu1.13", "2:4.15.13+dfsg-0ubuntu1.17")
 	BORDER(RABBITMQ_OVERVIEW, "3.9.27-0ubuntu0.1", "3.9.27-0ubuntu0.2")

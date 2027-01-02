@@ -23,7 +23,7 @@ SSH, FTP, DNS, RADIUS, SNMP = (
     ("freeradius", 1812),
     ("net-snmp", 161),
 )
-DESKTOP, DROPBEAR, MAIL, IMAP = ("xrdp", 3389), ("dropbear", 2222), ("postfix", 25), ("dovecot", 143)
+MAIL, IMAP = ("postfix", 25), ("dovecot", 143)
 FEW = {MAIL: 50, IMAP: 49}  # missing repairs, where it is not 100
 LISTENING = "tcp LISTEN 0 128 0.0.0.0:%d 0.0.0.0:* \n"
 MISSING = ["CVE-2024-%d" % (1000 + i) for i in range(100)]
@@ -35,7 +35,7 @@ PATCHES = {
             "notices": {},
             "open": [],
         }
-        for one in (SSH, FTP, DNS, RADIUS, SNMP, DESKTOP, DROPBEAR, MAIL, IMAP)
+        for one in (SSH, FTP, DNS, RADIUS, SNMP, MAIL, IMAP)
     }
     for release in ("bookworm", "trixie", "jammy", "noble")
 }
@@ -213,11 +213,7 @@ CASES = {
     "nothing at one port of one computer": same_in_both(several(FTP, SSH, least=100)),
     "a port that only the lab looks at": one_silent(DNS, *both(LITTLE)[1:]),
     "a port that says nothing": one_silent(RADIUS),
-    "the remote desktop of Debian 13": one_silent(DESKTOP, name="d13-now"),
-    "the remote desktop of Debian 12": one_silent(DESKTOP, *both(LITTLE)),
-    "Dropbear of Ubuntu 22.04": one_silent(DROPBEAR, name="u22-now"),
-    "Dropbear of Ubuntu 24.04": one_silent(DROPBEAR, *both(LITTLE), name="u24-now"),
-    "SNMP without the later questions": one_silent(SNMP),
+    "a port that has to say something": one_silent(SNMP, *both(LITTLE)),
     "no result": (None, GOOD, {}, both("no result", "nothing to compare")[:2]),
     "called mixed": (result(GOOD["findings"], hosts=[host(mixed=True)]), GOOD, {}, both("called mixed")[:1]),
     "silent": (GOOD, result(GOOD["findings"], hosts=[host(answered=False)]), {}, both("silent or not finished")[1:]),
@@ -313,11 +309,6 @@ FOLDERS = {
     "the level that was asked for is bad": (
         [("a", BAD, BAD, {"level": "level2"}), ("a", GOOD, GOOD, {})],
         WRONG,
-        "level2",
-    ),
-    "SNMP with the later questions": (
-        [("a", GOOD, GOOD, {"level": "level2", "computers": {NAME: computer(SSH, SNMP)}})],
-        both(LITTLE),
         "level2",
     ),
     "only another level is good": ([("a", GOOD, GOOD, {"level": "level2"}), ("a", BAD, BAD, {})], WRONG),
@@ -443,8 +434,7 @@ def main():
         right = end == bool(wanted) and len(said) == len(wanted) and all(b in a for a, b in zip(said, wanted))
         wrong += not right
         print("ok   " if right else "WRONG", name, "" if right else (end, said))
-    places = truth.silent_ports("level1", "usual ports")
-    hidden = [port for port in IMPORTANT if port in {one[1] if isinstance(one, tuple) else one for one in places}]
+    hidden = [port for port in IMPORTANT if port in truth.silent_ports("usual ports")]
     if hidden:
         wrong += 1
         print("WRONG truth.py wants nothing at", hidden)

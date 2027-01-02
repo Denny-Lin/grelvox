@@ -144,7 +144,7 @@ def empty():
 # The names in these lists are patterns, for some packages have another name in each release.
 # Sources whose files a web server shows by default. Files that the build made carry the date of the
 # newest entry in the changelog, so that date names the package.
-DATED = ["apache2", "cups", r"tomcat\d+", "icecast2", "transmission", "cockpit", "lighttpd", "nginx"]
+DATED = ["apache2", "cups", r"tomcat\d+", "icecast2", "transmission", "cockpit", "lighttpd", "nginx", "rabbitmq-server"]
 
 
 BUILT = ["redis", "valkey"]  # their build id comes from the date of the package
@@ -176,6 +176,7 @@ TIMED = [
     "varnish",
     "unbound",
     "pdns",
+    "openjdk-lts",
     "prosody",
     "zabbix",
     "linux",
@@ -187,6 +188,7 @@ TIMED = [
     "coturn",
     "etcd",
     r"firebird[\d.]+",
+    "inetutils",
     "influxdb",
     "inn2",
     "kamailio",

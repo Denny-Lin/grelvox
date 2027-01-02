@@ -60,6 +60,8 @@ const struct rule rules[] = {
 	{ { 2181 },
 	  "[Zz]ookeeper.version[:=] ?([\\w.+~-]*?\\w)-(?:-1|\\$\\{|[0-9a-f]{20})",
 	  "zookeeper" },
+	/* Only the old ZooKeeper of Ubuntu 22.04 tells everybody which Java it has. */
+	{ { 2181 }, "\\njava\\.version=(11\\.[\\d.]+)\\njava\\.vendor=Ubuntu\\n", "openjdk-lts" },
 	{ { 3493 }, "upsd ([\\d.]+)", "nut" },
 	{ { 3310 }, "ClamAV ([\\d.]+)", "clamav" },
 	{ { 4222 }, "\"version\":\"([\\d.]+)\"", "nats-server" },
@@ -106,6 +108,18 @@ const struct hint hints[] = {
 	  "xrdp",
 	  NULL,
 	  "0.10" },
+	/* A newer one takes TLS and then ends the conversation in its own way. */
+	{ { 3389 },
+	  "\\x03\\0\\0\\x13\\x0e\\xd0\\0\\0\\x124\\0\\x02\\x01\\x08\\0\\x01\\0\\0\\0.*\\x03\\0\\0\\x09\\x02\\xf0\\x80\\x21\\x80",
+	  "xrdp",
+	  "0.10",
+	  NULL },
+	/* Only this telnetd begins with the two offers to log in and to encrypt. */
+	{ { 23 },
+	  "\\xff\\xfb%\\xff\\xfb&\\xff\\xfd\\x18\\xff\\xfd \\xff\\xfd#\\xff\\xfd'\\xff\\xfd\\$",
+	  "inetutils",
+	  NULL,
+	  NULL },
 	/* the number of the server begins with the one of the project: 8072 */
 	{ { 161 },
 	  "\\x02\\x01\\x03.{0,40}\\x04[\\x09-\\x20]\\x80\\0\\x1f\\x88",
@@ -359,6 +373,17 @@ const struct mark marks[] = {
 		.old = "^HTTP/1\\.1 403 .*?\\nX-Squid-Error: ERR_ACCESS_DENIED",
 		.new = "^HTTP/1\\.1 400 .*?\\nX-Squid-Error: ERR_INVALID_URL",
 		.sure = true,
+	},
+	/* The fix forbids other pages to show this one in a frame. */
+	{
+		.border = TRANSMISSION_FRAME,
+		.source = "transmission",
+		.question = "http /transmission/rpc",
+		.number = 0,
+		.old = "^HTTP/1\\.1 (?:(?!\\r\\n\\r\\n|X-Frame-Options|Content-Security-Policy).)*\\nServer: Transmission\\r\\n(?:(?!\\r\\n\\r\\n|X-Frame-Options|Content-Security-Policy).)*\\r\\n\\r\\n",
+		.new = "^HTTP/1\\.1 (?:(?!\\r\\n\\r\\n).)*\\nServer: Transmission\\r\\nX-Frame-Options: SAMEORIGIN\\r\\nContent-Security-Policy: frame-ancestors 'self'\\r\\n",
+		.sure = true,
+		.cached = CACHE,
 	},
 	{
 		.border = MOSQUITTO_FIRST,

@@ -29,9 +29,8 @@ MANY = 50  # so many missing repairs in one place say something
 # What share of them must be found. In January 2027 the lowest ones were 86, 59, 94 and 58 percent.
 OF_ONE_GROUP, OF_ONE_COMPUTER = 3 / 4, 1 / 4
 OF_ALL, OF_ONE_PORT = 9 / 10, 1 / 3
-# What runs there does not say enough to know its package, some only in one release. Nothing has to be found there.
-SILENT = {23, 1812, 3050, 3260, 5901, 64738, ("d13", 3389), ("u22", 2222)}
-ASKED_LATER = {161}  # SNMP says enough only with the questions of --level 2
+# What runs there does not say enough to know its package. Nothing has to be found there.
+SILENT = {23, 1812, 3050, 3260, 5901, 64738}
 NOT_USUAL = {5070, 5301, 5302, 9092, 9095}  # nobody looks there without -p
 RESULTS = {"usual ports": "", "all ports of the lab": "-lab"}  # what stands behind "result" in the name of the file
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
@@ -58,9 +57,9 @@ def is_missing(patches, host, source, version, cve):
     return bool(about and version and see.misses(about, cve, version))
 
 
-def silent_ports(level, label):
-    """Where nothing has to be found: ports, or (release, port)"""
-    return SILENT | (ASKED_LATER if level == "level1" else set()) | (NOT_USUAL if label == "usual ports" else set())
+def silent_ports(label):
+    """Where nothing has to be found"""
+    return SILENT | (NOT_USUAL if label == "usual ports" else set())
 
 
 def count_findings(patches, work, label, findings, truth):
@@ -92,7 +91,7 @@ def count_places(said, truth, silent):
     count = collections.Counter()
     for (host, port), sources in truth.items():
         release = host[:3]
-        if port in silent or (release, port) in silent:
+        if port in silent:
             continue
         for source, (_, cves, _, _) in sources.items():
             mine = said.get((host, port, source), {})
@@ -164,7 +163,7 @@ def compare(patches, work, level, label, truth):
     print(os.path.basename(work), label, dict(count))
     return (
         count + count_computers(work, label, result, raw, end, names),
-        count_places(said, truth, silent_ports(level, label)),
+        count_places(said, truth, silent_ports(label)),
     )
 
 

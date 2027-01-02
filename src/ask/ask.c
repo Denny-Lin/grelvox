@@ -223,12 +223,18 @@ bool is_careful(int port, const char *name)
 	return false;
 }
 
-static bool seen(int port, const char *pattern, const struct answer *answers, size_t n)
+/* Whether an answer at this port shows the pattern, if "question" is not NULL only one to it */
+static bool seen(int port, const char *question, const char *pattern, const struct answer *answers,
+		 size_t n)
 {
-	for (size_t i = 0; i < n; i++)
-		for (size_t k = 0; answers[i].port == port && k < answers[i].n; k++)
+	for (size_t i = 0; i < n; i++) {
+		if (answers[i].port != port ||
+		    (question && strcmp(answers[i].question, question) != 0))
+			continue;
+		for (size_t k = 0; k < answers[i].n; k++)
 			if (has(pattern, answers[i].parts[k]))
 				return true;
+	}
 	return false;
 }
 
@@ -242,6 +248,10 @@ bool is_needed(int port, const char *name, const struct answer *answers, size_t 
 #define TOMCAT \
 	"(?is)\\A(?!.*\\n(?:Server|Via|Age|X-Varnish|X-Cache):).*(?:Apache Tomcat/|<title>Apache Tomcat</title>)"
 #define VARNISH "\\(Varnish/|\\nX-Varnish:"
+/* Only the packages of Debian and Ubuntu have this picture, and it has the date of the package. */
+#define PICTURE "http /icons/openlogo-75.png"
+#define SINCE_2018 \
+	"\\AHTTP/1\\.1 200 (?:(?!\\r?\\n\\r?\\n).)*?\\nServer: Apache(?:/2(?:\\.4)?)?\\r(?:(?!\\r?\\n\\r?\\n).)*?\\nLast-Modified: \\w{3}, \\d\\d \\w{3} 20(?:1[89]|[2-9]\\d) "
 	static const struct {
 		const char *name, *pattern;
 	} only[] = {
@@ -262,18 +272,20 @@ bool is_needed(int port, const char *name, const struct answer *answers, size_t 
 	int other = same_server(port);
 
 	if (!strcmp(name, "allowed") &&
-	    seen(port, "\\nServer: Apache/(?:1|2\\.[0-3]|2\\.4\\.(?:\\d|1\\d|2[0-7])\\b)", answers,
-		 n))
+	    seen(port, NULL, "\\nServer: Apache/(?:1|2\\.[0-3]|2\\.4\\.(?:\\d|1\\d|2[0-7])\\b)",
+		 answers, n))
 		return false; /* an older one stands before it or behind it */
+	if (!strcmp(name, "allowed") && seen(port, PICTURE, SINCE_2018, answers, n))
+		return true; /* it hides its version */
 	for (size_t i = 0; i < sizeof(only) / sizeof(*only); i++)
 		if (!strcmp(only[i].name, name))
-			return seen(port, only[i].pattern, answers, n);
+			return seen(port, NULL, only[i].pattern, answers, n);
 	/* only Postfix names its release, and nobody uses an answer without that */
 	if (starts_with(name, "library") && plain_port(port) == 25)
-		return seen(port,
+		return seen(port, NULL,
 			    name[7] == 0   ? "Postfix \\((?:Ubuntu|Debian)" :
 			    name[8] == 'z' ? "Postfix \\(Debian/GNU\\)" :
 					     "Postfix \\(Debian\\)",
 			    answers, n);
-	return !(other && seen(other, "Dovecot|^220 |^\\+OK|^\\* OK", answers, n));
+	return !(other && seen(other, NULL, "Dovecot|^220 |^\\+OK|^\\* OK", answers, n));
 }

@@ -525,6 +525,13 @@ ONLY = {
     "http /js/tmpl/connection.ejs": rb"RabbitMQ",
     "http /js/tmpl/overview.ejs": rb"RabbitMQ",
 }
+# Only the packages of Debian and Ubuntu have this picture, and it has the date of the package: so the fix of CVE-2017-9798 is
+# also in an Apache that hides its version.
+PICTURE = "http /icons/openlogo-75.png"
+SINCE_2018 = (
+    rb"\AHTTP/1\.1 200 (?:(?!\r?\n\r?\n).)*?\nServer: Apache(?:/2(?:\.4)?)?\r(?:(?!\r?\n\r?\n).)*?"
+    rb"\nLast-Modified: \w{3}, \d\d \w{3} 20(?:1[89]|[2-9]\d) "
+)
 MORE = {
     80: [ALLOWED, HEADS, *TOMCAT, *VARNISH],
     8080: [ALLOWED, HEADS, *TOMCAT],
@@ -790,6 +797,13 @@ def needed(port, name, out):
     )  # noqa: E731
     if name == "allowed" and seen(port, rb"\nServer: Apache/(?:1|2\.[0-3]|2\.4\.(?:\d|1\d|2[0-7])\b)"):
         return False  # an older one stands before it or behind it
+    if name == "allowed" and any(
+        re.search(SINCE_2018, base64.b64decode(x), re.S)
+        for a in out
+        if a["port"] == port and a["question"] == PICTURE
+        for x in a.get("answers", [])
+    ):
+        return True
     if name in ONLY:
         return seen(port, ONLY[name])
     # only Postfix names its release, and nobody uses an answer without that
