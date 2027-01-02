@@ -360,19 +360,23 @@ class Computer:
         """Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says:
         Debian gives updates for two releases the same date. The server at port 22 decides, or else one that names its
         whole package: another one can run in a container."""
-        fitting = collections.defaultdict(set)  # {how much it counts: {whether it fits}}
+        fitting = collections.defaultdict(set)  # {how much it counts: {whether it fits, or None for a package that somebody changed}}
         for answer, versions, text in self.answers:
             for source, version in versions:
-                if source != "openssh" or not self.system or re.search(OTHERS, text):
-                    continue
-                version = package(version)
-                form = stem if "-" in version else upstream
-                known = self.patches[self.system].get("openssh", {}).get("versions", [])
-                weight = 2 if answer["port"] == 22 else 1 if "-" in version else 0
-                fitting[weight].add(SYSTEMS[self.system].backport in version or form(version) in {form(v) for v in known})
+                if source == "openssh" and self.system and not re.search(OTHERS, text):
+                    version = package(version)
+                    weight = 2 if answer["port"] == 22 else 1 if "-" in version else 0
+                    fitting[weight].add(self.fits_release(version) or (None if "-" in version and is_own_ssh(self.patches, self.system, version) else False))
         if fitting:
-            self.confirmed = fitting[max(fitting)] == {True}
-            self.system = self.system if self.confirmed else None
+            best = fitting[max(fitting)]
+            self.confirmed = best == {True}
+            # Changed by Ubuntu Pro or by hand: the release is known, but not what else was changed.
+            self.system = None if False in best else self.system
+
+    def fits_release(self, version):
+        form = stem if "-" in version else upstream
+        known = self.patches[self.system].get("openssh", {}).get("versions", [])
+        return SYSTEMS[self.system].backport in version or form(version) in {form(v) for v in known}
 
     def find_strangers(self):
         """Something here comes from another release: an exact package that only that one has, or an SSH server with a package

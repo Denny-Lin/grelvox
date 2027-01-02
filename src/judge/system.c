@@ -203,7 +203,7 @@ static bool fits_release(struct state *s, int system, const char *version)
  * another one can run in a container. */
 bool confirm_release(struct state *s)
 {
-	bool fitting[WEIGHTS] = {false}, other[WEIGHTS] = {false};
+	bool fitting[WEIGHTS] = {false}, changed[WEIGHTS] = {false}, other[WEIGHTS] = {false};
 	int system = s->report.system;
 	bool elsewhere = false; /* an SSH server names a package that this release never had */
 
@@ -214,16 +214,21 @@ bool confirm_release(struct state *s)
 			const struct shown *shown = &s->seen[i].shown[k];
 			const char *version;
 			enum weight weight;
-			bool whole, fits;
+			bool whole;
 
 			if (!same_words(shown->source, "openssh") || has(OTHERS, s->seen[i].text))
 				continue;
 			version = package_name(s->pool, shown->version);
 			whole = strchr(version, '-') != NULL;
-			fits = fits_release(s, system, version);
 			weight = s->seen[i].answer->port == 22 ? MAIN_SERVER : whole ? WHOLE_PACKAGE : VERSION_ONLY;
-			*(fits ? &fitting[weight] : &other[weight]) = true;
-			elsewhere = elsewhere || (whole && !fits && !is_own_ssh(s, system, version));
+			if (fits_release(s, system, version)) {
+				fitting[weight] = true;
+			} else if (whole && is_own_ssh(s, system, version)) {
+				changed[weight] = true;
+			} else {
+				other[weight] = true;
+				elsewhere = elsewhere || whole;
+			}
 		}
 	for (int weight = MAIN_SERVER; weight >= VERSION_ONLY; weight--) {
 		if (other[weight]) {
@@ -232,6 +237,8 @@ bool confirm_release(struct state *s)
 			s->report.torn = elsewhere && (fitting[WHOLE_PACKAGE] || fitting[MAIN_SERVER] || s->votes.proof[system]);
 			return false;
 		}
+		if (changed[weight]) /* by Ubuntu Pro or by hand: the release is known, but not what else was changed */
+			return false;
 		if (fitting[weight])
 			return true;
 	}

@@ -346,6 +346,9 @@ def times(patches):
     shared = (80, "http /", HTTP + b"Server: Apache/2.4.62 (Debian)\r\nLast-Modified: Fri, 04 Oct 2024 15:21:08 GMT\r\n\r\n")
     alone = ask(patches, shared).get(("a", 80, "apache2"), {}).get("guess")
     beside = ask(patches, shared, (53, "version", b"9.16.50-1~deb11u2-Debian")).get(("a", 80, "apache2"), {}).get("guess")
+    # SSH from Ubuntu Pro, which has updates when the free ones have ended
+    pro = ask(patches, (22, "banner", b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18+esm12\r\n"), (3306, "greeting", mysql(b"8.0.32-0ubuntu0.22.04.2")), (80, "http /", http(b"Apache/2.4.52 (Ubuntu)")))
+    pro = [pro["a", port, source] for port, source in ((22, "openssh"), (3306, "mysql-8.0"), (80, "apache2"))]
     june = b"Last-Modified: " + email.utils.formatdate(int(next(d for d, v in patches["jammy"]["apache2"]["dates"].items() if v == "2.4.52-1ubuntu4.21")), usegmt=True).encode() + b"\r\n"
     # The days of a package: of its security update, or from the first day on that some could have it to its point release.
     made, dsa, point = ((datetime.date(2023, m, 1) - datetime.date(1970, 1, 1)).days * see.DAY for m in (7, 8, 10))
@@ -406,6 +409,7 @@ def times(patches):
         "the time stays a guess": told()["guess"] <= told()["maybe"] and not told()["guess"] & told()["likely"],
         "without SSH one program speaks only for its own port": "guess" not in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
         "without SSH two programs speak for the computer": "guess" in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (53, "version", b"9.18.39-0ubuntu0.22.04.3-Ubuntu"), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
+        "SSH for subscribers": {said["system"] for said in pro} == {"jammy"} and not pro[0]["open"] and pro[1]["open"] and pro[2]["maybe"] and not pro[2]["likely"] and not pro[2]["open"],
         "a date of two releases": alone and beside is None,
         "an old image of PHP does not date its computer": told((8080, "http /", HTTP + b"X-Powered-By: PHP/8.1.2\r\n\r\n"))["guess"] in (None, told()["guess"]),
         "a kernel that still runs": told(ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n")["guess"] == (told((9100, "http /metrics", kernel), ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n"))["guess"],
