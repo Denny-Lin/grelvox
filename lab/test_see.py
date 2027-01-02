@@ -1155,6 +1155,7 @@ def times(patches):
         return {k: said.get(k) for k in ("guess", "guess fixed", "maybe", "likely")}
 
     kernel = b'HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\n\r\n# HELP go_gc x\nnode_uname_info{domainname="(none)",machine="x86_64",nodename="a",release="5.15.0-91-generic",sysname="Linux",version="#101-Ubuntu SMP Tue"} 1\n'
+    java = (2181, "envi", b"Environment:\nhost.name=a\njava.version=11.0.21\njava.vendor=Ubuntu\njava.home=/usr\n")
     date = (
         b"Last-Modified: "
         + email.utils.formatdate(max(map(int, patches["jammy"]["apache2"]["dates"])), usegmt=True).encode()
@@ -1168,6 +1169,7 @@ def times(patches):
             "clock": {"versions": ["1", "2", "3", "4"], "times": at(100, 150, 250, 303), "fixed": {}},
         }
     }
+    small["jammy"]["openjdk-lts"] = small["jammy"]["clock"]
 
     def rabbit(version, server=b"Cowboy"):
         """What is found where the management pages of RabbitMQ have the day of its newest package but one in Ubuntu 22.04.
@@ -1183,7 +1185,7 @@ def times(patches):
         )
         return {at: one for at, one in said.items() if at[2] == "rabbitmq-server"}
 
-    def infer(clock, esm=(), port=1, days=(100, 200, 300), **more):
+    def infer(clock, esm=(), port=1, days=(100, 200, 300), source="clock", **more):
         small["jammy"]["app"]["times"] = at(*days)
         app = {
             "kind": "release",
@@ -1196,7 +1198,7 @@ def times(patches):
             small,
             "jammy",
             [
-                (port, "clock", {"kind": "exact", "version": clock, "group": [clock], "maybe": set(), **more}),
+                (port, source, {"kind": "exact", "version": clock, "group": [clock], "maybe": set(), **more}),
                 (2, "app", app),
             ],
         )
@@ -1372,6 +1374,8 @@ def times(patches):
         in (None, told()["guess"]),
         "a kernel that still runs": told(ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n")["guess"]
         == (told((9100, "http /metrics", kernel), ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n"))["guess"],
+        "a Java that still runs, too": told(java, ssh=old)["guess"] == told(ssh=old)["guess"]
+        and told(java, ssh=old)["guess"] is not None,
         "PHP from behind another server does not date its computer": all(
             told((80, "http /", HTTP + more + b"X-Powered-By: PHP/8.1.2-1ubuntu2.18\r\n\r\n"), ssh=old)["guess"]
             in (None, told(ssh=old)["guess"])
@@ -1517,6 +1521,8 @@ def times(patches):
         "one from behind tells no time": infer("2", through=True) == (set(), set()),
         "what still runs tells only the beginning": infer("2", port=0) == (set(), set())
         and infer("4", port=0) == infer("4"),
+        "an old Java that still runs does the same": infer("2", source="openjdk-lts") == infer("2", port=0)
+        and infer("4", source="openjdk-lts") == infer("4"),
         "an answer that a setting can change": infer("2", app={"weak": ["1"]}) == ({"one", "two"}, set())
         and infer("2", app={"weak": ["3"]}) == (None, None),
         "a package that came days after the time": infer("1", days=(100, 155, 300)) == ({"two"}, set())

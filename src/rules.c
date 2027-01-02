@@ -58,9 +58,6 @@ const struct rule rules[] = {
 	{ { 110, 143 },
 	  "Cyrus (?:IMAP|POP3)[^\\r\\n]{1,60}-(?:Debian|Ubuntu)-(\\d[\\w.+~-]*) server ready",
 	  "cyrus-imapd" },
-	{ { 110, 143 },
-	  "Cyrus (?:IMAP|POP3)(?: Murder)? v?(\\d[\\d.]*)[^\\r\\n]{0,60} server ready",
-	  "cyrus-imapd" },
 	{ { 119 }, "INN ([\\d.]+)", "inn2" },
 	{ { 389 }, "OpenLDAP ([\\d.]+)", "openldap" },
 	{ { 873 }, "@RSYNCD: ([\\d.]+)", "?rsync protocol" },
@@ -116,7 +113,7 @@ const struct hint hints[] = {
 	  "xrdp",
 	  NULL,
 	  "0.10" },
-	/* A newer one takes TLS and then ends the conversation in its own way. */
+	/* This one takes TLS and then ends the conversation in the way of 0.10. */
 	{ { 3389 },
 	  "\\x03\\0\\0\\x13\\x0e\\xd0\\0\\0\\x124\\0\\x02\\x01\\x08\\0\\x01\\0\\0\\0.*\\x03\\0\\0\\x09\\x02\\xf0\\x80\\x21\\x80",
 	  "xrdp",

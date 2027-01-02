@@ -88,6 +88,13 @@ struct spans {
 	size_t n;
 };
 
+/* A kernel, a library (no port) or a Java that still runs says nothing about what was installed
+ * after it: an update does not start them again. */
+static bool runs_on(const struct verdict *verdict)
+{
+	return !verdict->port || same_words(verdict->source, "openjdk-lts");
+}
+
 static struct part read_part(const struct state *s, struct verdict *verdict)
 {
 	struct part part = { .verdict = verdict };
@@ -109,9 +116,7 @@ static struct part read_part(const struct state *s, struct verdict *verdict)
 		if (!in_list(&mine, plain(s->pool, line.version)))
 			continue;
 		line.made -= SLACK / 2.0;
-		/* a kernel or a library (no port) that still runs says nothing about what was
-		 * installed after it */
-		line.following = verdict->port ? line.following + SLACK / 2.0 : INFINITY;
+		line.following = runs_on(verdict) ? INFINITY : line.following + SLACK / 2.0;
 		part.lines[part.n_lines++] = line;
 	}
 	return part;

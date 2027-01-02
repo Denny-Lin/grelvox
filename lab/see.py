@@ -76,11 +76,6 @@ RULES = [
         rb"Cyrus (?:IMAP|POP3)[^\r\n]{1,60}-(?:Debian|Ubuntu)-(\d[\w.+~-]*) server ready",
         "cyrus-imapd",
     ),
-    (
-        {143, 110},
-        rb"Cyrus (?:IMAP|POP3)(?: Murder)? v?(\d[\d.]*)[^\r\n]{0,60} server ready",
-        "cyrus-imapd",
-    ),
     ({119}, rb"INN ([\d.]+)", "inn2"),
     ({389}, rb"OpenLDAP ([\d.]+)", "openldap"),
     ({873}, rb"@RSYNCD: ([\d.]+)", "?rsync protocol"),
@@ -369,6 +364,12 @@ def line_up(about):
 SLACK = 7 * DAY
 
 
+def runs_on(port, source):
+    """A kernel, a library (no port) or a Java that still runs says nothing about what was installed after it: an update does not
+    start them again."""
+    return not port or source == "openjdk-lts"
+
+
 def guess(patches, system, about_host):
     """Parts the "maybe" of a computer by the time of its last update, which its exact packages tell. In public error reports
     of Ubuntu, 860 such words on a missing fix for 26 computers that were behind: 98 of 100 were true, and one computer had wrong
@@ -381,11 +382,10 @@ def guess(patches, system, about_host):
         exact = said["kind"] == "exact" or "how" in said and said["how"] in ("date", "build")
         mine = {plain(said["version"])} if exact else {plain(v) for v in said.get("group", ())}
         line = [
-            (v, made - SLACK / 2, following + SLACK / 2 if port else float("inf"))
+            (v, made - SLACK / 2, float("inf") if runs_on(port, source) else following + SLACK / 2)
             for v, made, following in line_up(patches[system].get(source, {}))
             if plain(v) in mine
         ]
-        # a kernel or a library (no port) that still runs says nothing about what was installed after it
         if exact and line and "through" not in said:
             spans = {
                 (max(a, made), min(b, following))

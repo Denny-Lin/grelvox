@@ -370,7 +370,8 @@ def stopped_at_udp():
         time.sleep(0.05)
     process.send_signal(signal.SIGINT)
     process.communicate(timeout=60)
-    return len(first) == 1 and not heard() and json.load(open(path))["hosts"][0]["not_finished_because"]
+    host = json.load(open(path))["hosts"][0]
+    return len(first) == 1 and not heard() and (host["not_finished_because"], host["silent_udp_ports"])
 
 
 subprocess.run(
@@ -1492,7 +1493,7 @@ tests = {
         for seconds, code, result in stopped
     ),
     "stopped between two questions with UDP": at_udp
-    == "the program was stopped; questions with UDP that were left out: 2",
+    == ("the program was stopped; questions with UDP that were left out: 2", 0),
     "excluded": all(
         excluded(*o)
         for o in [

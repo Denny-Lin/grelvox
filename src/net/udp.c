@@ -20,6 +20,7 @@ struct sent {
 	struct text text;
 	double end, last; /* the time limits: after the last piece, and for all */
 	bool refused; /* nobody is at this port, and the computer says so */
+	bool over; /* it had all its time, or an answer came */
 };
 
 struct visit {
@@ -118,17 +119,19 @@ static void wait_for_answers(struct visit *r)
 		if (!one->refused && now() < one->end)
 			continue;
 		close(one->fd);
+		one->over = true;
 		r->silent += !one->refused && !one->text.n;
 		r->open[i] = r->open[--r->n_open];
 	}
 }
 
-/* Whether nothing came back from this port. Only its last question counts for it. */
+/* Whether nothing came back from this port in the time that it had. Only its last question counts
+ * for it. */
 static bool is_silent(const struct visit *r, size_t last)
 {
 	for (size_t i = 0; i < r->n; i++)
 		if (r->all[i].port == r->all[last].port &&
-		    (i > last || r->all[i].refused || r->all[i].text.n))
+		    (i > last || !r->all[i].over || r->all[i].refused || r->all[i].text.n))
 			return false;
 	return true;
 }

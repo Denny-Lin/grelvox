@@ -208,7 +208,13 @@ EXAMPLES = [  # port, question, program, the version that the rule finds (None: 
         "3.6.1-4+deb12u3",
         b"* OK [CAPABILITY IMAP4rev1 LITERAL+ ID ENABLE] a Cyrus IMAP 3.6.1-Debian-3.6.1-4+deb12u3 server ready\r\n",
     ),
-    (110, "capa", "cyrus-imapd", "3.4.3", b"+OK a Cyrus POP3 3.4.3 server ready <1@a>\r\n"),
+    (
+        110,
+        "capa",
+        "cyrus-imapd",
+        "3.4.3-3build2",
+        b"+OK a Cyrus POP3 3.4.3-Debian-3.4.3-3build2 server ready <1@a>\r\n",
+    ),
     (
         2181,
         "envi",
