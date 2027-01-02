@@ -24,14 +24,15 @@ No failure sends a mail, and a run is shown as successful even if a job in it fa
 
 If the daily check refuses a file that is right, start "Patch data" by hand with "accept". Read first what it refuses:
 the lines with `WRONG`, `gone` and `back`. Some things stop a file also with "accept": far too few repairs, a famous repair
-that is wrong, no news of a family for 30 days, a version of PostgreSQL without its line, and a package that had more than two
-repairs and lost all of them. A package that is gone altogether stops it only if it is one of the main servers (`SERVERS` in
+that is wrong, no news of a family for 30 days, a day that is still to come, a repair by version 0, a version of PostgreSQL
+without its line, a file that is not of today, and a package that had more than two repairs and lost all of them. A package that is gone altogether stops it only if it is one of the main servers (`SERVERS` in
 `data/check.py`). In the first file with a release each main server must have some, and at least half of the
 packages must always be there. Only a release of Ubuntu that is younger than two years may lack them. If such a file is right
 all the same, change the rule: `SERVERS` or `unrepaired()` in `data/check.py`, or `REPAIRS` and `REPAIRED` in the file of the
-release. Until then everybody keeps the last good file.
+release. Until then everybody keeps the last good file. For a single change, such as an update that the distribution took back,
+the other rule is only needed for one day: after that, the new file is the one to compare with.
 
-"accept" lets everything else through: each difference from the file of the day before, also the one that the first program
+"accept" lets all other differences through: each difference from the file of the day before, also the one that the first program
 sees, and too few words or scores for how bad the holes are. So look at each line with `ACCEPTED`. If a package is gone, a
 server lost most of its repairs, or a PostgreSQL has no lines any more, the program says less about it or nothing at all, and
 nobody learns of an update that is missing there.
@@ -63,6 +64,13 @@ Wait until it is out, and best until it had some security updates.
 built and have answered. It looks at that itself (`tests/lab_run.py`), says what a run lacks, and names the run and the commit
 that it uses. If the newest run lacks something, start the failed jobs of "Lab" again. The same holds after each change of the
 list of computers.
+
+If a computer cannot be built any more, for example because its old image is gone, take its line out of `lab/hosts.sh`. If that
+was the last computer of a group, take the group out of `role:` in `lab.yml` and `program.yml` too. Until then "Program" uses an
+older run if one of the last ten is complete. Without any, it still builds the program and runs the tests that need no answers.
+
+`tests/truth.py` says how much must be found. It names the computer or the port where that is not so. If new programs say less than
+the old ones did, and nothing can be done about it, its port belongs into `SILENT` there.
 
 The other releases stay as they are: each has its own file, and the tests compare the answers of all of them.
 

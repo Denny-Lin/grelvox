@@ -47,8 +47,10 @@ jobs:
         run: |
           time python3 lab/ask.py work/hosts lab/ports lab/ports-udp --slow > work/raw.json
           python3 -c "import json; a = json.load(open('work/raw.json')); print(len(a), 'questions,', sum(any(x.get('answers', [])) for x in a), 'answered')"
+      # The other scanners are only there for a comparison. The answers of the computers count also if one of them cannot be had.
       - name: Get the scanners
         if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -61,6 +63,7 @@ jobs:
           ./nuclei -update-templates 2>&1 | tail -2 || true
       - name: Nmap with vulners
         if: always()
+        continue-on-error: true
         run: |
           nmap --version | head -1
           # Databases block an address after many visits without a login; each scanner starts unblocked.
@@ -73,6 +76,7 @@ jobs:
           grep -E '^Nmap scan|^[0-9]+/udp +open ' work/nmap-udp.txt
       - name: Patch data of the distributions through Ragnar
         if: always()
+        continue-on-error: true
         run: |
           time python3 lab/tracker.py work/ragnar work/nmap.xml > work/ragnar-once.json
           # It stops asking ubuntu.com after one slow answer and keeps what it has. Give it more chances.
@@ -81,11 +85,13 @@ jobs:
             grep -q 'lookup failed' work/ragnar.log || break
           done; echo "asked $i times"; cat work/ragnar.log
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
         with:
           path: ~/.babylon
           key: feeds-1
       - name: Babylon
         if: always()
+        continue-on-error: true
         run: |
           # Databases block an address after many visits without a login; each scanner starts unblocked.
           for h in $(cut -d' ' -f2 work/hosts); do docker exec $h sh -c 'mysqladmin flush-hosts || mariadb-admin flush-hosts' > /dev/null 2>&1 || true; done
@@ -131,7 +137,10 @@ jobs:
           gh release download data -p patches.json.gz || { rm -f patches.json.gz; echo "::warning title=No published patch data::so none is used"; }
           old=; [ ! -f patches.json.gz ] || old=patches.json.gz
           cat answers/answers-*/truth/* | time python3 -I lab/patches.py patches.json $old
-          # Ragnar once more, with the data of Ubuntu from here, because ubuntu.com does not answer it in time.
+      - name: Ragnar once more
+        # with the data of Ubuntu from here, because ubuntu.com does not answer it in time
+        continue-on-error: true
+        run: |
           pip -q install requests
           for d in answers/answers-*/; do
             [ -s "$d/nmap.xml" ] && [ -s "$d/ragnar/distro_cve.py" ] || continue  # Windows has neither patch data here nor Ragnar

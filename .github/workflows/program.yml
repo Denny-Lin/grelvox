@@ -51,6 +51,7 @@ jobs:
 
   build:
     needs: data
+    if: ${{ !cancelled() }}  # much can be tested without the answers of the lab
     strategy:
       fail-fast: false
       matrix:
@@ -67,18 +68,26 @@ jobs:
         with:
           name: data
           path: data
+        continue-on-error: true
+      - name: Use the answers of the lab
+        run: |
+          if [ -e data/patches.json.gz ]; then
+            gunzip -k data/patches.json.gz
+            echo "DATA=data/patches.json" >> "$GITHUB_ENV"; echo "ANSWERS=$(echo data/answers-*.json)" >> "$GITHUB_ENV"
+          else
+            echo "WRONG: only a part is tested, because there is no complete run of the lab"
+          fi
       - name: Build and test
         run: |
           apt-get -qq update && apt-get -qq -y install --no-install-recommends gcc make pkg-config libpcre2-dev libssl-dev libcurl4-openssl-dev zlib1g-dev python3 openssl distro-info-data > /dev/null
-          gunzip -k data/patches.json.gz
           make -j4 CFLAGS="-O2 -g -Werror" grelvox tests/dump tests/questions && ldd grelvox | wc -l && ls -la grelvox
-          make check CFLAGS="-O2 -g -Werror" DATA=data/patches.json ANSWERS="$(echo data/answers-*.json)"
+          make check CFLAGS="-O2 -g -Werror"
           make install PREFIX=/usr && grelvox -V && python3 -c 'import json; json.load(open("docs/output.schema.json"))'
       - name: The same with checks of every memory access
         if: always()
         run: |
           make clean && make -j4 SAFE=1 grelvox tests/dump tests/questions
-          make check SAFE=1 DATA=data/patches.json ANSWERS="$(echo data/answers-*.json)"
+          make check SAFE=1
 
   scan:
     needs: data
