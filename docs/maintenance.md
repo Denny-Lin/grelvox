@@ -17,7 +17,7 @@ No failure sends a mail, and a run is shown as successful even if a job in it fa
 1. Open the last run of each workflow. Red marks at a job, yellow notes and lines with `WRONG` need a look.
 2. A yellow note "Another site was used" that is there for weeks: one source is gone. Put another one in its place in
    `lab/patches.py`.
-3. If nobody changes anything for 60 days, GitHub stops the daily runs, and writes a mail before. Then press "Enable workflow"
+3. If nobody changes anything for 60 days, GitHub stops the daily runs, usually with a mail some days before. Then press "Enable workflow"
    on the page of the workflow. People who use the program see it too: it says when its patch data is older than 7 days.
 
 If the daily check refuses a file that is right, start "Patch data" by hand with "accept". Read first what it refuses:

@@ -80,13 +80,13 @@ the old program may still be running: restart the service and look again. If the
 ## How good is it?
 
 Measured on more than 200 test computers with Debian and Ubuntu, from old packages to new ones, with the ports that
-grelvox looks at by itself. Together they missed about 48,700 repairs in services that can be reached. It found:
+grelvox looks at by itself. Together they missed about 48,700 repairs in services that can be reached (45,400 without SSH). It found:
 
 | | Certain or likely | Together with inferred |
 |---|---|---|
 | Normal | 66 % | 90 % |
 | With `--level 2` | 71 % | 94 % |
-| With `--level 2`, but SSH cannot be reached | 24 % of 45,400 | 87 % of 45,400 |
+| With `--level 2`, but SSH cannot be reached | 24 % | 87 % |
 
 The rest is maybe or not seen. In the first two rows none of these results was wrong. In the last row, certain and likely
 were right too, but almost only for databases and the DNS server BIND. Of the inferred ones, 198 were wrong, all on one
@@ -105,8 +105,8 @@ are built by [lab](lab), and [this job](.github/workflows/program.yml) scans the
 - It lists only holes for which there is a normal update. Holes that are still open, or repaired only in Ubuntu Pro, are
   not in the list
 - It judges about 70 programs: SSH, web, mail, file, database, name and print servers, the best known of each, and OpenSSL
-  and PHP behind them. Others are not judged, and MariaDB on Ubuntu 22.04 is not yet
-- It knows Debian 12 and 13, Ubuntu 22.04 and 24.04. Other systems are usually recognised and not judged. If SSH cannot be
+  and PHP behind them. Others are not judged
+- It knows Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04. Other systems are usually recognised and not judged. If SSH cannot be
   reached, an older one can be taken for one of these, and then its inferred results are wrong
 - It does not hide. Your computers may write the questions into their logs. With the default level, the usual
   settings of fail2ban, CrowdSec and sshguard did not count it in the lab; `--level 2` can be counted. A firewall that
@@ -141,17 +141,28 @@ grelvox only finds. It has no converters, so that it stays small. A short script
 | Install the updates | `host` | Ansible, or your own update script |
 | Keep a list of open work | `id`, `cve`, `severity`, `certainty`, `link` | A ticket system, or DefectDojo (Generic Findings Import; it also wants a title and a text) |
 | Check a finding in a second way | `host`, `port`, `cve` | `dpkg -l` on the computer, or Nuclei if it has a template that really tries that CVE, and does not only compare the version |
-| Get a warning when something is missing | the number at the end: 1 (with `--exit-code 1`) if an update is certainly or likely missing, 2 for wrong use, a file that cannot be read or no patch data yet, 3 if a computer was not finished or `--update` failed (1 comes before 3). 0 does **not** mean that all is well, see below | a CI job, your monitoring |
+| Get a warning when something is missing | the number at the end, see below | A CI job, your monitoring |
 | See what is new since last time | `id` in two files, after choosing by `certainty` | a few lines of script. An `id` that is gone can also mean: not reached this time |
+
+The number at the end (`echo $?`):
+
+| Number | Meaning |
+|---|---|
+| 0 | Nothing went wrong. It does **not** mean that no update is missing |
+| 1 | Only with `--exit-code 1`: an update is certainly or likely missing |
+| 2 | Wrong use, a file that cannot be read, or no patch data yet |
+| 3 | A computer was not finished, or `--update` failed. If an update is missing too, it is 1 |
 
 Such a script should know:
 
 - Act on its own only for `certain` and `likely`. Let a person look at `inferred` and `maybe`. `"probably_fixed": true` is a
   `maybe` whose repair is most likely there already
-- No finding does not mean that a computer is safe. Look also at `complete`, `answered`, `finished`, `system` (`null` if it is
-  not known, then nothing can be judged), `judged` of each service, `unknown_ports`, and `silent_ports`, which a firewall
-  hides: a few of them, or with `--level 2` any number, do not change `finished`. Silent addresses
-  of a network do not change the number at the end; a single computer that you named does (3)
+- No finding does not mean that a computer is safe. Look at these as well:
+  - `complete`, `answered` and `finished`: whether everything could be asked
+  - `system`: `null` if it is not known, then nothing can be judged
+  - `judged` of each service, and `unknown_ports`: programs that grelvox cannot judge
+  - `silent_ports`: a firewall hides what is there. Some silent ports alone leave `finished` at `true`
+- Silent addresses of a network do not change the number at the end. A single computer that you named does (3)
 - `version` and `name` come from the network. Treat them as untrusted text
 - `source_package` is not the name for `apt install`: the source `openssh` makes `openssh-server`, and `openssl` makes
   `libssl3`. The simplest way is to update the whole computer
@@ -163,7 +174,7 @@ Did you build a connection to another tool? Tell us in an issue, and it can be l
 
 The program: GPL 3.0, see [LICENSE](LICENSE).
 
-The patch data that `--update` gets is usually made new each day; grelvox says so if its file is older than 7 days.
+The patch data that `--update` gets is usually made new each day ([how](docs/maintenance.md)); grelvox says so if its file is older than 7 days.
 It comes from public data of Canonical (Ubuntu,
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)) and of the Debian security team, with scores from NVD and the
 list of used holes of CISA.
