@@ -33,6 +33,7 @@ check: grelvox tests/dump tests/questions tests/replay
 	for script in .github/*.sh data/*.sh lab/*.sh lab/host/*.sh tests/*.sh; do bash -n $$script || exit 1; done
 	python3 tests/releases.py tests/dump
 	python3 tests/questions.py tests/questions
+	python3 tests/test_truth.py
 	tests/replay
 ifdef DATA
 	python3 lab/test_see.py $(DATA) tests/cases.json

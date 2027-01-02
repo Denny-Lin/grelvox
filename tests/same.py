@@ -52,4 +52,4 @@ for path in sys.argv[3:]:
             if bad < 20:
                 print(os.path.basename(os.path.dirname(path)), sign, line[:700])
 print("%d programs judged, %d lines differ" % (total, bad))
-sys.exit(bad > 0)
+sys.exit(bad > 0 or not total)  # nothing to compare is no good sign either

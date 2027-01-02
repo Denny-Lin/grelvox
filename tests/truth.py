@@ -2,9 +2,10 @@
 
   python3 tests/truth.py PATCHES LEVEL WORK...
 
-LEVEL is the folder below each WORK with the results. Ends with 1 if an update counts as certainly or likely missing
-that is not missing, if more than one of a hundred inferred ones is wrong, if it finds less than half of what is missing,
-or if a computer is silent, not finished or called mixed.
+LEVEL is the folder below each WORK with the results. There are two: with the usual ports, and with all ports of the lab.
+Each of them counts for itself. Ends with 1 if an update counts as certainly or likely missing that is not missing, if more
+than one of a hundred inferred ones is wrong, if less than half of what is missing is found, if a computer was not built, or
+if one is silent, not finished or called mixed.
 """
 
 import base64
@@ -17,8 +18,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import score  # noqa: E402
 import see  # noqa: E402
 
+RESULTS = {"usual ports": "result.json", "all ports of the lab": "result-lab.json"}
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
 BUSY = "port 119 turns us away"
+
+
+def read(*path):
+    with open(os.path.join(*path)) as file:
+        return json.load(file) if path[-1].endswith(".json") else file.read()
 
 
 def is_busy(raw, ip):
@@ -31,87 +38,116 @@ def is_busy(raw, ip):
     )
 
 
-patches = json.load(open(sys.argv[1]))
-total = collections.Counter()
-for work in sys.argv[3:]:
-    names = dict(line.split()[:2] for line in open(os.path.join(work, "hosts")))
-    here = os.path.join(work, sys.argv[2])
-    truth = score.truths(work, patches)
-    for name, label in (("result.json", "usual ports"), ("result-lab.json", "all ports of the lab")):
-        path = os.path.join(here, name)
-        if not os.path.exists(path):
-            print("MISSING", path)
-            total["no file"] += 1
-            continue
-        result = json.load(open(path))
-        count = total if name == "result-lab.json" else collections.Counter()
-        said = collections.defaultdict(dict)
-        for one in result["findings"]:
-            host = names[one["host"]]
-            system = score.CODENAMES.get(host[:3])
-            rows = [x.split() for x in open(os.path.join(work, "truth", host))]
-            installed = {x[1]: x[2] for x in rows if len(x) == 3}
-            about = patches.get(system, {}).get(one["source_package"])
-            version = installed.get(one["source_package"])
-            missing = bool(about and version and see.misses(about, one["cve"], version))
-            word = "fixed" if one["probably_fixed"] else one["certainty"]
-            said[host, one["port"], one["source_package"]][one["cve"]] = word
-            if word in ("certain", "likely", "inferred") and not missing or word == "fixed" and missing:
-                total["wrong " + word] += 1
-                if total["wrong " + word] < 15:
-                    print("WRONG", label, host, one["port"], one["source_package"], version, one["cve"], word)
-        for (host, port), sources in truth.items():
-            for source, (_, missing, _, _) in sources.items():
-                mine = said.get((host, port, source), {})
-                count["missing"] += len(missing)
-                count.update(mine.get(c, "not named") for c in missing)
-        raw = json.load(open(os.path.join(here, name.replace("result", "raw"))))
-        unfinished = [
-            names[h["host"]] + ": " + h["not_finished_because"]
-            for h in result["hosts"]
-            if not h["finished"] and not (h["not_finished_because"] == BUSY and is_busy(raw, h["host"]))
-        ]
-        code = os.path.join(here, name.replace("result", "code").replace(".json", ""))
-        if open(code).read().split() != ["0" if all(h["finished"] for h in result["hosts"]) else "3"]:
-            print("WRONG", label, "ends with", open(code).read())
-            total["wrong end"] += 1
-        mixed = [names[h["host"]] for h in result["hosts"] if h["mixed"]]  # each of them has one release only
-        if mixed:
-            print("WRONG", label, "called mixed:", mixed)
-            total["called mixed"] += len(mixed)
-        silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]] + sorted(
-            set(names) - {h["host"] for h in result["hosts"]}
-        )
-        total["silent or not finished"] += not result["complete"]
-        total["silent or not finished"] += len(unfinished) + len(silent)
-        print(
-            os.path.basename(work),
-            label,
-            dict(count) if count is not total else "",
-            "unfinished:",
-            unfinished,
-            "no answer:",
-            silent,
-        )
-print(sys.argv[2], dict(total))
-if total["missing"]:
-    sure = total["certain"] + total["likely"]
-    print(
-        "%s: sure %.1f %%, with inferred %.1f %%"
-        % (sys.argv[2], 100 * sure / total["missing"], 100 * (sure + total["inferred"]) / total["missing"])
+def is_missing(patches, host, source, version, cve):
+    about = patches.get(score.CODENAMES.get(host[:3]), {}).get(source)
+    return bool(about and version and see.misses(about, cve, version))
+
+
+def count_findings(patches, work, label, findings, truth):
+    """How many repairs are missing, how many of them have each word, and how often each word is said and is wrong"""
+    count, said = collections.Counter(), collections.defaultdict(dict)
+    packages = {host: score.installed(work, host) for host in {one["host"] for one in findings}}
+    for one in findings:
+        host, port, source, cve = one["host"], one["port"], one["source_package"], one["cve"]
+        word = "fixed" if one["probably_fixed"] else one["certainty"]
+        said[host, port, source][cve] = word
+        count["said " + word] += 1
+        version = packages[host].get(source)
+        missing = is_missing(patches, host, source, version, cve)
+        if word in ("certain", "likely", "inferred") and not missing or word == "fixed" and missing:
+            count["wrong " + word] += 1
+            if count["wrong " + word] < 15:
+                print("WRONG", label, host, port, source, version, cve, word)
+    for (host, port), sources in truth.items():
+        for source, (_, missing, _, _) in sources.items():
+            count["missing"] += len(missing)
+            count.update(said[host, port, source].get(cve, "not named") for cve in missing)
+    return count
+
+
+def count_computers(work, label, result, raw, end, names):
+    """What is wrong with the computers themselves. "end": what the program ended with"""
+    hosts, count = result["hosts"], collections.Counter()
+    unfinished = [
+        names[h["host"]] + ": " + h["not_finished_because"]
+        for h in hosts
+        if not h["finished"] and not (h["not_finished_because"] == BUSY and is_busy(raw, h["host"]))
+    ]
+    silent = [names[h["host"]] for h in hosts if not h["answered"]] + sorted(names.keys() - {h["host"] for h in hosts})
+    count["silent or not finished"] = len(unfinished) + len(silent) + (not result["complete"])
+    mixed = [names[h["host"]] for h in hosts if h["mixed"]]  # each of them has one release only
+    if mixed:
+        print("WRONG", label, "called mixed:", mixed)
+        count["called mixed"] = len(mixed)
+    if end != ("0" if all(h["finished"] for h in hosts) else "3"):
+        print("WRONG", label, "ends with", end)
+        count["wrong end"] = 1
+    print(os.path.basename(work), label, "unfinished:", unfinished, "no answer:", silent)
+    return count
+
+
+def compare(patches, work, level, label, truth):
+    """All that is counted for one result"""
+    path = os.path.join(work, level, RESULTS[label])
+    if not os.path.exists(path):
+        print("MISSING", path)
+        return collections.Counter({"no file": 1})
+    names = score.read_names(work)
+    result, raw = read(path), read(path.replace("result", "raw"))
+    end = read(path.replace("result", "code").replace(".json", "")).strip()
+    findings = [{**one, "host": names[one["host"]]} for one in result["findings"]]
+    count = count_findings(patches, work, label, findings, truth)
+    print(os.path.basename(work), label, dict(count))
+    return count + count_computers(work, label, result, raw, end, names)
+
+
+def faults(count):
+    """What must not be so, in words"""
+    found = count["certain"] + count["likely"] + count["inferred"]
+    checks = {
+        "a wrong certain or likely one": count["wrong certain"] + count["wrong likely"],
+        "too many wrong inferred ones": count["wrong inferred"] * 100 > count["said inferred"],
+        "no result": count["no file"],
+        "nothing to compare": not count["missing"],
+        "finds too little": found * 2 < count["missing"],
+        "silent or not finished": count["silent or not finished"],
+        "the number at the end does not fit": count["wrong end"],
+        "called mixed": count["called mixed"],
+    }
+    return [name for name, there in checks.items() if there]
+
+
+def summary(count):
+    if not count["missing"]:
+        return "nothing is missing"
+    sure, all_of_them = count["certain"] + count["likely"], count["missing"]
+    return "sure %.1f %%, with inferred %.1f %%. Wrong: %d of %d certain or likely ones, %d of %d inferred ones" % (
+        100 * sure / all_of_them,
+        100 * (sure + count["inferred"]) / all_of_them,
+        count["wrong certain"] + count["wrong likely"],
+        count["said certain"] + count["said likely"],
+        count["wrong inferred"],
+        count["said inferred"],
     )
-found = total["certain"] + total["likely"] + total["inferred"]
-faults = {
-    "a wrong certain or likely one": total["wrong certain"] + total["wrong likely"],
-    "too many wrong inferred ones": total["wrong inferred"] * 100 > found,
-    "no result": total["no file"],
-    "nothing to compare": not total["missing"],
-    "finds too little": found * 2 < total["missing"],
-    "silent or not finished": total["silent or not finished"],
-    "the number at the end does not fit": total["wrong end"],
-    "called mixed": total["called mixed"],
-}
-for name, there in faults.items():
-    if there:
-        print("WRONG:", name)
-sys.exit(any(faults.values()))
+
+
+def main():
+    patches, level, works = read(sys.argv[1]), sys.argv[2], sys.argv[3:]
+    wrong = ["%s: not built: %s" % (work, read(work, "not-built").split()) for work in works if is_short(work)]
+    truths = {work: score.truths(work, patches) for work in works}
+    for label in RESULTS:
+        count = sum((compare(patches, work, level, label, truths[work]) for work in works), collections.Counter())
+        print("%s %s: %s" % (level, label, summary(count)))
+        wrong += ["%s: %s" % (label, fault) for fault in faults(count)]
+    for fault in wrong:
+        print("WRONG:", fault)
+    sys.exit(bool(wrong))
+
+
+def is_short(work):
+    """Whether lab/hosts.sh could not build all computers"""
+    return os.path.exists(os.path.join(work, "not-built"))
+
+
+if __name__ == "__main__":
+    main()
