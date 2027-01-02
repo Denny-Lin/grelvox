@@ -136,10 +136,7 @@ def installed(work, name):
 
 
 def read_listening(work, name):
-    path = os.path.join(work, "listening-" + name)
-    if not os.path.exists(path):
-        return ""
-    with open(path) as file:
+    with open(os.path.join(work, "listening-" + name)) as file:
         return file.read()
 
 
@@ -173,8 +170,28 @@ def truth_of(about, version, family):
     return version, first - unclear, unclear, set(about["open"]) | only_pro
 
 
+def unread(work):
+    """The computers of which the packages or the open ports could not be read. What is missing there would not count, and the
+    share that was found would look better than it is."""
+    for name in read_names(work).values():
+        if name[:3] not in CODENAMES:
+            continue
+        try:
+            packages, listening = installed(work, name), read_listening(work, name)
+        except OSError as error:
+            yield "%s: %s" % (name, error.strerror)
+            continue
+        if not packages:
+            yield name + ": no packages"
+        if not any(is_open(listening, port) for port in PORTS):
+            yield name + ": no open ports"
+
+
 def truths(work, patches):
     """{(host, port): {source: what truth_of() gives}} for each open port"""
+    lacks = list(unread(work))
+    if lacks:
+        sys.exit("WRONG: nothing to compare with in %s: %s" % (work, "; ".join(lacks)))
     out = collections.defaultdict(dict)
     for name in read_names(work).values():
         system = CODENAMES.get(name[:3])

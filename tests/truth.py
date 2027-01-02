@@ -5,7 +5,7 @@
 LEVEL is the folder below each WORK with the results. There are two: with the usual ports, and with all ports of the lab.
 Each of them counts for itself. Ends with 1 if an update counts as certainly or likely missing that is not missing, if more
 than one of a hundred inferred ones is wrong, if less than half of what is missing is found, if a computer was not built, or
-if one is silent, not finished or called mixed.
+if one is silent, not finished or called mixed. If the packages or open ports of a computer could not be read, nothing counts.
 """
 
 import base64
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import score  # noqa: E402
 import see  # noqa: E402
 
-RESULTS = {"usual ports": "result.json", "all ports of the lab": "result-lab.json"}
+RESULTS = {"usual ports": "", "all ports of the lab": "-lab"}  # what stands behind "result" in the name of the file
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
 BUSY = "port 119 turns us away"
 
@@ -67,7 +67,7 @@ def count_findings(patches, work, label, findings, truth):
 
 def count_computers(work, label, result, raw, end, names):
     """What is wrong with the computers themselves. "end": what the program ended with"""
-    hosts, count = result["hosts"], collections.Counter()
+    hosts, count = result["hosts"], collections.Counter(computers=len(names))
     unfinished = [
         names[h["host"]] + ": " + h["not_finished_because"]
         for h in hosts
@@ -88,13 +88,14 @@ def count_computers(work, label, result, raw, end, names):
 
 def compare(patches, work, level, label, truth):
     """All that is counted for one result"""
-    path = os.path.join(work, level, RESULTS[label])
+    here, which = os.path.join(work, level), RESULTS[label]
+    path = os.path.join(here, "result%s.json" % which)
     if not os.path.exists(path):
         print("MISSING", path)
         return collections.Counter({"no file": 1})
     names = score.read_names(work)
-    result, raw = read(path), read(path.replace("result", "raw"))
-    end = read(path.replace("result", "code").replace(".json", "")).strip()
+    result, raw = read(path), read(here, "raw%s.json" % which)
+    end = read(here, "code" + which).strip()
     findings = [{**one, "host": names[one["host"]]} for one in result["findings"]]
     count = count_findings(patches, work, label, findings, truth)
     print(os.path.basename(work), label, dict(count))
@@ -121,7 +122,9 @@ def summary(count):
     if not count["missing"]:
         return "nothing is missing"
     sure, all_of_them = count["certain"] + count["likely"], count["missing"]
-    return "sure %.1f %%, with inferred %.1f %%. Wrong: %d of %d certain or likely ones, %d of %d inferred ones" % (
+    return "%d computers miss %d repairs. " % (count["computers"], all_of_them) + (
+        "sure %.1f %%, with inferred %.1f %%. Wrong: %d of %d certain or likely ones, %d of %d inferred ones"
+    ) % (
         100 * sure / all_of_them,
         100 * (sure + count["inferred"]) / all_of_them,
         count["wrong certain"] + count["wrong likely"],
