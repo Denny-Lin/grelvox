@@ -465,7 +465,7 @@ with open(os.path.join(FOLDER, "changed.json"), "w") as file:
 changed = run("--recheck", os.path.join(FOLDER, "changed.json"))
 small = json.load(open(sys.argv[2]))  # in this data nothing is missing for the SSH server, and the web server had one repair, long before
 small["jammy"] = {"openssh": dict(small["jammy"]["openssh"], fixed={}, notices={}, pro={}, open=[]),
-                  "lighttpd": {"fixed": {"CVE-2022-41556": "1.4.63-1ubuntu3.1"}, "notices": {}, "pro": {}, "open": [], "none": [], "versions": ["1.4.63-1ubuntu3", "1.4.63-1ubuntu3.1"], "past": [], "made": {},
+                  "lighttpd": {"fixed": {"CVE-2022-41556": "1.4.63-1ubuntu3.1"}, "notices": {}, "pro": {}, "open": [], "versions": ["1.4.63-1ubuntu3", "1.4.63-1ubuntu3.1"], "past": [], "made": {},
                                "times": {"1.4.63-1ubuntu3": 1650499200, "1.4.63-1ubuntu3.1": 1677527912}, "secure": {"1.4.63-1ubuntu3": None, "1.4.63-1ubuntu3.1": 1677527912}, "dates": {}}}
 with open(os.path.join(FOLDER, "small.json"), "w") as file:
     json.dump(small, file)

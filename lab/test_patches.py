@@ -1,0 +1,348 @@
+"""Makes patch data from made-up sites, leaves sites out, and looks whether the others give the same. Needs no network.
+Ends with 1 if something is wrong.
+
+  python3 -I lab/test_patches.py
+"""
+import bz2
+import collections
+import contextlib
+import datetime
+import io
+import json
+import lzma
+import os
+import re
+import sys
+import tarfile
+import tempfile
+import time
+import types
+import urllib.error
+import urllib.parse
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import patches  # noqa: E402
+
+TODAY = datetime.datetime.now(datetime.timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+SOURCES = ["app", "apache2", "openssh", "redis", "squid", "linux"]
+NAMES = {"jammy": "22.04", "noble": "24.04", "bookworm": "12", "trixie": "13"}
+UBUNTU, DEBIAN = ["jammy", "noble"], ["bookworm", "trixie"]
+ROWS = re.findall(r"^ {10}- ([a-z].*\.[a-z]+)$", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "data.yml")).read(), re.M)
+
+
+def version(system, number):
+    """The release has number 0; 1 and 2 are its updates. 3 came to Debian with a point release and repairs nothing."""
+    return "1.0-1" + ("" if not number else "ubuntu0.%s.%d" % (NAMES[system], number) if system in UBUNTU else "+deb%su%d" % (NAMES[system], number))
+
+
+class World:
+    """What all sites have on a day. "back": how many days ago that was. Then the second update is not out yet."""
+    def __init__(self, back=0):
+        self.now = TODAY - datetime.timedelta(days=back)
+        self.numbers = (0, 1) if back else (0, 1, 2)
+        self.days = {1: TODAY - datetime.timedelta(days=100), 2: TODAY - datetime.timedelta(days=5)}
+        # CVE 3 is open, 4 is only repaired by Ubuntu Pro, 5 does not affect Debian. 2 was repaired twice.
+        self.repairs = {"CVE-2024-1": 1, "CVE-2024-2": 2 if 2 in self.numbers else None, "CVE-2024-3": None}
+
+    def iso(self, number=None, shift=0):
+        return ((self.days[number] if number else self.now) + datetime.timedelta(days=shift)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def archive(self, kind, folder, entries):
+        """The same entries as they are packed on this site"""
+        out = io.BytesIO()
+        if kind == "zip":
+            with zipfile.ZipFile(out, "w") as archive:
+                for entry in entries:
+                    archive.writestr(entry["id"] + ".json", json.dumps(entry))
+            return out.getvalue()
+        with tarfile.open(fileobj=out, mode="w:" + kind) as archive:
+            files = [(folder + "osv/%s/%s.json" % ("usn" if e["id"].startswith("USN") else "cve", e["id"]), e) for e in entries]
+            for name, entry in files + ([(folder + "vex/usn/USN-1-1.json", {"@context": "x", "statements": []})] if kind == "gz" else []):
+                data = json.dumps(entry).encode()
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+        return out.getvalue()
+
+    def ubuntu(self, late=0):
+        """"late": Google writes a newer day into old entries"""
+        def affected(system, source, fixed, pro=False):
+            return {"package": {"ecosystem": "Ubuntu:%s%s:LTS" % ("Pro:" if pro else "", NAMES[system]), "name": source}, "versions": [version(system, n) for n in self.numbers] + ["0.9-1"],
+                    "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}] + ([{"fixed": one}] if one else [])} for one in fixed]}
+        places = [(system, source) for system in UBUNTU for source in SOURCES + ["other"]]
+        for cve, number in {**self.repairs, "CVE-2024-4": None}.items():
+            rows = [affected(system, source, [version(system, 1), version(system, 2)] if number == 2 else [version(system, number)] if number else [None]) for system, source in places]
+            if cve == "CVE-2024-4":
+                rows += [affected(system, source, [version(system, 1) + "+esm1"], True) for system, source in places]
+            yield {"id": "UBUNTU-" + cve, "published": self.iso(1), "modified": self.iso(shift=late), "affected": rows}
+        for name, number, cves in self.notices():
+            rows = [affected(system, source, [version(system, number)]) for system, source in places]
+            if name == "1-1":  # also in the archive of Ubuntu Pro, with another version
+                rows = [affected(*place, ["9+esm"], True) for place in places[:3]] + rows + [affected(*place, ["9+esm"], True) for place in places[3:]]
+            if name == "4-1":
+                rows = [affected(system, source, [version(system, 1) + "+esm1"], True) for system, source in places]
+            yield {"id": "USN-" + name, "published": self.iso(number), "modified": self.iso(shift=late), "affected": [{**row, "database_specific": {"cves_map": {"cves": [{"id": cve} for cve in cves]}}} for row in rows]}
+
+    def notices(self):
+        return [("1-1", 1, ["CVE-2024-1"]), ("4-1", 1, ["CVE-2024-4"])] + ([("2-1", 2, ["CVE-2024-2"])] if 2 in self.numbers else [])
+
+    def usn(self):
+        return bz2.compress(json.dumps({name: {"timestamp": self.days[number].timestamp(), "cves": cves, "releases": {system: {"sources": {source: {
+            "version": version(system, number) + ("+esm1" if name == "4-1" else "")} for source in SOURCES + ["other"]}} for system in UBUNTU}} for name, number, cves in self.notices()}).encode())
+
+    def debian(self):
+        """{CVE: number of the update, None if it is open, 0 if it affects nobody}"""
+        return {**self.repairs, "CVE-2024-5": 0}
+
+    def tracker(self):
+        def one(system, number):
+            now = {system: version(system, 3), system + "-security": version(system, self.numbers[-1])}
+            return {"repositories": now, **({"status": "open"} if number is None else {"status": "resolved", "fixed_version": version(system, number) if number else "0"})}
+        return json.dumps({source: {**{cve: {"releases": {system: one(system, number) for system in DEBIAN}} for cve, number in self.debian().items()},
+                                    "TEMP-1": {"releases": {"bookworm": one("bookworm", None)}}} for source in SOURCES + ["other"]}).encode()
+
+    def oval(self, system):
+        blocks = "".join('<definition id="%d"><reference source="CVE" ref_id="%s"/>\n<criterion comment="all architecture"/>%s</definition>\n' % (n, cve, "".join(
+            '<criterion comment="%s DPKG is earlier than %s"/>' % (source, version(system, number) if number else 0) for source in SOURCES + ["other"])) for n, (cve, number) in enumerate(self.repairs.items()))
+        return bz2.compress(("<oval:timestamp>%s</oval:timestamp>%s</oval_definitions>" % (self.now.isoformat(), blocks)).encode())
+
+    def google(self, late=0):
+        def affected(number):
+            return [{"package": {"ecosystem": "Debian:" + NAMES[system], "name": source}, "ranges": [{"events": [{"introduced": "0"}] + ([{"fixed": version(system, number)}] if number else [])}]}
+                    for system in DEBIAN for source in SOURCES + ["other"]]
+        out = [{"id": "DEBIAN-" + cve, "published": self.iso(shift=-3), "modified": self.iso(shift=late), "affected": affected(number)} for cve, number in self.repairs.items()]
+        return out + [{"id": name, "published": self.iso(number), "modified": self.iso(shift=late), "affected": affected(number)} for name, number in self.advisories("DSA") + self.advisories("DLA")]
+
+    def advisories(self, kind):
+        return [(kind + "-1-1", 1)] + ([(kind + "-2-1", 2)] if 2 in self.numbers else [])
+
+    def salsa(self, kind):
+        rows = ["[%s] %s app and others\n%s" % (self.days[number].strftime("%d %b %Y"), name, "".join("\t[%s] - %s %s\n" % (system, source, version(system, number)) for system in DEBIAN for source in SOURCES))
+                for name, number in reversed(self.advisories(kind))]
+        return "".join(rows + ["[%s] %s-0 old\n" % ("02 Jul 2002" if kind == "DSA" else "02 Jun 2014", kind)]).encode()
+
+    def log(self, system, source):
+        """A changelog, the newest entry first"""
+        days = {0: datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc), **{n: day - datetime.timedelta(days=1) for n, day in self.days.items()}}
+        return "\n".join("%s (%s) x; urgency=medium\n\n  * Change.\n\n -- A <a@b>  %s\n" % (source, version(system, n), (days[n] + datetime.timedelta(seconds=len(source))).strftime("%a, %d %b %Y %H:%M:%S +0000"))
+                         for n in reversed(self.numbers)).encode()
+
+    def packed(self, system, source):
+        out, data = io.BytesIO(), self.log(system, source)
+        with tarfile.open(fileobj=out, mode="w:xz") as archive:
+            member = tarfile.TarInfo("debian/changelog")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+        return out.getvalue()
+
+    def page(self, url):
+        """What a site has at this address, or None"""
+        host, path, query = urllib.parse.urlsplit(url)[1:4]
+        system = next((s for s in NAMES if s in path or s in urllib.parse.unquote(query)), None)
+        if host == "security-metadata.canonical.com":
+            return self.archive("xz", "./", self.ubuntu())
+        if host == "codeload.github.com":
+            return self.archive("gz", "ubuntu-security-notices-main/", self.ubuntu())
+        if host == "osv-vulnerabilities.storage.googleapis.com":
+            late = (TODAY - self.now).days
+            return self.archive("zip", "", self.ubuntu(late) if "Ubuntu" in path else self.google(late))
+        if host == "usn.ubuntu.com":
+            return self.usn()
+        if host == "security-tracker.debian.org":
+            return self.tracker()
+        if host == "www.debian.org":
+            return self.oval(system)
+        if host == "salsa.debian.org":
+            return self.salsa("DSA" if "DSA" in path else "DLA")
+        if path.endswith("/ChangeLog"):
+            return ("Mon, 01 Sep 2025 - Debian %s.9 released\n======\n\n%s (%s) %s; urgency=medium\n\nSat, 10 Jun 2023 - %s\n" % (NAMES[system], "squid", version(system, 1), system, patches.OLDEST[system])).encode()
+        if path.endswith("/Sources.xz"):
+            first = host == "snapshot.debian.org" or system in UBUNTU
+            return lzma.compress("".join("Package: %s\nBinary: x\nVersion: %s\n\n" % (source, version(system, 0 if first else self.numbers[-1] if "security" in path else 3)) for source in SOURCES
+                                         if system in DEBIAN or ("main" in path) == (source != "squid")).encode())
+        if host in ("changelogs.ubuntu.com", "launchpad.net"):
+            source, name = re.search(r"/([^/]+)_([^/]+?)(?:/changelog|\.debian\.tar\.xz)$", path).groups()
+            system = next((s for s in UBUNTU for n in self.numbers[1:] if name == version(s, n)), None)
+            if not system or host == "changelogs.ubuntu.com" and ("/main/" in path) != (source != "squid"):
+                return None
+            return self.log(system, source) if host == "changelogs.ubuntu.com" else self.packed(system, source)
+        if "/pool/" in path:
+            source, name = re.search(r"/([^/]+)_([^/]+)\.debian\.tar\.xz$", path).groups()
+            system = next((s for s in DEBIAN for n in self.numbers if name == version(s, n) and (n > 0 and source != "redis") == ("/updates/" in path)), None)  # redis came with a point release
+            return self.packed(system, source) if system else None
+        if host == "api.launchpad.net":
+            entries = [{"pocket": pocket, "source_package_version": version(system, n), "date_published": self.iso(n or 1, shift)} for n in self.numbers
+                       for pocket, shift in ((("Release", -3000),) if not n else (("Security", 0), ("Security", 2), ("Updates", 1), ("Proposed", -9)))]
+            first = "ws.start" not in query
+            return json.dumps({"entries": entries[:2] if first else entries[2:], "total_size": len(entries), **({"next_collection_link": url + "&ws.start=2"} if first else {})}).encode()
+        if "REL_" in path:
+            major, minor = map(int, re.search(r"REL_(\d+)_(\d+)", path).groups())
+            if minor > 2 or (major >= 17) != ("backend_startup" in path) or (major, minor, host) == (14, 2, "cdn.jsdelivr.net"):
+                return None
+            return ("\n" * (minor // 2) + 'a;\n  ereport(FATAL,\n    (errmsg("unsupported frontend protocol")));\n').encode()
+        raise AssertionError("nobody asks there: " + url)
+
+
+def make(earlier=None, out=(), broken=None, least=None):
+    """(patch data, or Down if it ends without, how often each site was asked, the seconds that it took). "out": sites that do not answer.
+    "broken": {site: what it does to the good page}"""
+    asked, clock = collections.Counter(), [0]
+
+    def fetch(url, seconds):
+        host = urllib.parse.urlsplit(url).hostname
+        asked[host] += 1
+        if host in out:
+            clock[0] += 45
+            raise OSError("no answer")
+        page = WORLD.page(url)
+        page = broken[host](url, page) if host in (broken or {}) else page
+        if page is None:
+            raise urllib.error.HTTPError(url, 404, "x", {}, None)
+        return page
+
+    def sleep(seconds):
+        clock[0] += seconds
+    given = {name: getattr(patches, name) for name in ("fetch", "time", "ENOUGH")}
+    patches.fetch, patches.time = fetch, types.SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0])
+    patches.ENOUGH = least or {"entries": 5, "definitions": 3, "advisories": 1, "list": 2}
+    patches.bad.clear()
+    patches.told.clear()
+    with tempfile.TemporaryDirectory() as folder:
+        paths = [os.path.join(folder, name) for name in ("new.json", "old.json")[:2 if earlier else 1]]
+        if earlier:
+            with open(paths[1], "w") as file:
+                json.dump(earlier, file)
+        before = sys.argv, sys.stdin
+        sys.argv, sys.stdin = ["patches.py", *paths], io.StringIO("".join("- %s -\n" % source for source in SOURCES))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                patches.main()
+            with open(paths[0]) as file:
+                return json.load(file), asked, clock[0]
+        except (patches.Down, ValueError):
+            return patches.Down, asked, clock[0]
+        finally:
+            sys.argv, sys.stdin = before
+            for name, value in given.items():
+                setattr(patches, name, value)
+
+
+def sorted_(data):
+    """Without the order of lists, which means nothing"""
+    return {k: sorted_(v) for k, v in data.items()} if isinstance(data, dict) else sorted(data) if isinstance(data, list) else data
+
+
+WORLD, PAST = World(), World(60)
+CANONICAL = ["security-metadata.canonical.com", "usn.ubuntu.com", "changelogs.ubuntu.com", "launchpad.net", "api.launchpad.net"]
+GOOGLE = "osv-vulnerabilities.storage.googleapis.com"
+
+
+def main():
+    good = make()[0]
+    if good is patches.Down:
+        print("WRONG: no data at all")
+        sys.exit(1)
+
+    def same(**how):
+        found = make(good, **how)[0]
+        return found is not patches.Down and sorted_(found) == sorted_(good)
+
+    def old(*sites, **more):
+        return same(broken=dict.fromkeys(sites, lambda url, page: PAST.page(url)), **more)
+    seconds = {n: int(day.timestamp()) for n, day in WORLD.days.items()}
+    app, day = good["jammy"]["app"], 86400
+    u = [version("jammy", n) for n in range(3)]
+    d = [version("bookworm", n) for n in range(3)]
+    squid, shop = good["bookworm"]["squid"], good["jammy"]["openssh"]
+    sites = {name: ("://" in site and urllib.parse.urlsplit(site).hostname) for name, site in (("usn", patches.USN), ("oval", patches.OVAL), ("tracker", patches.DEBIAN))}
+    checks = {
+        "what Ubuntu repaired": app["fixed"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2]} and app["open"] == ["CVE-2024-3", "CVE-2024-4"],
+        "what only Ubuntu Pro has": app["pro"] == {"CVE-2024-4": u[1] + "+esm1"},
+        "the notices": app["notices"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2], "CVE-2024-4": u[1] + "+esm1"},
+        "no version from before the release": sorted(app["versions"]) == sorted([*u, u[1] + "+esm1"]),
+        "what Debian repaired": good["bookworm"]["app"]["fixed"] == {"CVE-2024-1": d[1], "CVE-2024-2": d[2]} and good["bookworm"]["app"]["open"] == ["CVE-2024-3"] and sorted(good["bookworm"]["app"]["versions"]) == [*d, version("bookworm", 3)],
+        "only the packages that are wanted": all(sorted(good[system]) == sorted(SOURCES) for system in NAMES),
+        "the days of Debian": squid["times"] == {d[0]: patches.OUT["bookworm"], d[1]: int(datetime.datetime(2025, 9, 1, tzinfo=datetime.timezone.utc).timestamp()), d[2]: seconds[2] - seconds[2] % day},
+        "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]} and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
+        "the lines of PostgreSQL": good["postgres lines"] == {str(major): {"2": ["%d.0" % major, "%d.1" % major], "3": ["%d.2" % major]} for major in (14, 15, 16, 17)},
+        "the days of the news": good["about"]["newest"] == WORLD.iso(2)[:10] and good["about"]["debian"] == WORLD.iso(2)[:10] and good["about"]["date"] in (TODAY.isoformat()[:10], datetime.datetime.now(datetime.timezone.utc).isoformat()[:10]),
+        "the same on the next day": same(),
+        "five rows in the workflow": len(ROWS) == 5,
+        **{"without " + row: same(out=row.split()) for row in ROWS},
+        "without two sites of Debian's archive and no earlier file": sorted_(make(out=["deb.debian.org", "security.debian.org"])[0]) == sorted_(good),
+        "without all of Canonical": same(out=CANONICAL),
+        "without all of Canonical and no earlier file": make(out=CANONICAL)[0] is patches.Down,
+        "without the tracker": same(out=[sites["tracker"]]), "without the tracker and Debian's OVAL": same(out=[sites["tracker"], sites["oval"]]),
+        "without all lists of Debian": make(good, out=[sites["tracker"], sites["oval"], GOOGLE])[0] is patches.Down,
+        "without the advisories": same(out=["salsa.debian.org", GOOGLE]), "without the advisories and no earlier file": make(out=["salsa.debian.org", GOOGLE])[0] is patches.Down,
+        "only the notices of Canonical are new": same(broken={CANONICAL[0]: lambda url, page: WORLD.archive("xz", "./", [{**entry, "modified": PAST.iso()} for entry in WORLD.ubuntu()])}),
+        "GitHub comes before Google": make(good, out=[CANONICAL[0]])[1][GOOGLE] == 0, "Debian's OVAL comes before Google": make(good, out=[sites["tracker"]])[1][GOOGLE] == 0,
+        "nobody asks a second site without need": set(make()[1]) == {*CANONICAL, sites["tracker"], "salsa.debian.org", "deb.debian.org", "security.debian.org", "raw.githubusercontent.com", "archive.ubuntu.com", "snapshot.debian.org"} - {"launchpad.net"},
+        "Canonical stands still": old(CANONICAL[0]), "Canonical and GitHub stand still": old(CANONICAL[0], "codeload.github.com"),
+        "all of Ubuntu's sites stand still": make(good, broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], lambda url, page: PAST.page(url)))[0] is patches.Down,
+        "the notices stand still": old(sites["usn"]), "Debian's OVAL stands still": old(sites["oval"], out=[sites["tracker"]]), "the advisories stand still": old("salsa.debian.org"),
+        "all lists of Debian stand still": make(good, out=[sites["tracker"]], broken=dict.fromkeys([sites["oval"], GOOGLE], lambda url, page: PAST.page(url)))[0] is patches.Down,
+        "all advisories stand still": make(broken=dict.fromkeys(["salsa.debian.org", GOOGLE], lambda url, page: PAST.page(url)))[0] is patches.Down,
+        "pages with an excuse": all(same(broken={site: lambda url, page: b"<html>Sorry</html>"}) for site in (*CANONICAL, sites["tracker"], "salsa.debian.org", "deb.debian.org", "security.debian.org", "raw.githubusercontent.com")),
+        "empty objects": all(same(broken={site: lambda url, page: b"{}"}) for site in (*CANONICAL, sites["tracker"], "salsa.debian.org")),
+        "files that broke off": all(same(broken={site: lambda url, page: page and page[:-20]}) for site in (CANONICAL[0], sites["usn"], sites["tracker"], "salsa.debian.org", "deb.debian.org")),
+        "short lists": all(make(good, least={"entries": 5, "definitions": 3, "advisories": 1, "list": 2, kind: 1000}, out=out)[0] is patches.Down
+                           for kind, out in (("entries", []), ("definitions", [sites["tracker"], GOOGLE]), ("list", []))) and make(least={"entries": 5, "definitions": 3, "advisories": 50, "list": 2}, out=["salsa.debian.org"])[0] is patches.Down,
+        "the limits": patches.ENOUGH == {"entries": 30000, "definitions": 10000, "advisories": 500, "list": 1000} and patches.STALE == 30,
+    }
+    for site in ("api.launchpad.net", "changelogs.ubuntu.com", "security.debian.org", "deb.debian.org", "raw.githubusercontent.com"):
+        _, asked, took = make(good, out=[site])
+        checks["%s is silent: asked %d times, %d seconds" % (site, asked[site], took)] = asked[site] <= 3 and took < 300
+    os.environ["WITHOUT"] = "a.example b.example"
+    for url, wanted in (("https://a.example/x", OSError), ("https://b.example", OSError)):
+        try:
+            patches.fetch(url, 1)
+            checks["left out: " + url] = False
+        except OSError as error:
+            checks["left out: " + url] = "left out" in str(error)
+    del os.environ["WITHOUT"]
+    checks.update(served())
+    for name, fine in checks.items():
+        print("ok   " if fine else "WRONG", name)
+    sys.exit(not all(checks.values()))
+
+
+def served():
+    """The real fetch() against a server of our own: a good file, one that breaks off, and one that drips"""
+    import http.server
+    import threading
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "400000")
+            self.end_headers()
+            with contextlib.suppress(OSError):
+                if self.path == "/drip":
+                    for _ in range(60):
+                        self.wfile.write(b"x")
+                        self.wfile.flush()
+                        time.sleep(0.05)
+                else:
+                    self.wfile.write(b"x" * (400000 if self.path == "/good" else 300000))
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    out = {}
+    for path, wanted in (("good", 400000), ("half", "broken off"), ("drip", "too slow")):
+        start = time.monotonic()
+        try:
+            found = len(patches.fetch("http://127.0.0.1:%d/%s" % (server.server_port, path), 1))
+        except OSError as error:
+            found = str(error)
+        out["a real site: " + path] = found == wanted and time.monotonic() - start < 2
+    server.shutdown()
+    return out
+
+
+if __name__ == "__main__":
+    main()

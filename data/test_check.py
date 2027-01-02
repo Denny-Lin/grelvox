@@ -82,6 +82,37 @@ def some_older(data):
             left -= 1
 
 
+def few_everywhere(data):
+    """A dozen packages lose one repair each."""
+    for about in [about for source, about in sorted(data["bookworm"].items()) if len(about["fixed"]) > 2 and source != "linux"][:12]:
+        del about["fixed"][max(about["fixed"])]
+
+
+def before(number, **days):
+    """The state of some days ago: the newest version of some packages and its repairs are gone."""
+    def change(data):
+        data["about"].update(days)
+        for system in check.LEAST:
+            for source in [source for source, about in sorted(data[system].items()) if source != "linux" and len(about.get("past") or ()) > 1][:number]:
+                about = data[system][source]
+                last = check.newest(about["past"])
+                for part in ("past", "versions"):
+                    about[part] = [version for version in about[part] if version != last]
+                for cve in [cve for cve, version in about["fixed"].items() if version == last][:2]:
+                    del about["fixed"][cve]
+    return change
+
+
+def ago(data, key, days):
+    return (datetime.date.fromisoformat(data["about"][key]) - datetime.timedelta(days=days)).isoformat()
+
+
+def affects_nobody(data):
+    """Every hole without a repair is said to be none."""
+    for about in data["bookworm"].values():
+        about["open"] = []
+
+
 def minor(data):
     """PostgreSQL brings new versions, which mostly stand on a line that was there before."""
     for lines in data["postgres lines"].values():
@@ -98,7 +129,8 @@ def day(data):
     data["bookworm"]["samba"]["versions"] = [*data["bookworm"]["samba"]["versions"], "2:4.17.12+dfsg-0+deb12u9"]
 
 
-GOOD = {"nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor}
+GOOD = {"one version withdrawn": before(1), "another site that is a day behind": lambda data: data["about"].update({key: ago(data, key, 1) for key in ("newest", "debian")}),
+        "nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor}
 BROKEN = {
     "the newest repairs of every package gone": each("fixed", newest), "five repairs of every package 0:0": each("fixed", few_zero),
     "packages with one repair lose it": each("fixed", lambda fixed: {} if len(fixed) == 1 else fixed),
@@ -112,6 +144,10 @@ BROKEN = {
     "no lines of PostgreSQL": lambda data: data.pop("postgres lines"), "less lines of PostgreSQL": lambda data: data["postgres lines"].update({"14": {}}),
     "an invented line of PostgreSQL": lambda data: data["postgres lines"].update({"17": {"1": [0], "2": [1], "3": [2], "4": [3]}}),
     "repairs of apache2 in an old version": older_repair, "a few repairs in old versions": some_older, "nothing new from Ubuntu": lambda data: data["about"].update(newest="2026-06-01"),
+    "nothing new from Debian": lambda data: data["about"].update(debian="2026-06-01"), "Ubuntu of a week ago": lambda data: data["about"].update(newest=ago(data, "newest", 7)),
+    "Debian of a week ago": lambda data: data["about"].update(debian=ago(data, "debian", 7)), "the state of some days ago": before(5),
+    "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
+    "one repair less in many packages": few_everywhere, "no hole without a repair": affects_nobody, "one repair with the version 0": lambda data: data["bookworm"]["samba"]["fixed"].update({"CVE-1999-2": "0"}),
     "no date": lambda data: data.pop("about"), "an old date": lambda data: data["about"].update(date="2026-01-01"), "nothing": lambda data: data.clear(),
 }
 
@@ -129,6 +165,8 @@ def main():
         print("ok   " if right else "WRONG", name, "-", found[0] if found else "no fault")
     first = {**{"no " + part: (empty(part), "no %s at all" % part) for part in check.NEEDED}, "no lines of PostgreSQL": (lambda data: data.pop("postgres lines"), "no lines"),
              "another repair of openssh": (lambda data: data["noble"]["openssh"]["fixed"].update({"CVE-2024-6387": "1:1"}), "is not repaired by"),
+             "an old entry from Ubuntu": (lambda data: data["about"].update(newest=ago(data, "newest", 40)), "last entry from Ubuntu"),
+             "an old entry from Debian": (lambda data: data["about"].update(debian=ago(data, "debian", 40)), "last entry from Debian"),
              "a day that will come": (lambda data: data["about"].update(date="2099-01-01"), "not of today")}
     for name, (change, words) in first.items():  # here nothing can be compared
         data = copy.deepcopy(good)

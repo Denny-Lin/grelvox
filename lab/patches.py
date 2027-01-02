@@ -7,12 +7,13 @@ site of Ubuntu or Debian that has it. If that site fails, others follow: first o
 days on which a package came can also be taken from the earlier file. WITHOUT="host host" leaves sites out, for a test.
 Output:
 {codename: {source: {"fixed": {CVE: version}, "notices": {CVE: version}, "open": [CVE without a fix],
-                     "none": [CVE that does not affect it], "versions": [versions that the data names],
+                     "versions": [versions that the data names],
                      "past": [versions that this release had], "dates": {date: version}, "built": {build id: version},
                      "made": {version: when it was made}, "times": {version: when people could get it},
                      "secure": {version: when it came as a security update, None if never; others count from "times"},
                      "pro": {CVE: version that only Ubuntu Pro gets}}},
- "about": {"date": the day of the download, "newest": the day of the last entry from Ubuntu, "from": whose data it is}}
+ "about": {"date": the day of the download, "newest" and "debian": the days of the last news from Ubuntu and from Debian,
+           "from": whose data it is}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
@@ -65,17 +66,27 @@ ADVISORIES = "https://salsa.debian.org/security-tracker-team/security-tracker/-/
 LAUNCHPAD = "https://api.launchpad.net/1.0/ubuntu"
 POSTGRES = ["https://raw.githubusercontent.com/postgres/postgres/%s", "https://cdn.jsdelivr.net/gh/postgres/postgres@%s"]
 STALE = 30  # days. A list without news for longer stands still. Around New Year up to 20 are usual
-dead, told = set(), set()  # sites that did not answer, and lines that were printed
+ENOUGH = {"entries": 30000, "definitions": 10000, "advisories": 500, "list": 1000}  # shorter ones are broken off
+bad, told = collections.Counter(), set()  # for how many files in a row a site gave nothing, and lines that were printed
 
 
 class Down(SystemExit):
     """No site gave the file."""
 
 
-def fetch(url):
+def fetch(url, seconds):
+    """What is at this address, if all of it comes in this time"""
     if urllib.parse.urlsplit(url).hostname in os.environ.get("WITHOUT", "").split():
         raise OSError("left out for a test")
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "lab"}), timeout=120)
+    parts, end = [], time.monotonic() + seconds
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "lab"}), timeout=45) as page:
+        while part := page.read1(1 << 20):
+            parts.append(part)
+            if time.monotonic() > end:
+                raise OSError("too slow")
+        if page.length:
+            raise OSError("broken off")
+    return b"".join(parts)
 
 
 def instead(what, problem):
@@ -87,7 +98,7 @@ def instead(what, problem):
 
 
 def empty():
-    return {"fixed": {}, "notices": {}, "pro": {}, "open": [], "none": [], "versions": set()}
+    return {"fixed": {}, "notices": {}, "pro": {}, "open": [], "versions": set()}
 
 
 # Sources whose files a web server shows by default. Files that the build made carry the date of the
@@ -107,19 +118,23 @@ TIMED = ["squid", "exim4", "memcached", "dnsmasq", "samba", "dovecot", "postfix"
          "net-snmp", "ngircd", "ntpsec", "nut", "privoxy", "prometheus", "pure-ftpd", "spamassassin", "tinyproxy", "vsftpd"]
 
 
-def load(places, check=bytes, needed=False):
+def load(places, check=bytes, needed=False, seconds=60):
     """What "check" makes of the file from the first place that has a good one, or None if there is none. A place is an
     address, or (address, its own check). Anything that fails must not look like missing data, nor half a file or a page
-    with an excuse: there "check" gives a ValueError. If the first place says that there is no such file, there is none;
-    the others can just lack it. "needed": each place must have the file."""
+    with an excuse: there "check" gives a ValueError. If the first place says that there is no such file, there is none.
+    If another one says so, the rest are asked as well, because it can just lack it. "needed": each place must have the file. "seconds": how long one may take."""
     places = [place if isinstance(place, tuple) else (place, check) for place in ([places] if isinstance(places, str) else places)]
     problems, lacking = [], 0
-    for url, its in sorted(places, key=lambda place: urllib.parse.urlsplit(place[0]).hostname in dead):
+    for url, its in sorted(places, key=lambda place: bad[urllib.parse.urlsplit(place[0]).hostname] > 0):
         host = urllib.parse.urlsplit(url).hostname
-        for wait in (None,) if host in dead else (5, 20, None) if len(places) > 1 else (5, 20, 60, None):
+        if bad[host] >= 3:  # or a day would not be enough for all the files
+            problems.append("%s: gave nothing for three files" % url)
+            continue
+        for wait in (None,) if bad[host] else (5, 20, None) if len(places) > 1 else (5, 20, 60, None):
+            start = time.monotonic()
             try:
-                found = its(fetch(url).read())
-                dead.discard(host)
+                found = its(fetch(url, seconds))
+                bad[host] = 0
                 if problems:
                     instead(host, problems[0])
                 return found
@@ -132,12 +147,15 @@ def load(places, check=bytes, needed=False):
                     break
             except (OSError, ValueError, http.client.HTTPException) as error:
                 problem = error
-            if wait:
-                time.sleep(wait)
+            except (KeyError, TypeError, IndexError, AttributeError) as error:
+                problem = ValueError("another form than usual: %r" % error)
+            if wait is None or time.monotonic() - start > 30:
+                break
+            time.sleep(wait)
         problems.append("%s: %s" % (url, problem))
-        if not isinstance(problem, ValueError) and getattr(problem, "code", 0) != 404:
-            dead.add(host)  # asked last and only once from now on, or a day would not be enough for all the files
-    if lacking and lacking == len(places) - 1:
+        if getattr(problem, "code", 0) != 404:
+            bad[host] += 1  # asked last and only once from now on
+    if lacking:
         return None
     raise Down("; ".join(problems))
 
@@ -160,16 +178,18 @@ def packed(data):
     return data
 
 
-def many(found, least=1000):
+def many(found, kind="list"):
     """The data of a whole distribution names thousands, so a short list is an excuse."""
-    if len(found) < least:
+    if len(found) < ENOUGH[kind]:
         raise ValueError("only %d entries" % len(found))
     return found
 
 
-def fresh(day_):
-    """A list that stands still is as bad as none. "day_" is "2027-01-02..."."""
-    if day_[:10] < (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=STALE)).isoformat()[:10]:
+def fresh(day_, days=None):
+    """A list that stands still is as bad as none. "day_" is "2027-01-02..." or a number."""
+    if not isinstance(day_, str):
+        day_ = datetime.datetime.fromtimestamp(day_, datetime.timezone.utc).isoformat()
+    if day_[:10] < (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days or STALE)).isoformat()[:10]:
         raise ValueError("nothing new since %s" % day_)
     return day_[:10]
 
@@ -177,8 +197,8 @@ def fresh(day_):
 def entries(data, *names):
     """All entries in the format OSV from an archive, whose names begin like this"""
     def wanted(path):
-        name = path.rsplit("/", 1)[-1]
-        return name.startswith(names) and name.endswith(".json")
+        *folders, name = path.split("/")
+        return name.startswith(names) and name.endswith(".json") and "vex" not in folders  # those are in another format
     try:
         if data[:2] == b"PK":
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -200,7 +220,7 @@ def fixes(affected):
 def ubuntu(data, wanted):
     """What Ubuntu says about these packages: cves [(CVE, system, source, its versions, the repair or None, whether only Ubuntu
     Pro has it)], notices like in the list of notices, and the day of the newest entry"""
-    out, newest, seen = types.SimpleNamespace(cves=[], notices={}), "", 0
+    out, newest, last, seen = types.SimpleNamespace(cves=[], notices={}), "", "", 0
     for entry in entries(data, "UBUNTU-CVE-", "USN-"):
         seen += 1
         notice = {"timestamp": 0, "cves": set(), "releases": {}}
@@ -217,31 +237,40 @@ def ubuntu(data, wanted):
                 notice["cves"].update(c["id"] for c in one.get("database_specific", {}).get("cves_map", {}).get("cves", []))
         if entry["id"].startswith("UBUNTU-CVE-"):
             newest = max(newest, entry.get("modified", ""))
-        elif notice["releases"]:
+            continue
+        last = max(last, entry["published"])
+        if notice["releases"]:
             notice["timestamp"] = datetime.datetime.fromisoformat(entry["published"].replace("Z", "+00:00")).timestamp()
             out.notices[entry["id"][4:]] = notice
-    if seen < 30000:
-        raise ValueError("only %d entries" % seen)
+    many(range(seen), "entries")
+    fresh(last)  # Google changes "modified" also when it only reads the same entry again
     out.newest = fresh(newest)
     return out
 
 
-def tracker(system, source, cve, version):
+def usn(data):
+    """The list of notices, if it is not an old one"""
+    found = many(json.loads(bz2.decompress(data)))
+    fresh(max(notice["timestamp"] for notice in found.values()))
+    return found
+
+
+def tracker(system, version):
     """One entry as Debian's tracker writes it"""
     return {"releases": {system: {"status": "resolved", "fixed_version": version} if version else {"status": "open"}}}
 
 
 def oval(data, system, out):
-    """Adds what Debian's OVAL file says: {source: {CVE: entry like in the tracker}}. It names no open CVE."""
+    """Adds what Debian's OVAL file says: {source: {CVE: entry like in the tracker}}. An open CVE has the version 0."""
     try:
         words = bz2.decompress(data).decode("utf-8", "replace")
     except (OSError, EOFError, ValueError) as error:
         raise ValueError("broken off, or another page: %s" % error)
-    fresh(re.search(r"<oval:timestamp>([^<]+)", whole(words, "</oval_definitions>"))[1])
-    for block in many(words.split("<definition ")[1:], 10000):
+    fresh(re.search(r"<oval:timestamp>([^<]+)", whole(words, "</oval_definitions>"))[1], 3)  # when the file was made
+    for block in many(words.split("<definition ")[1:], "definitions"):
         cve = re.search(r'ref_id="(CVE-[\d-]+)"', block)
         for source, version in re.findall(r'comment="(\S+) DPKG is earlier than ([^"]+)"', block) if cve else ():
-            out[source].setdefault(cve[1], {"releases": {}})["releases"].update(tracker(system, source, cve[1], version)["releases"])
+            out[source].setdefault(cve[1], {"releases": {}})["releases"].update(tracker(system, None if version == "0" else version)["releases"])
     return out
 
 
@@ -249,11 +278,11 @@ def google(data):
     """The same from Google's collection"""
     out, newest = collections.defaultdict(dict), ""
     for entry in entries(data, "DEBIAN-CVE-"):
-        newest = max(newest, entry["modified"])
+        newest = max(newest, entry["published"])
         for one in entry.get("affected", []):
             system = {"Debian:12": "bookworm", "Debian:13": "trixie"}.get(one["package"]["ecosystem"])
             if system:
-                found = tracker(system, one["package"]["name"], entry["id"][7:], (fixes(one) or [None])[-1])
+                found = tracker(system, (fixes(one) or [None])[-1])
                 out[one["package"]["name"]].setdefault(entry["id"][7:], {"releases": {}})["releases"].update(found["releases"])
     fresh(newest)
     return many(out)
@@ -265,26 +294,26 @@ def google_advisories(data, kind):
     return "\n".join("[%s] %s\n%s" % (datetime.datetime.fromisoformat(entry["published"][:10]).strftime("%d %b %Y"), entry["id"],
                                      "".join("\t[%s] - %s %s\n" % (names[one["package"]["ecosystem"]], one["package"]["name"], version)
                                              for one in entry.get("affected", []) if one["package"]["ecosystem"] in names for version in fixes(one)[-1:]))
-                     for entry in many(list(entries(data, kind + "-")), 500))
+                     for entry in many(list(entries(data, kind + "-")), "advisories"))
 
 
 def debian():
     """{source: {CVE: entry of the tracker}}"""
     try:
-        return load(DEBIAN, lambda data: many(json.loads(data)), needed=True)
+        return load(DEBIAN, lambda data: many(json.loads(data)), needed=True, seconds=600)
     except Down as problem:
         instead("www.debian.org", problem)
     try:
         out = collections.defaultdict(dict)
         for system in ("bookworm", "trixie"):
-            load(OVAL % system, lambda data, system=system: oval(data, system, out), needed=True)
+            load(OVAL % system, lambda data, system=system: oval(data, system, out), needed=True, seconds=600)
     except Down as problem:
         instead("Google's collection", problem)
-        out = load(GOOGLE, google, needed=True)
+        out = load(GOOGLE, google, needed=True, seconds=600)
     # The tracker also says which versions the archive has now.
     for system in ("bookworm", "trixie"):
         for sites, where in ((DEBIAN_SITES, system), (SECURITY_SITES, system + "-security")):
-            for source, version in packages(load(["%s/dists/%s/main/source/Sources.xz" % (site, where) for site in sites], packed, needed=True)):
+            for source, version in packages(load(["%s/dists/%s/main/source/Sources.xz" % (site, where) for site in sites], packed, needed=True, seconds=600)):
                 for entry in out.get(source, {}).values():
                     if system in entry["releases"]:
                         entry["releases"][system].setdefault("repositories", {})[where] = version
@@ -337,22 +366,39 @@ def day(words):
     return int(datetime.datetime.strptime(words, "%d %b %Y").replace(tzinfo=datetime.timezone.utc).timestamp())
 
 
+def advisories(words, oldest=""):
+    """The same list of security updates, if it has the oldest one and a new one"""
+    fresh(max(map(day, re.findall(r"^\[(\d\d \w{3} \d{4})\]", whole(words, oldest), re.M))))
+    return words
+
+
 def debian_days(system):
-    """{source: {version: {"Security" or "Point": when it came}}}. A package can be made months before a point release."""
-    out, now = collections.defaultdict(dict), None
+    """{source: {version: {"Security" or "Point": when it came}}}, and the day of the last security update of Debian. A
+    package can be made months before a point release."""
+    out, now, last = collections.defaultdict(dict), None, 0
     lists = [("Point", ["%s/dists/%s/ChangeLog" % (site, system) for site in DEBIAN_SITES], OLDEST[system]),
-             *(("Security", [ADVISORIES % kind, (GOOGLE, lambda data, kind=kind: google_advisories(data, kind))], oldest) for kind, oldest in (("DSA", "[02 Jul 2002]"), ("DLA", "[02 Jun 2014]")))]
+             *(("Security", [(ADVISORIES % kind, lambda data, oldest=oldest: advisories(data.decode("utf-8", "replace"), oldest)),
+                             (GOOGLE, lambda data, kind=kind: advisories(google_advisories(data, kind)))], oldest) for kind, oldest in (("DSA", "[02 Jul 2002]"), ("DLA", "[02 Jun 2014]")))]
     for part, places, oldest in lists:
-        for line in load(places, lambda data, oldest=oldest: whole(data.decode("utf-8", "replace"), oldest), needed=True).split("\n"):
+        for line in load(places, lambda data, oldest=oldest: whole(data.decode("utf-8", "replace"), oldest), needed=True, seconds=600).split("\n"):
             date = re.match(r"\w{3}, (\d\d \w{3} \d{4}) - Debian [\d.]+ released|\[(\d\d \w{3} \d{4})\]", line)
             found = re.match(r"(\S+) \((\S+)\) \S[^;]*; urgency|\s+\[%s\] - (\S+) (\d\S*)" % system, line)
             if date:
                 now = day(date.group(1) or date.group(2))
+                last = max(last, now)
             elif found and now:
                 source, version = found.group(1) or found.group(3), found.group(2) or found.group(4)
                 parts = out[source].setdefault(version, {})
                 parts[part] = min(now, parts.get(part, now))
-    return out
+    return out, fresh(last)
+
+
+def launchpad(data):
+    """A page of Launchpad, if it is one"""
+    page = json.loads(data)
+    if not isinstance(page["entries"], list) or not isinstance(page["total_size"], int):
+        raise ValueError("another page")
+    return page
 
 
 def ubuntu_days(system, source):
@@ -360,7 +406,7 @@ def ubuntu_days(system, source):
     out, seen = {}, 0
     url = LAUNCHPAD + "/+archive/primary?" + urllib.parse.urlencode({"ws.op": "getPublishedSources", "source_name": source, "exact_match": "true", "distro_series": LAUNCHPAD + "/" + system, "ws.size": 200})
     while url:
-        page = load(url, json.loads)
+        page = load(url, launchpad, needed=True)
         for one in page["entries"]:
             if one["pocket"] in ("Release", "Security", "Updates") and one["date_published"]:
                 came = int(datetime.datetime.fromisoformat(one["date_published"]).timestamp())
@@ -424,7 +470,7 @@ def released(system, wanted):
         known = {}
         for place in RELEASED[system]:
             urls = [place] if "://" in place else ["%s/dists/%s/source/Sources.xz" % (site, place) for site in UBUNTU_SITES]
-            known.update(packages(load(urls, packed, needed=True)))
+            known.update(packages(load(urls, packed, needed=True, seconds=600)))
     out = {source: known[source] for source in wanted if known.get(source)}
     print(system, "had", len(out), "of the wanted packages at its release")
     return out
@@ -453,7 +499,7 @@ def main():
     wanted = {line.split()[-2] for line in sys.stdin if len(line.split()) == 3}
     out = {c: collections.defaultdict(empty) for c in ("jammy", "noble", "bookworm", "trixie")}
     earlier = json.load((gzip.open if sys.argv[2].endswith(".gz") else open)(sys.argv[2])) if sys.argv[2:] else {}
-    found = load(OSV, lambda data: ubuntu(data, wanted), needed=True)
+    found = load(OSV, lambda data: ubuntu(data, wanted), needed=True, seconds=600)
     for cve, system, source, versions, fix, pro in found.cves:
         if pro:
             if fix:
@@ -468,11 +514,11 @@ def main():
     newest = found.newest
     print("Ubuntu CVE data, newest entry", newest)
     try:
-        notices = load(USN, lambda data: many(json.loads(bz2.decompress(data))), needed=True)
+        notices = load(USN, usn, needed=True, seconds=600)
     except Down as problem:
         instead("the notices in the CVE data", problem)
         notices = many(found.notices)
-    last = datetime.datetime.fromtimestamp(max(n["timestamp"] for n in notices.values()), datetime.timezone.utc).strftime("%Y-%m-%d")
+    last = fresh(max(n["timestamp"] for n in notices.values()))
     print("Ubuntu notices", len(notices), "newest", last)
     for notice in sorted(notices.values(), key=lambda n: n["timestamp"], reverse=True):  # the oldest fix wins
         for system in ("jammy", "noble"):
@@ -494,31 +540,37 @@ def main():
                 mine["versions"].update(at.get("repositories", {}).values())
                 fix = at.get("fixed_version")
                 if at["status"] == "resolved" and fix == "0":
-                    mine["none"].append(cve)
-                elif at["status"] == "resolved" and fix:
+                    continue  # it does not affect this release
+                if at["status"] == "resolved" and fix:
                     mine["fixed"][cve] = fix
                     mine["versions"].add(fix)
                 else:
                     mine["open"].append(cve)
     first = {system: released(system, wanted) for system in RELEASED}
+    debian_last = ""
     for system, sources in out.items():
         days = None
         if system in ("bookworm", "trixie"):
             try:
-                days = debian_days(system)
+                days, debian_last = debian_days(system)
             except Down as problem:
                 if system not in earlier:
                     raise
-                days = problem
+                days, debian_last = problem, earlier["about"].get("debian", "")
         for source, version in first[system].items():  # the data of Ubuntu also names versions from before the release
             if source in sources:
                 sources[source]["versions"] = {v for v in sources[source]["versions"] if not older(v, version)} | {version}
         for source in DATED + SHOWN + BUILT + TIMED:
             if source in sources and sources[source]["versions"]:
-                found = dates(system, source, sources[source]["versions"])
                 before = earlier.get(system, {}).get(source, {})
+                try:
+                    found, problem = dates(system, source, sources[source]["versions"]), "no site has the one of %s %s" % (system, source)
+                except Down as down:
+                    if not before.get("made"):
+                        raise
+                    found, problem = {}, down
                 if not found and before.get("made"):
-                    instead("the earlier file for changelogs", "no site has the one of %s %s" % (system, source))
+                    instead("the earlier file for changelogs", problem)
                     found = {date: version for version, date in before["made"].items()}
                 # A changelog also names versions of older and of test releases. Those were never in this one.
                 mine = sources[source]["versions"]
@@ -543,7 +595,7 @@ def main():
                 instead("the earlier file for PostgreSQL", "no site has " + " ".join(lost))
                 mine[int(line)] = sorted({*mine.get(int(line), []), *lost}, key=lambda v: int(v.split(".")[1]))
     print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
-    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "newest": min(newest, last),
+    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "newest": min(newest, last), "debian": debian_last,
                     "from": "data of Canonical Ltd. (Ubuntu, CC BY-SA 4.0) and of the Debian security team, see data/NOTES.md in github.com/Denny-Lin/grelvox"}
     with open(sys.argv[1], "w") as file:
         json.dump(out, file, default=sorted)
