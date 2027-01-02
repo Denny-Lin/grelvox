@@ -437,6 +437,7 @@ def times(patches):
         "a changelog or a page with an excuse": [fetched(*[page] * 4, check=data.changelog) for page in (b"a (1) b\n\n -- c  d\n", b"<html>\n")] == ["a (1) b\n\n -- c  d\n", data.Down],
         "another site if the first one fails": [(fetched(*pages, b"{}", places=["https://a/1", "https://b/1"], needed=needed), asked[-1]) for pages, needed in (([0] * 3, False), ([503] * 3, False), ([b"<html>"] * 3, False), ([404] * 3, True))] == [({}, "https://b/1")] * 4,
         "a file that is not there is not looked for elsewhere": fetched(404, places=["https://a/1", "https://b/1"]) is None and asked == ["https://a/1"],
+        "a file that a second site lacks": [fetched(*[0] * 3, *pages, places=["https://a/1", "https://b/1", "https://c/1"]) for pages in ((404, b"{}"), (404, 404))] == [{}, None],
         "a site that gave nothing comes last": fetched(b"{}", places=["https://a/1", "https://b/1"], dead={"a"}) == {} and asked == ["https://b/1"] and fetched(0, places="https://a/1", dead={"a"}) == data.Down and len(asked) == 1,
         "no site has it": fetched(*[0] * 6, places=["https://a/1", "https://b/1"]) == data.Down,
         "a list that stands still": [stubbed("STALE", 14, lambda: data.fresh((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=n)).isoformat())) == ValueError for n in (1, 20)] == [False, True],

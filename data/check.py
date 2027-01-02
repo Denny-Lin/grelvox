@@ -65,7 +65,7 @@ def faults(new, old, today):
         for part in NEEDED:
             if not any(about.get(part) for about in now.values()):
                 yield "%s: no %s at all" % (system, part)
-        yield from ("%s %s: is gone" % (system, source) for source in before if source not in now)
+        yield from ("%s %s: is gone" % (system, source) for source in before if source not in now and (before[source]["fixed"] or before[source].get("past")))
         for part in PARTS:
             all_lost = all_other = all_back = 0
             for source in before.keys() & now.keys():

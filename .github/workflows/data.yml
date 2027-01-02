@@ -94,7 +94,7 @@ jobs:
           - security-metadata.canonical.com usn.ubuntu.com security-tracker.debian.org salsa.debian.org
           - security-metadata.canonical.com usn.ubuntu.com codeload.github.com security-tracker.debian.org www.debian.org
           - api.launchpad.net changelogs.ubuntu.com deb.debian.org security.debian.org raw.githubusercontent.com
-          - api.launchpad.net salsa.debian.org osv-vulnerabilities.storage.googleapis.com ftp.debian.org gitlab.com
+          - api.launchpad.net salsa.debian.org osv-vulnerabilities.storage.googleapis.com ftp.debian.org cdn.jsdelivr.net
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     continue-on-error: true
