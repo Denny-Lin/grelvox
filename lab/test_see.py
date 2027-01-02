@@ -270,7 +270,7 @@ def marks(patches):
         "before and after the fix for it": "5.9-0ubuntu0.22.04.2" in set(master(b"?subject=CacheErrorInfo")["only"]) - set(master(b"")["only"]),
         "Mosquitto that waits only helps the guess": is_(broker(False), {"mark": False, "weak": True, "likely": 0}), "Mosquitto without that sign": is_(broker(None), {"mark": False, "weak": False}),
         "BIND before": bind("labels", 0, 0) and bind("chain", 0, 0) and bind("class", 5), "BIND after": bind("labels", 0, 1) and bind("chain", 0, 1) and bind("class", 1), "BIND with a broken control": not bind("chain", 1, 1) and not bind("labels", 1, 0),
-        "Dovecot of Ubuntu": is_(mail(b"Dovecot (Ubuntu)"), {"mark": True}), "Dovecot from elsewhere": is_(mail(b"Dovecot"), {"mark": False, "likely": 0}),
+        "Dovecot of Ubuntu": is_(mail(b"Dovecot (Ubuntu)"), {"mark": True}), "Dovecot with a second name": is_(mail(b"Dovecot (mail) Dovecot (Ubuntu)"), {"mark": True}), "Dovecot from elsewhere": is_(mail(b"Dovecot"), {"mark": False, "likely": 0}),
         "Tomcat before": is_(tomcat("chunked", status(b"404"), status(b"404")), {"mark": True, "open": 0}) and tomcat("chunked", status(b"404"), status(b"404"))["likely"] > 0,
         "Tomcat after": is_(tomcat("chunked", status(b"404"), status(b"400")), {"mark": True}), "Tomcat behind another server": tomcat("chunked", status(b"404"), web(b"400", b"nginx")) is None,
         "Tomcat and a short question": tomcat("short", page % b"404", page % b"404")["likely"] > tomcat("short", page % b"404", page % b"400")["likely"], "Tomcat with a broken control": is_(tomcat("short", page % b"400", page % b"400"), {"mark": False}),

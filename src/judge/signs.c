@@ -175,8 +175,9 @@ static bool names_family(const struct state *s, int port, const char *pattern)
 
 		if (s->seen[i].answer->port != port)
 			continue;
-		if (find(pattern, text, 0, &match) && same_words(group(s->pool, text, &match, 1), family))
-			return true;
+		for (size_t at = 0; find(pattern, text, at, &match); at = match.to[0])
+			if (same_words(group(s->pool, text, &match, 1), family))
+				return true;
 	}
 	return false;
 }
