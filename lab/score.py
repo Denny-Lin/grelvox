@@ -32,7 +32,7 @@ PORTS = {
     5301: ("DNS", {"": "unbound"}), 853: ("DNS", {"": "unbound"}), 5302: ("DNS", {"": "pdns"}), 80: ("HTTP", {"": "apache2 php*", "r": "lighttpd"}), 8080: ("HTTP", {"": "nginx", "r": "tomcat*"}),
     88: ("Kerberos", {"": "krb5"}), 143: ("IMAP and POP3", {"": "dovecot"}), 111: ("RPC", {"": "rpcbind"}), 119: ("NNTP", {"": "inn2"}),
     389: ("LDAP", {"": "openldap"}), 445: ("SMB", {"": "samba"}), 631: ("IPP", {"": "cups"}), 783: ("spamd", {"": "spamassassin"}), 873: ("rsync", {"": "rsync"}),
-    1883: ("MQTT", {"": "mosquitto"}), 2181: ("ZooKeeper", {"": "zookeeper"}), 2379: ("etcd", {"": "etcd"}), 3050: ("Firebird", {"": "firebird3.0"}),
+    1883: ("MQTT", {"": "mosquitto"}), 2181: ("ZooKeeper", {"": "zookeeper"}), 2379: ("etcd", {"": "etcd"}), 3050: ("Firebird", {"": "firebird*"}),
     3128: ("Proxy", {"": "squid"}), 3260: ("iSCSI", {"": "tgt"}), 3306: ("MySQL", {"": "mysql-* mariadb mariadb-*"}), 3389: ("RDP", {"": "xrdp"}),
     3493: ("NUT", {"": "nut"}), 3551: ("apcupsd", {"": "apcupsd"}), 3632: ("distcc", {"": "distcc"}), 3690: ("SVN", {"": "subversion"}), 4222: ("NATS", {"": "nats-server"}),
     4730: ("Gearman", {"": "gearmand"}), 4949: ("Munin", {"": "munin"}), 5000: ("Registry", {"": "docker-registry"}), 5070: ("SIP", {"": "kamailio"}), 5060: ("SIP", {"": "asterisk"}),

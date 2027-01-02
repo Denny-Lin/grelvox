@@ -4,7 +4,10 @@
 set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq -y install openssl dns-root-data > /dev/null  # Unbound does not start without the second
-for p in openssh-server exim4-daemon-light lighttpd tomcat11 tomcat10 tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
+# Two Tomcats would want the same port, so each computer has one: where there is a Tomcat 11, those of these days have it.
+tomcat=tomcat10
+case ${2:-} in now | 20260716) ! apt-cache show tomcat11 > /dev/null 2>&1 || tomcat=tomcat11 ;; esac
+for p in openssh-server exim4-daemon-light lighttpd $tomcat tomcat9 rabbitmq-server zookeeperd nats-server etcd-server \
     influxdb asterisk kamailio prosody ngircd tigervnc-standalone-server inetutils-telnetd openbsd-inetd krb5-kdc krb5-admin-server \
     freeradius nagios-nrpe-server munin-node git subversion distcc minidlna unbound pdns-server pdns-backend-bind \
     dnsmasq beanstalkd gearman-job-server tgt docker-registry cockpit-ws varnish tinyproxy privoxy firebird3.0-server firebird4.0-server \

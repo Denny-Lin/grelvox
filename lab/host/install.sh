@@ -51,7 +51,7 @@ printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\n' > /etc/apt
 apt-get -qq update
 apt-get -qq -y dist-upgrade > /dev/null
 apt-get -qq -y install --no-install-recommends systemd systemd-sysv dbus iproute2 rsyslog > /dev/null
-if [ "$role" = rest ]; then bash /lab/rest.sh "$quiet"; ready; exit; fi
+if [ "$role" = rest ]; then bash /lab/rest.sh "$quiet" "$state"; ready; exit; fi
 if [ "$role" = more ]; then
     apt-get -qq -y install --no-install-recommends openssh-server postfix dovecot-imapd dovecot-pop3d samba cups postgresql redis-server \
         memcached snmpd slapd rsync squid haproxy proftpd-core mosquitto xrdp > /dev/null

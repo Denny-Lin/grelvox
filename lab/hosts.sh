@@ -251,8 +251,10 @@ d11m-x1     debian:bullseye-20230904 20250801 no  other-more
 mkdir -p ../work/truth
 docker network inspect lab > /dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 lab > /dev/null
 build() {
+    local role=${5##*-}  # second-more: the group "second" with the services "more"
+    case $role in more | rest | maria) ;; *) role=web ;; esac
     for _ in 1 2 3; do
-        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$(sed -E "s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|ninth|edge|other)$/web/; s/^(exam|second|third|fourth|fifth|sixth|seventh|eighth|ninth|edge|other)-//" <<< "$5")" host > "../work/build-$1.log" 2>&1 && return
+        docker build --progress plain -t "lab-$1" --build-arg "BASE=$2" --build-arg "STATE=$3" --build-arg "QUIET=$4" --build-arg "ROLE=$role" host > "../work/build-$1.log" 2>&1 && return
         sleep 10
     done
     echo "$1" >> ../work/not-built; echo "NOT BUILT: $1"; tail -15 "../work/build-$1.log"
