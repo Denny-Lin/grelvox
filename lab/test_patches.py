@@ -47,8 +47,8 @@ class World:
         self.repairs = {"CVE-2024-1": 1, "CVE-2024-2": 2 if 2 in self.numbers else None, "CVE-2024-3": None}
 
     cvss = {score: {"type": "CVSS_V3", "score": "CVSS:3.1/" + vector} for score, vector in ((8.1, "AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"), (6.1, "AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"))}
-    severity = {"CVE-2024-1": [{**cvss[6.1], "source": "CNA"}, {**cvss[8.1], "source": "NVD"}, {"type": "Ubuntu", "score": "high", "source": "SELF"}], "CVE-2024-2": [{"type": "CVSS_V4", "score": "CVSS:4.0/AV:N"}, cvss[6.1]],
-                "CVE-2024-3": [{"type": "Ubuntu", "score": "low"}], "CVE-2024-4": [{"type": "Ubuntu", "score": "untriaged"}], "CVE-2024-6": []}
+    severity = {"CVE-2024-1": [{**cvss[6.1], "source": "CNA"}, {**cvss[8.1], "source": "NVD"}, {"type": "Ubuntu", "score": "high", "source": "SELF"}], "CVE-2024-2": [{"source": "NVD"}, {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L", "source": "NVD"}, {"type": "CVSS_V4", "score": "CVSS:4.0/AV:N"}, cvss[6.1]],
+                "CVE-2024-3": [{"score": "CVSS:3.1/AV:N"}, {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N"}, {"type": "CVSS_V3"}, {"type": "Ubuntu", "score": "low"}], "CVE-2024-4": [{"type": "Ubuntu", "score": "untriaged"}], "CVE-2024-6": []}
 
     def iso(self, number=None, shift=0):
         return ((self.days[number] if number else self.now) + datetime.timedelta(days=shift)).strftime("%Y-%m-%dT%H:%M:%SZ")

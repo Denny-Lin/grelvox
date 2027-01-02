@@ -246,11 +246,16 @@ def score(vector):
 
 
 def severity(entry):
-    """[the word of Ubuntu or None, the score of CVSS 3 or None]. That of NVD comes first, as everybody knows it."""
-    given = entry.get("severity", [])
-    word = next((one["score"] for one in given if one["type"] == "Ubuntu" and one["score"] in WORDS), None)
-    scores = [score(one["score"]) for one in sorted(given, key=lambda one: one.get("source") != "NVD") if one["type"] == "CVSS_V3"]
-    return [word, next((found for found in scores if found is not None), None)]
+    """[the word of Ubuntu or None, the score of CVSS 3 or None]. That of NVD comes first, as everybody knows it. Google's
+    collection has some without a type. One that is odd counts as none: for that no repair may be missing."""
+    word = number = None
+    for one in sorted(entry.get("severity") or [], key=lambda one: one.get("source") != "NVD"):
+        with contextlib.suppress(KeyError, ValueError, AttributeError):
+            if one["type"] == "Ubuntu" and one["score"] in WORDS:
+                word = word or one["score"]
+            elif one["type"] == "CVSS_V3" and number is None:
+                number = score(one["score"])
+    return [word, number]
 
 
 def ubuntu(data, wanted):
