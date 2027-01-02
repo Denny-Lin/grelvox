@@ -2,6 +2,7 @@
 #include "work.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,26 +50,39 @@ static bool is_dash(const char *path)
 	return path && !strcmp(path, "-");
 }
 
-/* Looks at a file, also if it is already open: "-" is the input here. */
+/* Looks at a file, also if it is already open. */
 static bool stat_of(const char *path, struct stat *out)
 {
-	int open;
+	int number;
 
-	if (is_dash(path) || !strcmp(path, "/dev/stdin"))
-		return !fstat(STDIN_FILENO, out);
-	if (sscanf(path, "/dev/fd/%d", &open) == 1)
-		return !fstat(open, out);
+	if (sscanf(path, "/dev/fd/%d", &number) == 1)
+		return !fstat(number, out);
 	return !stat(path, out);
+}
+
+/* The input has many names, such as /dev/stdin, so nothing is written there, whether it is read or
+ * not. */
+static bool is_input(const char *path)
+{
+	struct stat x, y;
+
+	return path && stat_of(path, &x) && !fstat(STDIN_FILENO, &y) && !S_ISCHR(x.st_mode) &&
+	       x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
 /* Nothing is lost if a terminal or /dev/null is there two times. */
 static bool is_same(const char *a, const char *b)
 {
 	struct stat x, y;
+	bool is_there;
 
-	return a && b &&
-	       (!strcmp(a, b) || (stat_of(a, &x) && stat_of(b, &y) && !S_ISCHR(x.st_mode) &&
-				  x.st_dev == y.st_dev && x.st_ino == y.st_ino));
+	if (!a || !b)
+		return false;
+	is_there = stat_of(a, &x);
+	if (is_there && S_ISCHR(x.st_mode))
+		return false;
+	return !strcmp(a, b) ||
+	       (is_there && stat_of(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino);
 }
 
 /* Whether what is written there would stand between the lines on the screen. /dev/null and the like
@@ -81,6 +95,16 @@ static bool is_stdout(const char *path)
 		return true;
 	return path && !stat(path, &x) && !fstat(STDOUT_FILENO, &y) && x.st_dev == y.st_dev &&
 	       x.st_ino == y.st_ino && (!S_ISCHR(x.st_mode) || isatty(STDOUT_FILENO));
+}
+
+/* If the output is closed, the next file would get its number, and the table would go into that
+ * file. Now each write there fails, and each read from a closed input. */
+static void fill_closed(void)
+{
+	for (int number = STDIN_FILENO; number <= STDERR_FILENO; number++)
+		if (fcntl(number, F_GETFD) < 0 &&
+		    open("/dev/null", number == STDIN_FILENO ? O_WRONLY : O_RDONLY) < 0)
+			exit(2);
 }
 
 static void close_written(const struct work *w, FILE *file, const char *path)
@@ -140,10 +164,18 @@ static void check_files(const struct request *r, struct pool *pool)
 		for (size_t b = 0; b < a; b++)
 			if (is_same(files[a], files[b]))
 				die("-o, --save, --recheck and --data need different files");
-	for (size_t i = 0; i < r->n_lists; i++)
-		if (is_same(json, r->lists[i]) || is_same(r->save, r->lists[i]) ||
-		    (r->update && is_same(r->data, r->lists[i])) || is_same(part, r->lists[i]))
-			die("%s is a list that was read, so nothing is written there", r->lists[i]);
+	if (is_input(json) || is_input(r->save) ||
+	    (r->update && (is_input(r->data) || is_input(part))))
+		die("the standard input is a file, so nothing is written there");
+	for (size_t i = 0; i < r->n_lists; i++) {
+		const char *list = r->lists[i];
+
+		if (is_dash(list)) /* that is the input */
+			continue;
+		if (is_same(json, list) || is_same(r->save, list) || is_same(part, list) ||
+		    (r->update && is_same(r->data, list)))
+			die("%s is a list that was read, so nothing is written there", list);
+	}
 }
 
 static void check_request(struct request *r, struct pool *pool)
@@ -274,6 +306,7 @@ int main(int argc, char **argv)
 	struct request r = { 0 };
 	int end = 0;
 
+	fill_closed();
 	signal(SIGPIPE, SIG_IGN); /* a write then fails, and OpenSSL has no flag against it */
 	if (read_options(&r, &w, argc, argv))
 		end = run(&w, &r);
