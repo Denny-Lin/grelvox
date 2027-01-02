@@ -257,6 +257,19 @@ def make(earlier=None, out=(), broken=None, least=None, taken_back=0):
                 setattr(patches, name, value)
 
 
+def lines_of(*past):
+    """The lines of PostgreSQL if Ubuntu 22.04 had these packages, and the sites only know 14.0 and 16.0"""
+    data, given = patches.PatchData(set(), {}), patches.postgres_lines
+    data.out["jammy"]["postgresql-14"]["past"] = list(past)
+    patches.postgres_lines = lambda majors: {14: {2: ["14.0"]}, 16: {3: ["16.0"]}}
+    try:
+        with contextlib.redirect_stdout(SAID):
+            data.add_postgres_lines()
+    finally:
+        patches.postgres_lines = given
+    return data.out["postgres lines"]
+
+
 SCORES = {"1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H": 9.8, "1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H": 10.0, "0/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N": 5.4, "1/AV:N/AC:L/PR:H/UI:R/S:C/C:L/I:L/A:N": 4.8, "1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H": 7.8,
           "1/AV:L/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H": 6.7, "1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H": 6.8, "1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H": 7.5, "1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H": 9.9, "1/AV:N/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:H": 9.1,
           "1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N": 0, "1/AV:N/AC:L/PR:N/UI:N/S:C/C:N/I:N/A:N": 0, "1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H": 7.5, "1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N": 6.1, "1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N": 1.8}
@@ -378,6 +391,7 @@ def main():
         "what the changelog says": redis == {d[0]: made[0], d[1]: made[1], d[2]: made[2]} and sorted(good["bookworm"]["redis"]["past"]) == [*d, version("bookworm", 3)] and sorted(good["bookworm"]["redis"]["built"].values()) == d
         and good["jammy"]["apache2"]["dates"] == {str(seconds[n] - day + 7): u[n] for n in (1, 2)} | {str(made[0] + 2): u[0]},
         "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]} and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
+        "a PostgreSQL that no site knows": lines_of("14.0-1", "14~beta1-1") == {14: {2: ["14.0"]}, 16: {3: ["16.0"]}} and lines_of("14.0-1", "14.1-0ubuntu0.22.04.1") == {14: {}, 16: {3: ["16.0"]}},
         "the lines of PostgreSQL": good["postgres lines"] == {str(major): {"2": ["%d.0" % major, "%d.1" % major], "3": ["%d.2" % major]} for major in POSTGRES},
         "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1], "CVE-2024-4": ["medium", None]} and good["exploited"] == ["CVE-2024-2"] and good["about"]["attacks"] == WORLD.iso(shift=-10)[:10],
         "published scores": {vector: patches.score("CVSS:3.%s" % vector) for vector in SCORES} == SCORES and patches.score("CVSS:4.0/AV:N/AC:L") is None and patches.score("AV:N/AC:L/Au:N/C:P/I:P/A:P") is None,

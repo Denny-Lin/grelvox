@@ -722,7 +722,18 @@ class PatchData:
                 if lost:
                     instead("the earlier file for PostgreSQL", "no site has " + " ".join(lost))
                     mine[int(line)] = sorted({*mine.get(int(line), []), *lost}, key=lambda v: int(v.split(".")[1]))
+        for major in lines:
+            lacks = self.without_line(major, lines[major])
+            if lacks:  # the program would take it for an older version
+                instead("no lines for PostgreSQL %s" % major, "no site has " + " ".join(lacks))
+                lines[major] = {}
         self.out["postgres lines"] = lines
+
+    def without_line(self, major, lines):
+        """The versions of it that a release had and that stand on no line"""
+        past = [version for system in see.SYSTEMS for version in self.out[system].get("postgresql-%s" % major, {}).get("past", ())]
+        had = {found[0] for found in (re.match(r"\d+\.\d+", version) for version in past) if found}
+        return sorted(had - {version for versions in lines.values() for version in versions})
 
     def add_severities(self, severities, repaired):
         severities = {cve: about for cve, about in severities.items() if cve in repaired}

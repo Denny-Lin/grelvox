@@ -304,7 +304,8 @@ def day(data):
 GOOD = {"another rating of a known hole": lambda data: data["severity"].update({"CVE-2024-6387": ["critical", 9.1]}), "many kernels of Ubuntu Pro": pro_kernel, "open holes that Ubuntu Pro repairs": paid,
         "a hundred other ratings": rated(lambda i, word, score: [word, 1.1] if i < 100 else [word, score]), "three repairs less": some_lost(3), "ten repairs of the kernel less": lambda data: [data["bookworm"]["linux"]["fixed"].pop(cve) for cve in sorted(data["bookworm"]["linux"]["fixed"])[:10]],
         "one version withdrawn": before(1, repairs=0), "five repairs of a package went back": some_back(5, "apache2"), "ten in some packages": some_back(5, "apache2", "bind9"), "a kernel that repairs much": kernel, "another kernel in its place": other_kernel, "another site that is a day behind": lambda data: data["about"].update({key: ago(data, key, 1) for key in ("newest", "debian")}),
-        "nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor}
+        "nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor,
+        "a new PostgreSQL that has no lines": lambda data: (new_postgres(data), data["postgres lines"].update({"14": {}}))}
 BROKEN = {
     "the newest repairs of every package gone": each("fixed", newest), "five repairs of every package 0:0": each("fixed", few_zero),
     "packages with one repair lose it": each("fixed", lambda fixed: {} if len(fixed) == 1 else fixed),
@@ -315,7 +316,8 @@ BROKEN = {
     "a tenth less of apache2": few, "all versions 0:0": zero, "too much": many,
     **{"no " + part: empty(part) for part in check.PARTS},
     "no nginx": lambda data: data["jammy"].pop("nginx"), "no trixie": lambda data: data.pop("trixie"),
-    "no lines of PostgreSQL": lambda data: data.pop("postgres lines"), "less lines of PostgreSQL": lambda data: data["postgres lines"].update({"14": {}}),
+    "no lines of PostgreSQL": lambda data: data.pop("postgres lines"), "a PostgreSQL less": lambda data: data["postgres lines"].pop("14"),
+    "less lines of PostgreSQL": lambda data: data["postgres lines"]["14"].popitem(),
     "an invented line of PostgreSQL": lambda data: data["postgres lines"].update({"17": {"1": [0], "2": [1], "3": [2], "4": [3]}}),
     "repairs of apache2 in an old version": older_repair, "a few repairs in old versions": some_older, "nothing new from Ubuntu": lambda data: data["about"].update(newest="2026-06-01"),
     "nothing new from Debian": lambda data: data["about"].update(debian="2026-06-01"), "Ubuntu of a week ago": lambda data: data["about"].update(newest=ago(data, "newest", 7)),

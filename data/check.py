@@ -220,7 +220,8 @@ def attacks(new, old, days):
 
 
 def postgres_lines(new, old):
-    """Without the line of a new version the program takes it for an older one."""
+    """Without the line of a new version the program takes it for an older one. A main version can have no lines at all:
+    then lab/patches.py did not find them, and the program only says less about it."""
     lines, before = new.get("postgres lines", {}), old.get("postgres lines", {})
     if not lines:
         yield "no lines of PostgreSQL"
@@ -228,11 +229,12 @@ def postgres_lines(new, old):
         for source, about in new.get(system, {}).items():
             major = source[11:] if source.startswith("postgresql-") else ""
             named = {str(version) for versions in lines.get(major, {}).values() for version in versions}
-            lacks = sorted({found[0] for found in (re.match(r"\d+\.\d+", version) for version in about.get("past") or ()) if found and major.isdigit()} - named)
+            lacks = sorted({found[0] for found in (re.match(r"\d+\.\d+", version) for version in about.get("past") or ()) if found and named} - named)
             if lacks:
                 yield "PostgreSQL %s: no line for version %s, which %s has" % (major, lacks[-1], system)
     for major, was in before.items():
-        if any(version not in lines.get(major, {}).get(line, ()) for line, versions in was.items() for version in versions):
+        now = lines.get(major)
+        if now != {} and any(version not in (now or {}).get(line, ()) for line, versions in was.items() for version in versions):
             yield "PostgreSQL %s: a version is gone from its line" % major
 
 
