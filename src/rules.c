@@ -112,7 +112,7 @@ const size_t n_hints = sizeof(hints) / sizeof(*hints);
 
 /* A page can quote anything, so only the head of a web answer counts, except in these pages that the programs make themselves. */
 const struct page pages[] = {
-	{"haproxy", "\\r\\n\\r\\n(?:[0-9a-fA-F]+\\r\\n)?<!DOCTYPE[^>]{0,200}>\\s*<html><head><title>Statistics Report for HAProxy(?: on [^<]{1,80})?</title>"},
+	{"haproxy", "\\r\\n\\r\\n(?:[0-9a-fA-F]+\\r\\n)?<!DOCTYPE[^>]{0,200}>\\s*<html[^>]{0,40}><head><title>Statistics Report for HAProxy(?: on [^<]{1,80})?</title>"},
 	{"tomcat{0}", "<h3>Apache Tomcat/[\\d.]{1,40}(?![\\d.])[^<]{0,200}</h3></body></html>\\s*$"},
 	{"etcd", "\\r\\n\\r\\n\\{\"etcdserver\":"},
 	{"prometheus-node-exporter", "\\A\\nHTTP/(?=(?:(?!\\r\\n\\r\\n).)*\\n(?i:Content-Type): text/plain)(?:(?!\\r\\n\\r\\n).)*\\r\\n\\r\\n(?:[0-9a-fA-F]+\\r\\n)?# HELP "},
