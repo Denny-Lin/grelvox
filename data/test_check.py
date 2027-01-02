@@ -158,6 +158,24 @@ def some_back(number, *sources):
     return change
 
 
+def several(*changes):
+    def change(data):
+        for one in changes:
+            one(data)
+    return change
+
+
+def older_package(data):
+    """The newest version of one package is not there yet, and its repairs name the one before."""
+    about = data["bookworm"]["openssh"]
+    last = check.newest(about["past"])
+    for part in ("past", "versions"):
+        about[part] = [version for version in about[part] if version != last]
+    for part in ("made", "times", "secure"):
+        about[part].pop(last, None)
+    about["fixed"] = {cve: check.newest(about["past"]) if version == last else version for cve, version in about["fixed"].items()}
+
+
 def newest_everywhere(data):
     """Every repair of a package names its last version, so nobody seems to have them."""
     about = data["jammy"]["apache2"]
@@ -303,7 +321,7 @@ BROKEN = {
     "nothing new from Debian": lambda data: data["about"].update(debian="2026-06-01"), "Ubuntu of a week ago": lambda data: data["about"].update(newest=ago(data, "newest", 7)),
     "Debian of a week ago": lambda data: data["about"].update(debian=ago(data, "debian", 7)), "the state of some days ago": before(5),
     "a day that will come from Debian": lambda data: data["about"].update(debian=ago(data, "debian", -40)), "a version and its repairs gone": before(1),
-    "two repairs less in some packages": two_each, "six repairs of a package went back": some_back(6, "apache2"), "three repairs in some packages went back": some_back(3, "apache2", "bind9", "openssh", "nginx"),
+    "two repairs less in some packages": two_each, "six repairs of a package went back": some_back(6, "apache2"), "eleven repairs went back": several(some_back(5, "apache2", "bind9"), some_back(1, "nginx")), "a package of the day before": older_package, "three repairs in some packages went back": some_back(3, "apache2", "bind9", "openssh", "nginx"),
     "the newest versions of three packages gone": before(3, repairs=0), "one version and a day less": lambda data: before(1, repairs=0, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "the same in Debian": lambda data: new_postgres(data, "trixie", "postgresql-17", "17.99-0+deb13u1"),
@@ -349,7 +367,7 @@ def main():
                                      ("two versions withdrawn for a month", 30, before(2, repairs=1), False), ("the state of some days ago after a month", 30, before(5), False), ("three packages went back after four days", 4, before(3, repairs=0), True),
                                      ("four packages went back after a month", 30, before(4, repairs=0), False), ("three packages went back after three days", 3, before(3, repairs=0), False),
                                      ("eight repairs of a package went back after four days", 4, some_back(8, "apache2"), True), ("after three days", 3, some_back(8, "apache2"), False),
-                                     ("fifteen repairs went back in three days", 3, some_back(5, "apache2", "bind9", "nginx"), True), ("in two days", 2, some_back(5, "apache2", "bind9", "nginx"), False), ("fifteen after a month", 30, some_back(15, "apache2"), False),
+                                     ("sixteen repairs went back in three days", 3, several(some_back(5, "apache2", "bind9", "nginx"), some_back(1, "openssh")), False), ("fifteen repairs went back in three days", 3, some_back(5, "apache2", "bind9", "nginx"), True), ("in two days", 2, some_back(5, "apache2", "bind9", "nginx"), False), ("fifteen after a month", 30, some_back(15, "apache2"), False),
                                      ("an update withdrawn with nine repairs for a week", 7, withdrawn, True), ("for two days", 2, withdrawn, False), ("eight other times in two days", 2, other_times, True), ("in one day", 1, other_times, False),
                                      ("other repairs of a package in two days", 2, other_repairs, True), ("other repairs in one day", 1, other_repairs, False),
                                      ("a program that is new for the data", 1, first_repairs, False), ("the same after two days", 2, first_repairs, True), ("much more after a month", 30, lambda data: first_repairs(data, 800), False),

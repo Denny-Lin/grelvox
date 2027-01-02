@@ -66,6 +66,8 @@ def only(code, pattern, *shapes):
 def main():
     with open(os.path.join(HERE, "docs", "grelvox.1")) as file:
         manual = re.search(r"It knows .*", file.read())[0]
+    with open(os.path.join(HERE, "tests", "net.py")) as file:
+        shown = file.read()
     checks = {"the program and the scripts read the same": subprocess.run(sys.argv[1], stdout=subprocess.PIPE, check=True).stdout.decode().split("\n")[:-1] == list(expected())}
     for what, (*change, who) in MISTAKES.items():
         checks["%s: noticed by %s" % (what, who)] = noticed(*change) == who
@@ -80,6 +82,7 @@ def main():
             "its name is known as one": re.search(see.MARK, "-1~" + code) is not None, "the greeting": its.family in its.greeting, "it stands behind the older ones of its family": [other for other in see.SYSTEMS.values() if other.family == its.family and other.released > its.released] == [other for other in list(see.SYSTEMS.values())[list(see.SYSTEMS).index(code) + 1:] if other.family == its.family],
             "each border goes up": all(older(*border) for border in its.borders.values()),
             "no border of another system": not any(re.search(mark, version) for mark in others for border in its.borders.values() for version in border),
+            "a test has an SSH server with it": re.search(r'(?m)^SHOWN = .*"%s": b"' % code, shown) is not None,
             "the manual names it": re.search(r"\b%s\b.*\b%s\b" % (its.family, re.escape(its.number)), manual) is not None}.items()})
     for what, fine in checks.items():
         print("ok   " if fine else "WRONG", what)

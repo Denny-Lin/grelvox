@@ -38,6 +38,7 @@ jobs:
           set -euo pipefail
           # What everybody has before: an own name, sudo and the lists of packages. man pages are left out of containers.
           rm -f /etc/dpkg/dpkg.cfg.d/excludes
+          if [ "$(dpkg-divert --truename /usr/bin/man)" != /usr/bin/man ]; then rm -f /usr/bin/man; dpkg-divert --quiet --remove --rename /usr/bin/man; fi
           apt-get -qq update && apt-get -qq -y install sudo man-db openssh-server > /dev/null 2>&1
           useradd -m -s /bin/bash person && echo 'person ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/person
           mkdir -p /run/sshd && /usr/sbin/sshd
@@ -46,7 +47,7 @@ jobs:
           sed -i 's/apt install /apt install -y /' /home/person/install.sh  # nobody is there to answer
           cat /home/person/install.sh
           su - person -c 'set -e; export DEBIAN_FRONTEND=noninteractive; . ./install.sh > install.log 2>&1 || { tail -30 install.log; exit 1; }
-            cd; grelvox --version; grelvox --update; grelvox --dry-run 192.0.2.10 | head -3; man grelvox | head -5
+            cd; grelvox --version; grelvox --update; grelvox --dry-run 192.0.2.10 > dry.txt; head -3 dry.txt; man grelvox > man.txt; grep -m 1 "patch data" man.txt
             code=0; grelvox 127.0.0.1 -o result.json || code=$?; echo "ends with $code"; head -c 300 result.json; echo; [ $code = 0 ]' | tee /tmp/said
           grep -qE '^127.0.0.1 +(Ubuntu|Debian) ' /tmp/said && echo "INSTALLED on $(. /etc/os-release; echo "$PRETTY_NAME")"
           END
