@@ -470,9 +470,14 @@ DENIED = rb"^\x80\x00\x00\x14\x11{4}\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00
 # The whole answers of Unbound about localhost, and the whole refusal of a wrong question.
 CROWD_FINE = SHORT
 CROWD_BAD = rb"\x00\x26\x12%s\x81\x81\x00\x01\x00\x00\x00\x00\x00\x01\x09localhost\x00\x00\x01\x00\x01\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
+# Dovecot from elsewhere greets in another way. The package of Debian 13 does not name the family, so there the rule is never
+# sure. A container of another release of the same family looks the same.
+DOVECOT_GREETING = {"family": rb"Dovecot \(%s\)"}
+CACHED = {"cached": CACHE}  # an answer out of the memory of a program in front can be an old one, and tells nothing
+VARNISH_PORT = {"port": 6081}  # only sure there: at other ports a program in front can repair the broken question
 MARKS = [
-    ("DOVECOT_NOOP", "dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", True),
-    ("DOVECOT_DEEP", "dovecot", "capability", None, rb"", rb"\ne BAD Missing", rb"\ne BAD Too many", True),
+    ("DOVECOT_NOOP", "dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", True, DOVECOT_GREETING),
+    ("DOVECOT_DEEP", "dovecot", "capability", None, rb"", rb"\ne BAD Missing", rb"\ne BAD Too many", True, DOVECOT_GREETING),
     ("BIND_CLASS", "bind9", "class", 0, rb"", rb"^..\x124.[\x05\x15\x85\x95]", rb"^..\x124.[\x01\x11\x81\x91]", True),
     # Only the fixed one leaves the addresses of the name servers out. A setting can do that too, so that tells nothing.
     ("BIND_ANY", "bind9", "any", 0, rb"", rb"^..\x124[\x84-\x87][\x00\x10\x20\x80\x90\xa0]\x00\x01\x00[\x01-\x09]\x00.\x00[\x01-\x09]\x09localhost\x00\x00\xff", rb"(?!)", True),
@@ -490,7 +495,7 @@ MARKS = [
     ("POSTFIX_CHUNK", "postfix", "chunk", 3, rb"SIZE 10240000\r.{0,2000}\n503 5\.5\.1", rb"^$", rb"^503 5\.5\.1", False),
     # Without the fix there is no limit to the number of lines. With it the limit is 1000, and an owner who sets a higher one looks like one without it.
     # A program behind it can refuse too, but not with the page of nginx. Another nginx behind it could.
-    ("NGINX_HEADS", "nginx", "heads", 1, rb"^\nHTTP/1\.1 (?:[23]\d\d|40[1-9]) " + WITHIN + rb"\nServer: nginx", rb"^HTTP/1\.1 (?:[23]\d\d|40[1-9]) .*?\nServer: nginx", rb"^HTTP/1\.1 400 [^\r\n]{0,80}\r\nServer: nginx[^\r\n]{0,80}\r\n(?:[^\r\n]{1,200}\r\n){0,12}\r\n<html>.{0,600}<center>nginx", False),
+    ("NGINX_HEADS", "nginx", "heads", 1, rb"^\nHTTP/1\.1 (?:[23]\d\d|40[1-9]) " + WITHIN + rb"\nServer: nginx", rb"^HTTP/1\.1 (?:[23]\d\d|40[1-9]) .*?\nServer: nginx", rb"^HTTP/1\.1 400 [^\r\n]{0,80}\r\nServer: nginx[^\r\n]{0,80}\r\n(?:[^\r\n]{1,200}\r\n){0,12}\r\n<html>.{0,600}<center>nginx", False, CACHED),
     ("SQUID_MAIL", "squid", "http /", 0, rb"", rb"mailto:[^\"]{0,300}CacheErrorInfo", rb"mailto:[^\"?]{0,300}\"", False),
     ("SQUID_LINE_ENDS", "squid", "transfer", 0, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"<pre>GET / HTTP/1\.1\n", rb"<pre>GET / HTTP/1\.1\r\n", True),
     ("SQUID_TRANSFER", "squid", "transfer", 1, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"^HTTP/1\.1 (?:403|503) .*?\nX-Squid-Error:", rb"^HTTP/1\.1 501 .*?\nX-Squid-Error:", True),
@@ -504,8 +509,8 @@ MARKS = [
     ("RABBITMQ_OVERVIEW", "rabbitmq-server", "http /js/tmpl/overview.ejs", None, rb"", rb"<%= vhosts\[i\]\.name %>", rb"\A(?!.*<%= vhosts\[i\]\.name %>).*<%= fmt_string\(vhosts\[i\]\.name\) %>", True),
     ("RABBITMQ_CONNECTION", "rabbitmq-server", "http /js/tmpl/connection.ejs", None, rb"", rb"<%= connection\.peer_cert_issuer %>", rb"<%= fmt_string\(connection\.peer_cert_issuer\) %>", True),
     # The fixed one hangs up here, and silence tells nothing.
-    ("VARNISH_TWO_HOSTS", "varnish", "two hosts", 1, rb"^\nHTTP/1\.1 400 Bad Request", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"(?!)", True),
-    ("VARNISH_NO_HOST", "varnish", "no host", 1, rb"^\nHTTP/1\.1 \d" + WITHIN + rb"\nX-Varnish:", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"^HTTP/1\.1 400 Bad Request\r\n\r\n$", True),
+    ("VARNISH_TWO_HOSTS", "varnish", "two hosts", 1, rb"^\nHTTP/1\.1 400 Bad Request", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"(?!)", True, VARNISH_PORT),
+    ("VARNISH_NO_HOST", "varnish", "no host", 1, rb"^\nHTTP/1\.1 \d" + WITHIN + rb"\nX-Varnish:", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"^HTTP/1\.1 400 Bad Request\r\n\r\n$", True, VARNISH_PORT),
     # Ubuntu greets with 31.0 and Debian with 32.0, so a copy from the other one does not count.
     # The last answer exists only behind the real OK, and must be nothing but the words of rsync: a program of the
     # owner that runs before the transfer can add its own text.
@@ -522,7 +527,8 @@ MARKS = [
 
 def marked(patches, system, ip, answers, out):
     """Takes away the packages that answer in another way than this server did."""
-    for border, source, question, number, whole, old, new, sure in MARKS:
+    for border, source, question, number, whole, old, new, always_sure, *special in MARKS:
+        special = special[0] if special else {}
         for answer, _, text in answers:
             said = out.get((ip, MAIN.get(answer["port"], answer["port"]), source))
             if answer["question"] != question or border not in SYSTEMS[system].borders or not said or said["kind"] not in ("release", "upstream") or not said.get("group"):
@@ -534,12 +540,11 @@ def marked(patches, system, ip, answers, out):
                 continue
             before, after = (re.search(x, part, re.S) for x in (old, new))
             about = patches[system][source]
-            if source == "dovecot" and not any(a["port"] == answer["port"] and re.search(rb"Dovecot \(%s\)" % SYSTEMS[system].family.encode(), t) for a, _, t in answers):
-                sure = False  # from elsewhere or with another greeting. The package of Debian 13 does not name it, so there it is never sure. A container of another release of the same system looks the same
-            if source == "nginx" and re.search(CACHE, text):
-                continue  # the answer can be an old one of a program in front
-            if source == "varnish" and answer["port"] != 6081:
-                sure = False  # where others can stand before it, they can repair a broken question
+            if "cached" in special and re.search(special["cached"], text):
+                continue
+            sure = always_sure and special.get("port", answer["port"]) == answer["port"]
+            if "family" in special and not any(a["port"] == answer["port"] and re.search(special["family"] % SYSTEMS[system].family.encode(), t) for a, _, t in answers):
+                sure = False
             same = [v for v in said.get("group" if sure else "weak", said["group"]) if v in {*about["versions"], *about.get("past", []), *about["fixed"].values()} and (older(v, first) if before else older(last, v))]
             if bool(before) != bool(after) and same:
                 if not sure:

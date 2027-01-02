@@ -805,72 +805,121 @@ static void terrapin(struct state *s)
 	}
 }
 
+/* The part of the answers that the rule looks at. An empty one only counts if the server kept the connection open. */
+static bool get_part(const struct mark *mark, const struct seen *seen, struct bytes *part)
+{
+	const struct answer *answer = seen->answer;
+	bool is_open = answer->has_closed && !answer->closed;
+
+	if (mark->number == ALL_ANSWERS)
+		*part = seen->text;
+	else if (mark->number == HUNG_UP)
+		*part = is_open ? BYTES("open") : answer->has_closed && answer->closed > 0 ? BYTES("closed") : BYTES("");
+	else if ((size_t)mark->number < seen->n_parts)
+		*part = seen->parts[mark->number];
+	else
+		return false;
+	return part->n || is_open;
+}
+
+/* Whether a service at this port names the family of the system, for example "Ubuntu" */
+static bool names_family(const struct state *s, int port, const char *pattern)
+{
+	const char *family = systems[s->v.system].family;
+	struct match match;
+
+	for (size_t i = 0; i < s->n_seen; i++) {
+		struct bytes text = s->seen[i].text;
+
+		if (s->seen[i].answer->port != port)
+			continue;
+		if (find(pattern, text, 0, &match) && same_words(group(s->pool, text, &match, 1), family))
+			return true;
+	}
+	return false;
+}
+
+static bool is_sure(const struct state *s, const struct mark *mark, int port)
+{
+	if (!mark->sure)
+		return false;
+	if (mark->sure_port && mark->sure_port != port)
+		return false;
+	return !mark->names_family || names_family(s, port, mark->names_family);
+}
+
+static bool is_package(const struct source *about, const char *version)
+{
+	if (is_known(about, version))
+		return true;
+	for (size_t i = 0; i < about->n_fixes; i++)
+		if (same_words(about->fixes[i].version, version))
+			return true;
+	return false;
+}
+
+/* The packages that answer like this: those from before the fix, or those with it */
+static struct list on_one_side(struct state *s, const struct source *about, const struct list *from,
+			       const struct border *border, bool before)
+{
+	struct list same = {0};
+
+	for (size_t i = 0; i < from->n; i++) {
+		const char *version = from->in[i];
+
+		if (!is_package(about, version))
+			continue;
+		if (before ? older(version, border->first) : older(border->last, version))
+			add(s->pool, &same, version);
+	}
+	return same;
+}
+
+static void apply_mark(struct state *s, const struct mark *mark, const struct seen *seen)
+{
+	const struct border *border = &systems[s->v.system].borders[mark->border];
+	int port = seen->answer->port;
+	struct said *said = said_of(s, main_port(port), mark->source);
+	struct bytes part;
+	struct list same;
+	bool before, sure;
+
+	if (!same_words(seen->answer->question, mark->question))
+		return;
+	if (!said || !said->about || !said->group.n)
+		return;
+	if (said->kind != RELEASE && said->kind != UPSTREAM)
+		return;
+	if (!get_part(mark, seen, &part) || (mark->whole && !has(mark->whole, seen->text)))
+		return;
+	if (mark->cached && has(mark->cached, seen->text))
+		return;
+
+	before = has(mark->old, part);
+	if (before == has(mark->new, part))
+		return; /* neither, or both */
+	sure = is_sure(s, mark, port);
+	same = on_one_side(s, said->about, !sure && said->has_weak ? &said->weak : &said->group, border, before);
+	if (!same.n)
+		return;
+	if (!sure) {
+		said->weak = same;
+		said->has_weak = true;
+		return;
+	}
+	said->how = "mark";
+	said->group = same;
+	weigh(said, &same, LIKELY);
+}
+
 /* Takes away the packages that answer in another way than this server did. */
 static void marked(struct state *s)
 {
-	for (size_t m = 0; m < n_marks; m++) {
-		const struct mark *mark = &marks[m];
-		const struct border *border = &systems[s->v.system].borders[mark->border];
-		bool sure = mark->sure;
-
-		for (size_t i = 0; border->last && i < s->n_seen; i++) {
-			const struct seen *seen = &s->seen[i];
-			const struct answer *answer = seen->answer;
-			struct said *said = said_of(s, main_port(answer->port), mark->source);
-			const struct list *from;
-			struct list same = {0};
-			struct bytes part;
-			bool before, after;
-
-			if (!same_words(answer->question, mark->question) || !said || !said->about || (said->kind != RELEASE && said->kind != UPSTREAM) || !said->group.n)
-				continue;
-			if (mark->number == ALL_ANSWERS)
-				part = seen->text;
-			else if (mark->number == HUNG_UP)
-				part = !answer->has_closed || answer->closed < 0 ? BYTES("") : answer->closed ? BYTES("closed") : BYTES("open");
-			else if ((size_t)mark->number < seen->n_parts)
-				part = seen->parts[mark->number];
-			else
-				continue;
-			if ((!part.n && !(answer->has_closed && !answer->closed)) || !has(mark->whole, seen->text))
-				continue;
-			before = has(mark->old, part);
-			after = has(mark->new, part);
-			if (same_words(mark->source, "dovecot")) {
-				/* From elsewhere or with another greeting. The package of Debian 13 does not name it, so there it is never
-				 * sure. A container of another release of the same system looks the same. */
-				const char *name = same_words(systems[s->v.system].family, "Ubuntu") ? "Dovecot \\(Ubuntu\\)" : "Dovecot \\(Debian\\)";
-				bool named = false;
-
-				for (size_t k = 0; k < s->n_seen; k++)
-					named = named || (s->seen[k].answer->port == answer->port && has(name, s->seen[k].text));
-				sure = sure && named;
-			}
-			if (same_words(mark->source, "nginx") && has(CACHE, seen->text))
-				continue; /* the answer can be an old one of a program in front */
-			if (same_words(mark->source, "varnish") && answer->port != 6081)
-				sure = false; /* where others can stand before it, they can repair a broken question */
-			from = !sure && said->has_weak ? &said->weak : &said->group;
-			for (size_t k = 0; k < from->n; k++) {
-				const char *version = from->in[k];
-				bool known = is_known(said->about, version);
-
-				for (size_t f = 0; !known && f < said->about->n_fixes; f++)
-					known = same_words(said->about->fixes[f].version, version);
-				if (known && (before ? older(version, border->first) : older(border->last, version)))
-					add(s->pool, &same, version);
-			}
-			if (before == after || !same.n)
-				continue;
-			if (!sure) {
-				said->weak = same;
-				said->has_weak = true;
-				continue;
-			}
-			said->how = "mark";
-			said->group = same;
-			weigh(said, &same, LIKELY);
-		}
+	for (size_t i = 0; i < n_marks; i++) {
+		if (!systems[s->v.system].borders[marks[i].border].last)
+			continue; /* this rule tells nothing about this system */
+		for (size_t k = 0; k < s->n_seen; k++)
+			apply_mark(s, &marks[i], &s->seen[k]);
 	}
 }
 
@@ -1673,7 +1722,10 @@ void check_rules(void)
 	for (size_t i = 0; i < n_pages; i++)
 		has(pages[i].pattern, none);
 	for (size_t i = 0; i < n_marks; i++) {
-		has(marks[i].whole, none);
+		if (marks[i].whole)
+			has(marks[i].whole, none);
+		if (marks[i].names_family)
+			has(marks[i].names_family, none);
 		has(marks[i].old, none);
 		has(marks[i].new, none);
 	}

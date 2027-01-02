@@ -61,8 +61,13 @@ struct mark {
 	enum border_name border;
 	const char *source, *question;
 	int number; /* of the answer */
-	const char *whole, *old, *new;
-	bool sure;
+	const char *whole; /* all answers must show this; NULL: anything */
+	const char *old, *new; /* the answer before the fix, and with it */
+	bool sure; /* nothing else can change the answer */
+	/* What is special about one program. Most rules have none of these. */
+	const char *cached; /* an answer with this can come out of the memory of a program in front, and tells nothing */
+	const char *names_family; /* only sure if an answer at the same port has this, and its group is the name of the family */
+	int sure_port; /* only sure at this port: at others a program in front can repair the broken question */
 };
 
 struct library {
