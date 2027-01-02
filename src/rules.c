@@ -76,7 +76,8 @@ const struct rule rules[] = {
 	{ { 5672 }, "version[^\\d]{1,8}([\\d.]+)", "rabbitmq-server" },
 	{ { 5060, 5070 }, "Asterisk PBX ([\\w.+~-]+)", "asterisk" },
 	{ { 5060, 5070 }, "kamailio \\(([\\d.]+)", "kamailio" },
-	{ { 6379 }, "redis_version:([\\d.]+)", "redis" },
+	/* Valkey first names the version of Redis that it replaces. */
+	{ { 6379 }, "redis_version:([\\d.]+)(?![\\d.]|\\r\\nserver_name:valkey)", "redis" },
 	{ { 6379 }, "valkey_version:([\\d.]+)", "valkey" },
 	{ { 6600 }, "OK MPD ([\\d.]+)", "?mpd protocol" },
 	{ { 6667 }, "ngircd-([\\d.]+)", "ngircd" },

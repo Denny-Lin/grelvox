@@ -164,6 +164,8 @@ static void judge_line(struct state *s, const struct seen *seen)
 		verdict = judge_version(s->pool, s->data, s->report.system, about->name,
 					line->versions[0], line->versions + 1, line->n - 1);
 		never_certain(&verdict);
+		if (line->n > 1)
+			verdict.version = ""; /* nobody knows which of them it is */
 		verdict.how = "line";
 		set_verdict(s, seen->answer->port, seen->answer->udp, about->name, verdict);
 	}
