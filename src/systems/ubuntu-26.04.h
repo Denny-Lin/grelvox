@@ -3,7 +3,7 @@ SYSTEM(
 	NAME("Ubuntu", "26.04", "resolute")
 	RELEASED("2026-04-23")
 	UPDATES_UNTIL("2031-05-29")
-	REPAIRS(8000)
+	REPAIRS(8300)
 	REPAIRED("openssh", "CVE-2026-35414", "1:10.2p1-2ubuntu3.2")
 	BACKPORT("~bpo26.04")
 	OWN_SSH("\\A(?!.*(?:1[4-9]|2\\d)\\.(?:04|10)(?!\\d))(?:\\.\\d+)*", "\\A[^-]+-\\d+(?:ubuntu\\d+(?:\\.\\d+)?\\.26\\.04|(?:ubuntu[\\d.]+)?~bpo26\\.04)(?:\\.\\d+)*")
