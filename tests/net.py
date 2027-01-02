@@ -1327,7 +1327,8 @@ tests = {
         seconds < 3 and code == 3 and not result["complete"] and not result["hosts"][0]["finished"]
         for seconds, code, result in stopped
     ),
-    "stopped between two questions with UDP": at_udp == "stopped by the user; questions with UDP that were left out: 2",
+    "stopped between two questions with UDP": at_udp
+    == "the program was stopped; questions with UDP that were left out: 2",
     "excluded": all(
         excluded(*o)
         for o in [

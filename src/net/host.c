@@ -317,7 +317,7 @@ static const char *why_untried(struct host *host, size_t n)
 	if (host->unfinished)
 		return host->unfinished;
 	if (stop_all)
-		return "stopped by the user";
+		return "the program was stopped";
 	if (host->endless)
 		return words(
 			&host->pool,

@@ -107,6 +107,8 @@ static bool encrypt(struct talk *t, bool anonymous)
 	bool good;
 
 	t->answer->parts[t->answer->n++] = start_tls(t->pool, &t->line, anonymous, &good);
+	if (!good && stop_all) /* not the server broke it off */
+		t->answer->n--;
 	return good;
 }
 

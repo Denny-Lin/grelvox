@@ -66,7 +66,7 @@ static void look_at_target(struct work *w, const struct target *target)
 	if (target->problem)
 		host.unfinished = target->problem;
 	else if (stop_all)
-		host.unfinished = "stopped by the user";
+		host.unfinished = "the program was stopped";
 	else
 		look_at(&host, w->ports, w->n_ports, w->udp_ports, w->n_udp_ports, &w->options);
 	if (host.n)

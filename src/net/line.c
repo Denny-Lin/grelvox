@@ -63,13 +63,17 @@ static bool address(const char *ip, int port, struct sockaddr_storage *out, sock
 	return true;
 }
 
-/* A connection that is not ready yet, or -1 */
+/* A connection that is not ready yet, or -1. None begins any more when the program has to stop. */
 static int begin_now(const char *ip, int port, int kind)
 {
 	struct sockaddr_storage to;
 	socklen_t size;
 	int fd, on = 1;
 
+	if (stop_all) {
+		errno = ECANCELED;
+		return -1;
+	}
 	if (!address(ip, port, &to, &size))
 		return -1;
 	fd = socket(to.ss_family, kind, 0);
@@ -93,10 +97,6 @@ static int begin_now(const char *ip, int port, int kind)
 int begin(const char *ip, int port, int kind, const struct options *options)
 {
 	pace(options->rate);
-	if (stop_all) { /* while it waited for its turn */
-		errno = ECANCELED;
-		return -1;
-	}
 	return begin_now(ip, port, kind);
 }
 
@@ -105,7 +105,7 @@ int begin_patiently(const char *ip, int port, int kind, const struct options *op
 	int fd = begin(ip, port, kind, options);
 	double end = now() + 30;
 
-	while (fd < 0 && no_room(errno) && now() < end && !stop_all) {
+	while (fd < 0 && no_room(errno) && now() < end) {
 		rest(0.2);
 		fd = begin_now(ip, port, kind);
 	}
@@ -170,7 +170,7 @@ static bool wait_for(struct line *line, int result, double end)
 	int want = SSL_get_error(line->ssl, result);
 
 	return (want == SSL_ERROR_WANT_READ || want == SSL_ERROR_WANT_WRITE) && now() < end &&
-	       ready(line->fd, want == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, end);
+	       !stop_all && ready(line->fd, want == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, end);
 }
 
 /* The bytes of its certificate */
