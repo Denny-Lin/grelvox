@@ -37,13 +37,15 @@ Wait until it is out, and best until it had some security updates.
 1. Copy the file of the nearest release in `src/systems/`, change each line, and add it to `src/systems/list.h`. That file
    says what each line means, and which few places outside of the folder name a release. Without a `BORDER` a rule is not
    used for this release, so they can come later.
-2. Add packages with a new name, such as `php8.5`, to `data/sources.txt`.
+2. Add packages with a new name, such as `php8.6`, to `data/sources.txt`. "Versions at the release" names those of servers
+   that are missing.
 3. Add computers with it to `lab/hosts.sh`: one as it came out, one of today, and some of random days between.
 4. Push it to a branch. "Versions at the release" makes the new `data/released.json`; copy it from there. "Lab" shows how
    the computers answer. Then start "Program" by hand for this branch: it takes those answers and shows what the program
    makes of them.
 5. Look at `WRONG` in both, and write the `BORDER` lines: the last package with the old answer, and the first one with the
-   new answer. `tests/releases.py` looks for mistakes.
+   new answer. Where the computers saw both, a line with `NEW` in "Program" has it ready. `tests/releases.py` looks for
+   mistakes, and for places outside of the folder that were forgotten.
 6. After the merge "Program" fails on `main` until "Lab" is through there, because it takes the answers of the last
    complete run, which has none of the new release. Then start it by hand once more.
 

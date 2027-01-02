@@ -51,6 +51,21 @@ static void print_end(int system, double over)
 	}
 }
 
+/* What see.py and ask.py say once more */
+static void print_rules(void)
+{
+	for (size_t i = 0; i < n_rules; i++)
+		printf("reads %s\n", rules[i].source);
+	for (size_t i = 0; i < n_hints; i++)
+		printf("hint %s %s %s\n", hints[i].source, hints[i].least ? hints[i].least : "-",
+		       hints[i].below ? hints[i].below : "-");
+	printf("others %s\n", OTHERS);
+	for (size_t i = 0; i < n_usual_ports; i++)
+		printf("usual tcp %d\n", usual_ports[i]);
+	for (size_t i = 0; i < n_usual_udp_ports; i++)
+		printf("usual udp %d\n", usual_udp_ports[i]);
+}
+
 static void print_systems(void)
 {
 	for (size_t i = 0; i < n_marks; i++)
@@ -62,6 +77,7 @@ static void print_systems(void)
 		if (same_server(port) || plain_port(port) != port || main_port(port) != port)
 			printf("port %d %d %d %d\n", port, same_server(port), plain_port(port),
 			       main_port(port));
+	print_rules();
 	for (int i = 0; i < SYSTEMS; i++) {
 		const struct system *s = &systems[i];
 		struct tm last;

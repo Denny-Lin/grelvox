@@ -2,7 +2,8 @@
  *
  * To add one: copy the file of the system that is nearest to it, change each line, and add the copy here, beside its
  * family and behind the older ones. Leave out a BORDER where the rule tells nothing about this system. The compiler reads
- * these files (see rules.c) and the scripts too (see lab/systems.py). tests/releases.py looks for mistakes.
+ * these files (see rules.c) and the scripts too (see lab/systems.py). tests/releases.py looks for mistakes, and whether the
+ * places below name it too.
  *
  * What is left outside of this folder:
  *   docs/grelvox.1, README.md   name the system

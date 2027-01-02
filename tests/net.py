@@ -22,10 +22,24 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+import systems  # noqa: E402
+
 HERE = (sys.argv + ["127.0.0.1"])[3]
 FAMILY = socket.AF_INET6 if ":" in HERE else socket.AF_INET
 OPEN, QUEUES, UDP = {}, [], {}
 FOLDER = tempfile.mkdtemp()
+
+
+def known():
+    """The names of all systems, the way the program says them: Ubuntu 22.04 and 24.04, Debian 12 and 13"""
+    numbers = {}
+    for its in systems.load().values():
+        numbers.setdefault(its.family, []).append(its.number)
+    out = []
+    for family, (*first, last) in numbers.items():
+        out.append("%s %s" % (family, ", ".join(first) + " and " + last if first else last))
+    return ", ".join(out)
 
 
 def serve(port, talk, tls=None):
@@ -1178,7 +1192,7 @@ tests = {
         for i, h in enumerate(sorted(names["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3])))
     )
     and names["text"].count("A part of it belongs to another release") == FOREIGN,
-    "an older release is not known": "is none of Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13\n" in older["text"]
+    "an older release is not known": "is none of %s\n" % known() in older["text"]
     and not older["json"]["findings"]
     and not host(older)["mixed"],
     "a long page does not hide the next question": host(done["large"])["finished"]
