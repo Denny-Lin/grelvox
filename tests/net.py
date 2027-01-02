@@ -791,9 +791,9 @@ def update(new, old=None):
     )
 
 
-def try_files(*options, keep, usual=False, links=(), given=os.devnull):
+def try_files(*options, keep, usual=False, links=(), given=os.devnull, how=""):
     """(number at the end, what it says, whether the file "keep" is as before) if the files of a request are the same one.
-    "given" is the file at the standard input.
+    "given" is the file at the standard input, and "how" is what stands behind the command in the shell.
     There are patches.gz (with "usual" also where it is if nobody names it), list, and answers.json and "-" with saved answers.
     Nobody is asked."""
     with tempfile.TemporaryDirectory() as folder:
@@ -817,7 +817,7 @@ def try_files(*options, keep, usual=False, links=(), given=os.devnull):
             file.write(WHOLE)
         with open(os.path.join(folder, given), "rb") as file:
             done = subprocess.run(
-                [os.path.abspath(sys.argv[1]), "-q", *options],
+                ["sh", "-c", 'exec "$@" ' + how, "sh", os.path.abspath(sys.argv[1]), "-q", *options],
                 cwd=folder,
                 env={
                     **os.environ,
@@ -832,8 +832,8 @@ def try_files(*options, keep, usual=False, links=(), given=os.devnull):
             return done.returncode, done.stderr.decode(), file.read() == files[keep]
 
 
-def try_closed(number):
-    """(how it ends, whether the result is good JSON) without a standard input (0) or output (1)"""
+def try_closed(how):
+    """(how it ends, whether the result is good JSON and whole) if the shell closes the standard input or output"""
     with tempfile.TemporaryDirectory() as folder:
         paths = {name: os.path.join(folder, name) for name in ("patches.gz", "answers.json", "result.json")}
         answers = json.dumps([kept(22, b"SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u1\r\n")]).encode()
@@ -841,11 +841,12 @@ def try_closed(number):
             with open(paths[name], "wb") as file:
                 file.write(content)
         command = [sys.argv[1], "-q", "--data", paths["patches.gz"], "--recheck", paths["answers.json"], "-o"]
-        closed = ["sh", "-c", 'exec "$@" %d>&-' % number, "sh", *command, paths["result.json"]]
+        closed = ["sh", "-c", 'exec "$@" ' + how, "sh", *command, paths["result.json"]]
         end = subprocess.run(closed, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=100).returncode
         try:
             with open(paths["result.json"]) as file:
-                return end, bool(json.load(file)["findings"])
+                one = json.load(file)
+            return end, bool(one["findings"]) and one["complete"]
         except (OSError, ValueError):
             return end, False
 
@@ -937,7 +938,20 @@ same_files = {
     "new data into a list at the input": try_files(
         *NEW_DATA, "list", "-iL", "-", "--dry-run", keep="list", given="list"
     ),
-    "new data into a list at the input": try_files(*NEW_DATA, "list", keep="list", given="list"),
+    "the result into the answers that are open": try_files(
+        "--data",
+        "patches.gz",
+        "--recheck",
+        "/dev/fd/3",
+        "-o",
+        "answers.json",
+        keep="answers.json",
+        how="3< answers.json",
+    ),
+    "the table into the answers": try_files("--data", "patches.gz", *AGAIN, keep="answers.json", how=">> answers.json"),
+    "the table into the data": try_files("--data", "patches.gz", *AGAIN, keep="patches.gz", how=">> patches.gz"),
+    "the table into the list": try_files(*LOOK, "-iL", "list", keep="list", how=">> list"),
+    "new data into the file at the input": try_files(*NEW_DATA, "list", keep="list", given="list"),
     "new data beside it": try_files(*NEW_DATA, "old.gz", keep="old.gz.part", given="old.gz.part"),
     **{
         "the result into the answers at the input, "
@@ -971,6 +985,7 @@ other_files = [
     try_files("--data", "patches.gz", "--recheck", "/dev/stdin", "-o", "-", keep="answers.json", given="answers.json"),
     try_files("--data", "patches.gz", *AGAIN, "-o", os.devnull, "--save", os.devnull, keep="answers.json"),
     try_files("--data", "patches.gz", *LOOK, "-iL", "-", "-o", "./-", keep="list", given="list"),
+    try_files("--data", "patches.gz", *AGAIN, "-o", "result.json", keep="patches.gz", given="patches.gz"),
     try_files(*NEW_DATA, "patches.gz", keep="list", links=[("patches.gz.part", "list")]),  # a link that was left there
 ]
 
@@ -1424,8 +1439,8 @@ tests = {
     ],
     "a file is not called -": all(code == 2 and is_kept and "is ./-" in said for code, said, is_kept in dashes),
     "the answers do not go to the screen": to_screen[0] == 2 and "--save needs a file" in to_screen[1],
-    "nothing stands in the result if the output is closed": try_closed(1) == (2, True),
-    "the input may be closed": try_closed(0) == (0, True),
+    "nothing stands in the result if the output is closed": try_closed("1>&-") == (0, True),
+    "the input may be closed": try_closed("0<&-") == (0, True),
     "other files are fine": all(code == 0 and is_kept for code, _, is_kept in other_files),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {

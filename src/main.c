@@ -60,13 +60,13 @@ static bool stat_of(const char *path, struct stat *out)
 	return !stat(path, out);
 }
 
-/* The input has many names, such as /dev/stdin, so nothing is written there, whether it is read or
- * not. */
-static bool is_input(const char *path)
+/* Whether the shell opened this file for us, as the input (<) or the output (>>). The input has
+ * many names, such as /dev/stdin. */
+static bool is_open_as(const char *path, int number)
 {
 	struct stat x, y;
 
-	return path && stat_of(path, &x) && !fstat(STDIN_FILENO, &y) && !S_ISCHR(x.st_mode) &&
+	return path && stat_of(path, &x) && !fstat(number, &y) && S_ISREG(x.st_mode) &&
 	       x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
@@ -98,13 +98,17 @@ static bool is_stdout(const char *path)
 }
 
 /* If the output is closed, the next file would get its number, and the table would go into that
- * file. Now each write there fails, and each read from a closed input. */
-static void fill_closed(void)
+ * file. Now each write there fails, and each read from a closed input. Returns whether the output
+ * was closed. */
+static bool fill_closed(void)
 {
+	bool no_output = fcntl(STDOUT_FILENO, F_GETFD) < 0;
+
 	for (int number = STDIN_FILENO; number <= STDERR_FILENO; number++)
 		if (fcntl(number, F_GETFD) < 0 &&
 		    open("/dev/null", number == STDIN_FILENO ? O_WRONLY : O_RDONLY) < 0)
 			exit(2);
+	return no_output;
 }
 
 static void close_written(const struct work *w, FILE *file, const char *path)
@@ -164,16 +168,18 @@ static void check_files(const struct request *r, struct pool *pool)
 		for (size_t b = 0; b < a; b++)
 			if (is_same(files[a], files[b]))
 				die("-o, --save, --recheck and --data need different files");
-	if (is_input(json) || is_input(r->save) ||
-	    (r->update && (is_input(r->data) || is_input(part))))
+	if (is_open_as(json, STDIN_FILENO) || is_open_as(r->save, STDIN_FILENO) ||
+	    (r->update && (is_open_as(r->data, STDIN_FILENO) || is_open_as(part, STDIN_FILENO))))
 		die("the standard input is a file, so nothing is written there");
+	if (is_open_as(r->again, STDOUT_FILENO) || is_open_as(r->data, STDOUT_FILENO))
+		die("the output goes into a file that is read, so nothing is written there");
 	for (size_t i = 0; i < r->n_lists; i++) {
 		const char *list = r->lists[i];
 
 		if (is_dash(list)) /* that is the input */
 			continue;
 		if (is_same(json, list) || is_same(r->save, list) || is_same(part, list) ||
-		    (r->update && is_same(r->data, list)))
+		    (r->update && is_same(r->data, list)) || is_open_as(list, STDOUT_FILENO))
 			die("%s is a list that was read, so nothing is written there", list);
 	}
 }
@@ -221,7 +227,7 @@ static void open_results(struct work *w, const struct request *r)
 {
 	bool to_screen = r->json && !strcmp(r->json, "-");
 
-	w->table = to_screen ? NULL : stdout;
+	w->table = to_screen || (r->no_output && r->json) ? NULL : stdout;
 	w->color = isatty(STDOUT_FILENO) && !getenv("NO_COLOR");
 	w->progress = !r->quiet && !r->again && isatty(STDERR_FILENO);
 	if (r->json) {
@@ -306,7 +312,7 @@ int main(int argc, char **argv)
 	struct request r = { 0 };
 	int end = 0;
 
-	fill_closed();
+	r.no_output = fill_closed();
 	signal(SIGPIPE, SIG_IGN); /* a write then fails, and OpenSSL has no flag against it */
 	if (read_options(&r, &w, argc, argv))
 		end = run(&w, &r);

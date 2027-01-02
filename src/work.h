@@ -46,6 +46,7 @@ struct request {
 	size_t n_lists;
 	bool update, dry, quiet, targets_named;
 	bool usual; /* "data" is the usual file, because none was named */
+	bool no_output; /* the shell closed it */
 	int found; /* what the program ends with if an update is missing, or 0 */
 };
 
