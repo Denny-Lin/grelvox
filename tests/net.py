@@ -427,9 +427,9 @@ for port in RESETS:
     resets(port)
 serve(9092, takes_time)
 serve(6034, dropbear)
-# a page about limits is no refusal: that would stand at the beginning
-manual = b"HTTP/1.1 200 OK\r\nServer: a\r\n\r\n%s<p>MySQL says: Too many connections</p>" % (b"<p>manual</p>" * 30)
-serve(6035, lines(b"", {b"GET": manual}, ends=True))
+# a word about limits far down in a greeting is no refusal: that would stand at the beginning
+rules = b"".join(b"220-Rule %d of this house: be kind.\r\n" % i for i in range(12))
+serve(6035, lines(rules + b"220 Too many connections are not welcome.\r\n", {}))
 serve(3128, endless)
 serve(6667, irc)
 serve(4730, loses)
