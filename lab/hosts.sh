@@ -277,9 +277,12 @@ while read -r ip name; do
     # On Rocky the packages themselves name the CVEs that they fix.
     docker exec "$name" sh -c 'command -v rpm > /dev/null && rpm -qa --changelog | grep -oE "CVE-[0-9]+-[0-9]+" | sort -u' > "../work/fixed-$name" || rm -f "../work/fixed-$name"
     docker cp -q "$name:/lab/skipped" "../work/skipped-$name" 2> /dev/null || true
-    # Without its open ports tests/truth.py cannot know what should be found there. Each computer has some.
-    sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$name")" -n ss -Hltnup > "../work/listening-$name" || true
-    [ -s "../work/listening-$name" ] || { echo "$name" >> ../work/not-built; echo "NOT BUILT: the open ports of $name are not known"; }
+    # RabbitMQ needs minutes to start. A list from before that lacks its ports, and nobody would miss what is not found there.
+    docker exec "$name" timeout 300 systemctl is-system-running --wait > /dev/null 2>&1 || true
+    # A part of the list is as bad as none: tests/truth.py takes from it what should be found.
+    if ! sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$name")" -n ss -Hltnup > "../work/listening-$name" || [ ! -s "../work/listening-$name" ]; then
+        rm -f "../work/listening-$name"; echo "$name" >> ../work/not-built; echo "NOT BUILT: the open ports of $name are not known"
+    fi
     docker exec -i "$name" bash < dates.sh > "../work/dates-$name" 2> /dev/null || true
     open=; for p in $(tr , ' ' < ports); do timeout 2 bash -c "</dev/tcp/$ip/$p" 2>/dev/null && open="$open $p"; done
     echo "$ip $name open:$open"

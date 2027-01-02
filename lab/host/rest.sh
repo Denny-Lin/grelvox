@@ -18,7 +18,7 @@ for p in openssh-server exim4-daemon-light lighttpd $tomcat tomcat9 rabbitmq-ser
     timeout 600 apt-get -qq -y install --no-install-recommends "$p" > /tmp/out 2>&1 || { echo "$p not installed: $(tail -1 /tmp/out)" >> /lab/skipped; dpkg --configure -a > /dev/null 2>&1; }
 done
 apt-get -qq -y -f install > /dev/null 2>&1
-dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${source:Package} ${source:Version}\n' | sed -n 's/^installed //p' > /lab/packages
+dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${source:Package} ${source:Version}\n' | sed -n 's/^installed //p' > /lab/packages || exit 1
 
 put() { mkdir -p "$(dirname "$1")"; cat > "$1"; }
 edit() { [ -f "$1" ] && sed -i "$2" "$1" || echo "no file $1" >> /lab/skipped; }
