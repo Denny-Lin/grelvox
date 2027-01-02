@@ -835,6 +835,11 @@ def marks(patches):
             for system in ("trixie", "bookworm")
         ]
         == [True, False],
+        "ClamAV that hides its version is a new one": [
+            {v.split("+")[0] >= "1.5" for v in group(system, "clamav", 3310, "version", b"COMMAND UNAVAILABLE\0")}
+            for system in ("jammy", "noble", "resolute", "bookworm")
+        ]
+        == [{True}, {True}, {True}, set()],
         "Transmission of Debian 12, which never got it": is_(bittorrent("bookworm"), {"mark": False}),
         "Dropbear with and without the repair": [
             [

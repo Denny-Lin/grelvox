@@ -34,6 +34,7 @@ def is_time(value, form):
         return False
 
 
+PAGES = {"Ubuntu": "https://ubuntu.com/security/", "Debian": "https://security-tracker.debian.org/tracker/"}
 SAME_PROGRAM = {993: 143, 995: 110, 465: 25, 636: 389, 15672: 5672, 749: 88}  # as in src/ports.c
 # The name of a site, then the path, the question and the place in the page (RFC 3986)
 LINK = r"https://[a-z\d-]+(\.[a-z\d-]+)+(/{0}*(\?({0}|\?)*)?(#({0}|\?)*)?)?".replace(
@@ -68,6 +69,8 @@ def unlike(value, schema, place):
         yield "%s cannot be %r" % (place, value)
     elif "const" in schema and not same(value, schema["const"]):
         yield "%s must be %r" % (place, schema["const"])
+    elif isinstance(value, str) and not value.strip():
+        yield "%s is empty" % place
     elif (
         kinds
         and type(value) in (int, float)
@@ -107,6 +110,8 @@ def word_for(score):
 
 def finding_faults(one, hosts):
     place = one["host"], one["port"] or 0, one["protocol"] or "-", one["source_package"], one["cve"]
+    if not re.fullmatch(r"CVE-\d{4}-\d{4,}", one["cve"], re.A):
+        yield "%r is not the name of a CVE" % one["cve"]
     if one["id"] != "%s/%d/%s/%s/%s" % place:
         yield "the id says something else than the fields"
     if (one["severity"] is None) != (one["severity_from"] is None):
@@ -115,12 +120,15 @@ def finding_faults(one, hosts):
         yield "the score %s is not %s" % (one["cvss"], one["severity"])
     if one["severity"] is None and one["cvss"] is not None:
         yield "a score without its word"
-    if one["link"].rpartition("/")[2] != one["cve"]:
-        yield "the link is not about this CVE"
     if one["host"] in hosts:
         yield from misfits(one, hosts[one["host"]])
     else:
         yield "its computer is not in the list"
+
+
+def pages_of(system):
+    """Where the pages about the CVEs of this system stand, or None if there is no such system"""
+    return next((page for family, page in PAGES.items() if re.fullmatch(family + r" \d+(\.\d+)?", system, re.A)), None)
 
 
 def misfits(one, host):
@@ -140,15 +148,20 @@ def misfits(one, host):
         and one["cvss"] is not None
     ):
         yield "the word of Ubuntu, although CVSS comes first on Debian"
-    if host["system"] and host["system"].startswith("Ubuntu") != ("//ubuntu.com/" in one["link"]):
-        yield "the link is about another system"
+    pages = pages_of(host["system"] or "")
+    if pages and one["link"] != pages + one["cve"]:
+        yield "the link is not the page about this CVE"
     if (one["certainty"] == "inferred" or one["probably_fixed"]) and host["updated_after"] is None:
         yield "nobody knows when its computer was updated"
 
 
 def host_faults(one):
     """Where the fields of a computer do not fit together"""
-    if one["system"] is None and (one["free_updates_until"] or one["updated_after"] or one["updated_before"]):
+    if one["system"] is not None and not pages_of(one["system"]):
+        yield "there is no system %r" % one["system"]
+    if (one["system"] is None) != (one["free_updates_until"] is None):
+        yield "only one of the system and the end of its updates"
+    if one["system"] is None and (one["updated_after"] or one["updated_before"]):
         yield "the days of a system that is not known"
     if one["system"] is None and any(service["judged"] for service in one["services"]):
         yield "a service is judged, but the system is not known"
@@ -201,13 +214,30 @@ def faults(result):
         yield from ("%s: %s" % (one["host"], fault) for fault in host_faults(one))
 
 
+def no_field_twice(fields):
+    """One of them would be lost, and nobody would hear of it"""
+    if twice(name for name, _ in fields):
+        raise ValueError("a field is there two times: %s" % twice(name for name, _ in fields))
+    return dict(fields)
+
+
+def faults_in(path):
+    """A file that cannot be read must not hide the faults of the next ones"""
+    try:
+        with open(path, encoding="utf-8") as file:
+            result = json.load(file, object_pairs_hook=no_field_twice)
+    except (OSError, ValueError, RecursionError) as error:
+        return ["cannot be read: %s" % error]
+    return list(faults(result))
+
+
 def main():
     if not sys.argv[1:]:
         sys.exit(__doc__)
+    sys.stdout.reconfigure(errors="backslashreplace")
     number = 0
     for path in sys.argv[1:]:
-        with open(path) as file:
-            wrong = list(faults(json.load(file)))
+        wrong = faults_in(path)
         number += len(wrong)
         for fault in wrong[:20]:
             print("WRONG", path, fault)

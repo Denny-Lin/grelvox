@@ -1,0 +1,32 @@
+name: Trial
+on:
+  push:
+    branches: [try-fixes]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        names: [u22r-now d12r-now, u24r-now d13r-now, u26r-now u24r-p2, u22m-now u24m-now u26m-now, d12m-now d13m-now, u22-nowhide d12-t1 u24-t1 d13-t1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          bash lab/hosts.sh ${{ matrix.names }}
+          cat work/hosts
+          python3 -c "import sys; sys.path[:0] = ['tests', 'lab']; import truth; [print('QUIET', one) for one in truth.quiet_servers(['work'], False)]; print('looked')"
+      - if: always()
+        run: while read -r ip name; do docker exec -i $name bash < lab/trial/look.sh 2>&1; done < work/hosts
+      - if: always()
+        run: python3 lab/ask.py work/hosts lab/ports lab/ports-udp --slow > work/raw.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trial-${{ strategy.job-index }}
+          path: work

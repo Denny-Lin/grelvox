@@ -13,5 +13,8 @@ printf '[files]\npath = /srv\n' > /etc/rsyncd.conf
 printf 'listener 1883 0.0.0.0\nallow_anonymous true\n' > /etc/mosquitto/conf.d/lab.conf
 printf '\nfrontend stats\n    mode http\n    bind *:8404\n    stats enable\n    stats uri /\n' >> /etc/haproxy/haproxy.cfg
 sed -i 's/^-l 127.0.0.1/-l 0.0.0.0/; s/^-l ::1//' /etc/memcached.conf
+sed -i 's/^MODE=.*/MODE=netserver/' /etc/nut/nut.conf
+echo 'LISTEN 0.0.0.0 3493' >> /etc/nut/upsd.conf
+printf '[dummy]\n driver = dummy-ups\n port = /etc/nut/dummy.dev\n' >> /etc/nut/ups.conf; echo 'ups.status: OL' > /etc/nut/dummy.dev
 [ -f /etc/default/rsync ] && sed -i 's/^RSYNC_ENABLE=.*/RSYNC_ENABLE=true/' /etc/default/rsync
 systemctl enable rsync ssh postfix dovecot smbd cups postgresql memcached snmpd slapd squid haproxy proftpd xrdp redis-server mosquitto

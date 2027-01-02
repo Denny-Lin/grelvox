@@ -53,7 +53,7 @@ PORTS = {
     783: ("spamd", {"": "spamassassin"}),
     873: ("rsync", {"": "rsync"}),
     1883: ("MQTT", {"": "mosquitto"}),
-    2181: ("ZooKeeper", {"": "zookeeper"}),
+    2181: ("ZooKeeper", {"": "zookeeper openjdk-lts"}),
     2379: ("etcd", {"": "etcd"}),
     3050: ("Firebird", {"": "firebird*"}),
     3128: ("Proxy", {"": "squid"}),
@@ -129,8 +129,9 @@ def read_names(work):
     """{address: name} of the computers"""
     with open(os.path.join(work, "hosts")) as file:
         lines = [line.split() for line in file]
-    if len(dict(lines)) < len(lines):  # one of them would be lost, and nobody would hear of it
-        sys.exit("WRONG: an address stands two times in %s/hosts" % work)
+    for what, names in zip(("an address", "a name"), zip(*lines)):  # one of them would be lost, and nobody would hear of it
+        if len(set(names)) < len(names):
+            sys.exit("WRONG: %s stands two times in %s/hosts" % (what, work))
     return dict(lines)
 
 

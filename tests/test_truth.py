@@ -68,7 +68,7 @@ def write(path, what):
         file.write(what if isinstance(what, str) else json.dumps(what))
 
 
-def write_work(work, usual, lab, ends=("0", "0"), raw=(), not_built="", computers=None, level="level1"):
+def write_work(work, usual, lab, ends=("0", "0"), raw=(), not_built="", skipped="", computers=None, level="level1"):
     """What the program and the computers leave behind. "computers": {name: (packages, open ports)}, where None is no file"""
     computers = computers or {NAME: computer(SSH)}
     write(os.path.join(work, "hosts"), "".join("192.0.2.%d %s\n" % one for one in enumerate(computers, 1)))
@@ -78,6 +78,8 @@ def write_work(work, usual, lab, ends=("0", "0"), raw=(), not_built="", computer
                 write(os.path.join(work, path), text)
     if not_built:
         write(os.path.join(work, "not-built"), not_built + "\n")
+    if skipped:
+        write(os.path.join(work, "skipped-" + NAME), skipped)
     for which, one, end in (("", usual, ends[0]), ("-lab", lab, ends[1])):
         write(os.path.join(work, level, "raw%s.json" % which), list(raw))
         write(os.path.join(work, level, "code" + which), end + "\n")
@@ -129,6 +131,14 @@ def several(*services, names=("d12-a", "d12-b", "d12-c", "d12-d", "d12-e"), last
     }
 
 
+def half_inferred(cves, *wanted):
+    """A case with these inferred ones at FTP, beside SSH where all are certain"""
+    good, more = several(SSH, FTP, names=(NAME,), last=100)
+    sure = found("certain", MISSING)
+    usual, lab = (result(sure, found("inferred", some, service=FTP), hosts=good["hosts"]) for some in (cves, MISSING))
+    return usual, lab, more, list(wanted)
+
+
 def same_in_both(made, *wanted):
     """A case of several() that gives the same for both lists of ports"""
     return made[0], made[0], made[1], both(*wanted)
@@ -171,23 +181,24 @@ CASES = {
         {},
         ["usual ports: too many wrong inferred ones"],
     ),
-    "one of a hundred inferred ones is wrong": (
-        result(found("inferred", MISSING[:99]), found("inferred", REPAIRED[:1])),
+    "one of a hundred inferred ones is wrong": half_inferred(MISSING[:99] + REPAIRED[:1]),
+    "one of 99 inferred ones is wrong": half_inferred(
+        MISSING[:98] + REPAIRED[:1], "usual ports: too many wrong inferred ones"
+    ),
+    "a good result does not hide a bad one": half_inferred(
+        MISSING + REPAIRED[:2], "usual ports: too many wrong inferred ones"
+    ),
+    "two fifths are certain or likely": (
+        result(found("certain", MISSING[:20]), found("likely", MISSING[20:40]), found("inferred", MISSING[40:])),
         GOOD,
         {},
         [],
     ),
-    "one of 99 inferred ones is wrong": (
-        result(found("inferred", MISSING[:98]), found("inferred", REPAIRED[:1])),
+    "less than two fifths are": (
         GOOD,
+        result(found("certain", MISSING[:39]), found("inferred", MISSING[39:])),
         {},
-        ["usual ports: too many wrong inferred ones"],
-    ),
-    "a good result does not hide a bad one": (
-        result(found("inferred", MISSING), found("inferred", REPAIRED[:2])),
-        result(found("inferred", MISSING)),
-        {},
-        ["usual ports: too many wrong inferred ones"],
+        ["all ports of the lab: too little is certain or likely: 39 of 100"],
     ),
     "one of a hundred fixed ones is missing": (
         result(found("certain", MISSING[1:]), found("maybe", MISSING[:1] + REPAIRED[:99], fixed=True)),
@@ -295,6 +306,26 @@ CASES = {
         {"computers": {NAME: ("", computer(SSH)[1])}},
         [NAME + ": no packages"],
     ),
+    "a server does not run": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: (computer(FTP, SSH)[0], computer(SSH)[1])}},
+        [NAME + ": vsftpd does not listen at port 21"],
+    ),
+    "a server could not be installed": (
+        GOOD,
+        GOOD,
+        {"skipped": "inn2 not installed: E: Sub-process /usr/bin/dpkg returned an error code (1)\n"},
+        [NAME + ": inn2 not installed: E: Sub-process"],
+    ),
+    "a server that this release does not have": (
+        GOOD,
+        GOOD,
+        {
+            "skipped": "inn2 not in this distribution\nasterisk not installed: E: Package 'asterisk' has no installation candidate\n"
+        },
+        [],
+    ),
     "a computer was not built": (GOOD, GOOD, {"not_built": "d13-now"}, ["not built: ['d13-now']"]),
 }
 BAD = result(GOOD["findings"], found("certain", REPAIRED[:1]))
@@ -327,12 +358,22 @@ def alone(name, *services, last=100, least=100):
     return several(*services, names=(name,), last=last, least=least)
 
 
+def guessing(name, sure):
+    """One computer where only so many of a hundred are certain, and the others inferred"""
+    made = alone(name, SSH)
+    return {**made[0], "findings": found("certain", MISSING[:sure]) + found("inferred", MISSING[sure:])}, made[1]
+
+
 ALL_THERE = several(FTP, SSH, last=100, least=100)
 MANY_THERE = several(SSH, names=["d12-%d" % i for i in range(10)], last=100)
 TOGETHER = {
     "nine tenths in all": together(alone("d12-a", SSH), alone("d12-b", SSH, last=80)),
     "less than nine tenths": together(
         alone("d12-a", SSH), alone("d12-b", SSH, last=79), wanted=["finds too little: 179 of 200"]
+    ),
+    "three fifths are certain or likely": together(guessing("d12-a", 60), guessing("d12-b", 60)),
+    "less than three fifths are": together(
+        guessing("d12-a", 60), guessing("d12-b", 59), wanted=["too little is certain or likely: 119 of 200"]
     ),
     "nothing at one port in one release": together(
         ALL_THERE, alone("d13-a", FTP, SSH, last=0), wanted=["finds too little at port 21 of d13: 0 of 100"]
@@ -406,10 +447,10 @@ def whole_lab(without="", more=""):
         return list(truth.other_computers(folders, True)), list(truth.other_computers(folders, False))
 
 
-def one_address(*names):
-    """What truth.py says if these computers have the same address in the list of one group"""
+def with_hosts(text):
+    """What truth.py says about a group with this list of computers"""
     with tempfile.TemporaryDirectory() as folder:
-        write(os.path.join(folder, "hosts"), "".join("192.0.2.1 %s\n" % name for name in names))
+        write(os.path.join(folder, "hosts"), text)
         try:
             return list(truth.other_computers([folder], False))
         except SystemExit as end:
@@ -417,14 +458,15 @@ def one_address(*names):
 
 
 TWICE = "u22-now is there 2 times"
-TWO_NAMES = "WRONG: an address stands two times in /hosts"
+ONE_ADDRESS, ONE_NAME = ("WRONG: %s stands two times in /hosts" % one for one in ("an address", "a name"))
 WHOLE = {
     "all computers of the lab": (whole_lab(), ([], [])),
     "one is not there": (whole_lab(without="u22-now"), (["web: not there: u22-now"], [])),
     "one that nobody judges is not there": (whole_lab(without="r9-now"), ([], [])),
     "one is there two times": (whole_lab(more="u22-now"), ([TWICE], [TWICE])),
-    "two computers with one address": (one_address("u22-now", "u22-better"), TWO_NAMES),
-    "the same in the other order": (one_address("u22-better", "u22-now"), TWO_NAMES),
+    "two computers with one address": (with_hosts("192.0.2.1 u22-now\n192.0.2.1 u22-better\n"), ONE_ADDRESS),
+    "the same in the other order": (with_hosts("192.0.2.1 u22-better\n192.0.2.1 u22-now\n"), ONE_ADDRESS),
+    "one name with two addresses": (with_hosts("192.0.2.1 u22-now\n192.0.2.2 u22-now\n"), ONE_NAME),
     "one more than in the list": (
         whole_lab(more="u22-better"),
         (["u22-better is not one of the computers in lab/hosts.sh"], []),
@@ -461,9 +503,11 @@ def main():
     if hidden:
         wrong += 1
         print("WRONG truth.py wants nothing at", hidden)
-    if not any("web: not there: " in one for one in judge(("a", GOOD, GOOD, {}), options=["--all"])[1]):
-        wrong += 1
-        print("WRONG nobody misses the other computers of the lab")
+    said = judge(("a", GOOD, GOOD, {}), options=["--all"])[1]
+    for start in ("web: not there: ", "no computer has vsftpd"):
+        if not any(one.startswith(start) for one in said):
+            wrong += 1
+            print("WRONG nobody says", start)
     if truth.summary(COUNT) != SUMMARY:
         wrong += 1
         print("WRONG the numbers are written as", truth.summary(COUNT))
@@ -478,7 +522,7 @@ def main():
         right = said.endswith(wanted) and bool(said) == bool(wanted)
         wrong += not right
         print("ok   " if right else "WRONG", name, "" if right else said)
-    print(wrong, "of", len(tries) + len(WHOLE) + len(LAB) + 4, "wrong")
+    print(wrong, "of", len(tries) + len(WHOLE) + len(LAB) + 5, "wrong")
     sys.exit(bool(wrong))
 
 

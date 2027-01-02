@@ -54,7 +54,7 @@ apt-get -qq -y install --no-install-recommends systemd systemd-sysv dbus iproute
 if [ "$role" = rest ]; then bash /lab/rest.sh "$quiet" "$state"; ready; exit; fi
 if [ "$role" = more ]; then
     apt-get -qq -y install --no-install-recommends openssh-server postfix dovecot-imapd dovecot-pop3d samba cups postgresql redis-server \
-        memcached snmpd slapd rsync squid haproxy proftpd-core mosquitto xrdp > /dev/null
+        memcached snmpd slapd rsync squid haproxy proftpd-core mosquitto xrdp nut-server > /dev/null
     dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${source:Package} ${source:Version}\n' | sed -n 's/^installed //p' > /lab/packages
     bash /lab/more.sh
     ready
