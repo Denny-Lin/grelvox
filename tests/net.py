@@ -727,6 +727,18 @@ small["jammy"] = {
         "secure": {"1.4.63-1ubuntu3": None, "1.4.63-1ubuntu3.1": 1677527912},
         "dates": {},
     },
+    "rabbitmq-server": {
+        "fixed": {},
+        "notices": {},
+        "pro": {},
+        "open": [],
+        "versions": ["3.9.13-1"],
+        "past": [],
+        "made": {},
+        "times": {},
+        "secure": {},
+        "dates": {"1650499200": "3.9.13-1"},
+    },
 }
 with open(os.path.join(FOLDER, "small.json"), "w") as file:
     json.dump(small, file)
@@ -739,6 +751,15 @@ with open(os.path.join(FOLDER, "fixed.json"), "w") as file:
         file,
     )
 fixed = run("--data", os.path.join(FOLDER, "small.json"), "--recheck", os.path.join(FOLDER, "fixed.json"))
+with open(os.path.join(FOLDER, "pages.json"), "w") as file:
+    page = b"HTTP/1.1 200 OK\r\nlast-modified: Thu, 21 Apr 2022 00:00:00 GMT\r\nserver: Cowboy\r\nvary: origin\r\n\r\n"
+    json.dump([kept(22, ssh + b"\r\n"), kept(15672, page + b"<title>RabbitMQ Management</title>", "http /")], file)
+pages = run("--data", os.path.join(FOLDER, "small.json"), "--recheck", os.path.join(FOLDER, "pages.json"))
+with open(os.path.join(FOLDER, "pages.json")) as file:
+    both_ports = [*json.load(file), kept(5672, b"AMQP\0\1\0\0", "start")]
+with open(os.path.join(FOLDER, "both-ports.json"), "w") as file:
+    json.dump(both_ports, file)
+both_ports = run("--data", os.path.join(FOLDER, "small.json"), "--recheck", os.path.join(FOLDER, "both-ports.json"))
 SHOWN = {
     "jammy": b"8.9p1 Ubuntu-3ubuntu0.10",
     "noble": b"9.6p1 Ubuntu-3ubuntu13.3",
@@ -1422,6 +1443,12 @@ tests = {
     and not made_up["two servers"]["text"].splitlines()[-1].startswith("0 certain"),
     "a second port of a known program": [host(made_up["two ports"])[key] for key in ("open_ports", "unknown_ports")]
     == [[22, 5672, 15672, 9999], [9999]],
+    "only the pages of a program answer": [(one["port"], one["version"]) for one in host(pages)["services"]][1:]
+    == [(15672, "3.9.13-1")]
+    and host(pages)["unknown_ports"] == []
+    and "not known" not in pages["text"],
+    "a strange program at the main port beside them": host(both_ports)["unknown_ports"] == [5672]
+    and "not known: 5672\n" in both_ports["text"],
     "says probably fixed only if something is": "probably fixed" not in made_up["two servers"]["text"]
     and "probably fixed" in fixed["text"],
     "a target that nobody would ask": refused["answers and a target"].returncode == 2

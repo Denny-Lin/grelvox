@@ -55,15 +55,19 @@ bool is_empty(const struct host *host)
 	       (!host->unfinished || starts_with(host->unfinished, "no answer"));
 }
 
-/* Whether anything is known about the program behind an open port */
+/* Whether anything is known about the program behind an open port. What is found at a second port
+ * of the same program can stand at its main one, but not the other way round. */
 bool knows_port(const struct report *report, int port)
 {
-	port = main_port(port);
-	for (size_t i = 0; i < report->n; i++)
-		if (!report->verdicts[i].udp && *report->verdicts[i].source != '?' &&
-		    report->verdicts[i].port &&
-		    plain_port(report->verdicts[i].port) == plain_port(port))
+	int main_one = plain_port(main_port(port));
+
+	for (size_t i = 0; i < report->n; i++) {
+		const struct verdict *verdict = &report->verdicts[i];
+
+		if (!verdict->udp && *verdict->source != '?' &&
+		    (verdict->port == port || verdict->port == main_one))
 			return true;
+	}
 	return false;
 }
 

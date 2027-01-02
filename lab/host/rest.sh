@@ -50,7 +50,7 @@ printf '[libdefaults]\ndefault_realm = LAB.TEST\n[realms]\nLAB.TEST = {\n kdc = 
 [ -d /etc/krb5kdc ] && touch /etc/krb5kdc/kadm5.acl  # the administration does not start without it
 command -v kdb5_util > /dev/null && kdb5_util create -s -r LAB.TEST -P labpassword > /dev/null 2>&1
 edit /etc/nagios/nrpe.cfg 's/^allowed_hosts=.*/allowed_hosts=172.30.0.0\/24/'
-# A newer Munin only tries IPv6 for "host *", which the computers of the lab do not have.
+# On some releases Munin only tries IPv6 for "host *", which the computers of the lab do not have.
 edit /etc/munin/munin-node.conf 's/^host \*/host 0.0.0.0/'
 echo 'allow ^172\.30\.0\.\d+$' >> /etc/munin/munin-node.conf
 mkdir -p /srv/git /srv/svn; svnadmin create /srv/svn/lab 2> /dev/null; git init -q --bare /srv/git/lab.git; touch /srv/git/lab.git/git-daemon-export-ok
