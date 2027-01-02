@@ -1,0 +1,81 @@
+# Makes the patch data new each day, tests it, and puts it where "grelvox --update" gets it. A failure only shows in the
+# run and sends no mail. Then the file of the day before stays, and the program says how old it is. If data/check.py
+# refuses a file that is right, delete the old one from the release "data" and start this by hand.
+name: Patch data
+
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+  push:
+    paths: ["data/**", .github/workflows/data.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: data-${{ github.ref }}
+
+jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Get the data of Ubuntu and Debian
+        run: |
+          set -o pipefail
+          sed 's/.*/- & -/' data/sources.txt | python3 -I lab/patches.py patches.json | tail -3
+          gzip -9n patches.json && ls -l patches.json.gz
+      - name: Compare it with the day before
+        run: |
+          code=$(curl -sSL --retry 3 -o old.json.gz -w '%{http_code}' "https://github.com/$GITHUB_REPOSITORY/releases/download/data/patches.json.gz")
+          case $code in
+            200) python3 -I data/check.py patches.json.gz old.json.gz ;;
+            404) echo "There is none yet"; python3 -I data/check.py patches.json.gz ;;
+            *) echo "WRONG: the old data: $code"; exit 1 ;;
+          esac
+      - name: Let the program use it
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq -y install --no-install-recommends libpcre2-dev libssl-dev libcurl4-openssl-dev zlib1g-dev > /dev/null
+          make -j4 grelvox > /dev/null
+          GRELVOX_DATA_URL="file://$PWD/patches.json.gz" ./grelvox --update --data used.json.gz
+          cmp patches.json.gz used.json.gz
+          echo '[{"ip": "192.0.2.1", "port": 22, "kind": "tcp", "question": "banner", "time": 1767225600, "closed": false, "answers": ["'$(printf 'SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6\r\n' | base64 -w0)'"]}]' > answer.json
+          ./grelvox -v --data used.json.gz --recheck answer.json > result.txt
+          head -5 result.txt; grep CVE-2024-6387 result.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: patches
+          path: |
+            patches.json.gz
+            data/NOTES.md
+
+  # Only this job may write, and it only passes the file on: it does not open it. Without a good file there is no
+  # artifact, and it stops at the first step.
+  publish:
+    needs: make
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: patches
+          path: new
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view data > /dev/null 2>&1 || gh release create data --latest=false --title "Patch data" --notes-file new/data/NOTES.md
+          for wait in 10 60 0; do
+            gh release upload data new/patches.json.gz --clobber && exit 0
+            sleep $wait
+          done
+          exit 1
