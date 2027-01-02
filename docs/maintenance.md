@@ -11,6 +11,7 @@ run on your own computer.
 | each Monday | the same | also leaves some sites out and looks whether the others give the same |
 | on the 1st of a month | [Lab](../.github/workflows/lab.yml), [Program](../.github/workflows/program.yml) | builds all test computers, asks them everything, and counts what is found and what is wrong |
 | on the 3rd of a month | [README](../.github/workflows/readme.yml) | installs the program by following the README |
+| when the list of packages or of releases changes | [Versions at the release](../.github/workflows/released.yml) | makes `data/released.json` again and looks whether it is the same |
 
 No failure sends a mail, and a run is shown as successful even if a job in it failed. So once a month:
 
@@ -33,7 +34,8 @@ Wait until it is out, and best until it had some security updates.
 2. Add packages with a new name, such as `php8.5`, to `data/sources.txt`.
 3. Add computers with it to `lab/hosts.sh`: one as it came out, one of today, and some of random days between.
 4. Push it to a branch. "Versions at the release" makes the new `data/released.json`; copy it from there. "Lab" shows how
-   the computers answer, "Program" what the program makes of it.
+   the computers answer. Then start "Program" by hand for this branch: it takes those answers and shows what the program
+   makes of them.
 5. Look at `WRONG` in both, and write the `BORDER` lines: the last package with the old answer, and the first one with the
    new answer. `tests/releases.py` looks for mistakes.
 
@@ -41,8 +43,9 @@ The other releases stay as they are: each has its own file, and the tests compar
 
 ## A release that gets no free updates any more
 
-Nothing has to be done. From the day in `UPDATES_UNTIL` on, the program says so. Never take its data out of the patch data:
-programs that people installed long ago still want it.
+Nothing has to be done. From the day after `UPDATES_UNTIL` the program says so. Debian then takes a release off its lists, so
+its part of the patch data stays as it was on the last day. Never take it out: programs that people installed long ago
+still want it.
 
 ## Another program to judge
 

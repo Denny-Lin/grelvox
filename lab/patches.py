@@ -368,7 +368,7 @@ def tracked(data):
     return many(json.loads(data))
 
 
-def debian():
+def debian(systems):
     """{source: {CVE: entry of the tracker}}"""
     try:
         return load(DEBIAN, tracked, needed=True, seconds=600)
@@ -376,13 +376,13 @@ def debian():
         instead("www.debian.org", problem)
     try:
         out = collections.defaultdict(dict)
-        for system in CODES["Debian"]:
+        for system in systems:
             load(OVAL % system, lambda data, system=system: oval(data, system, out), needed=True, seconds=600)
     except Down as problem:
         instead("Google's collection", problem)
         out = load(GOOGLE, google, needed=True, seconds=600)
     # The tracker also says which versions the archive has now.
-    for system in CODES["Debian"]:
+    for system in systems:
         for sites, where in ((DEBIAN_SITES, system), (SECURITY_SITES, system + "-security")):
             for source, version in packages(load(["%s/dists/%s/main/source/Sources.xz" % (site, where) for site in sites], packed, needed=True, seconds=600)):
                 for entry in out.get(source, {}).values():
@@ -585,6 +585,9 @@ class PatchData:
     def __init__(self, wanted, earlier):
         self.wanted, self.earlier = wanted, earlier
         self.out = {system: collections.defaultdict(empty) for system in see.SYSTEMS}
+        # Debian takes a release off its lists and sites when its updates end. Then it stays as it was on the last day.
+        self.ended = {system for system in CODES["Debian"] if see.SYSTEMS[system].until < ago(0) and system in earlier}
+        self.out.update({system: earlier[system] for system in self.ended})
         self.about = {}
 
     def make(self):
@@ -592,8 +595,9 @@ class PatchData:
         self.add_debian()
         for about in (about for system in see.SYSTEMS for about in self.out[system].values()):
             about["open"] = set(about["open"]) - about["fixed"].keys()
-        first = {system: released(system, self.wanted) for system in see.SYSTEMS}  # before the days: what is missing there ends the work
-        for system in see.SYSTEMS:
+        alive = [system for system in see.SYSTEMS if system not in self.ended]
+        first = {system: released(system, self.wanted) for system in alive}  # before the days: what is missing there ends the work
+        for system in alive:
             self.add_days(system, first[system])
         self.add_postgres_lines()
         repaired = {cve for system in see.SYSTEMS for about in self.out[system].values() for cve in (*about["fixed"], *about["pro"])}
@@ -646,9 +650,10 @@ class PatchData:
                         mine["notices"].update({cve: about["version"] for cve in notice["cves"] if cve.startswith("CVE-")})
 
     def add_debian(self):
-        for source, cves in debian().items():
+        alive = [system for system in CODES["Debian"] if system not in self.ended]
+        for source, cves in debian(alive).items():
             for cve, about in cves.items() if source in self.wanted else ():
-                for system in CODES["Debian"]:
+                for system in alive:
                     if system in about["releases"] and cve.startswith("CVE-"):
                         self.add_entry(self.out[system][source], cve, about["releases"][system])
 

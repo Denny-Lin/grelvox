@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   compare:
@@ -28,3 +29,17 @@ jobs:
       - name: Compare it with the one that is here
         run: |
           if cmp released.json data/released.json; then echo "It fits"; else echo "WRONG: copy the artifact to data/released.json"; exit 1; fi
+
+  failed:
+    needs: compare
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/failed.sh

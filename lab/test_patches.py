@@ -378,11 +378,33 @@ def main():
         now_and_then.append(url)
         return b"{}" if re.search("source_name=(openssh|squid)&", url) else page
     make(good, broken={"api.launchpad.net": moody})
+
+    def without_bookworm(url, page):
+        """Debian's list when the updates of bookworm have ended"""
+        found = {source: {cve: {**one, "releases": {system: about for system, about in one["releases"].items() if system != "bookworm"}} for cve, one in cves.items()} for source, cves in json.loads(page).items()}
+        left = patches.Page(json.dumps(found).encode())
+        left.made = page.made
+        return left
+
+    def ended(day, **how):
+        """The patch data if the updates of bookworm ended on this day"""
+        bookworm = patches.see.SYSTEMS["bookworm"]
+        before, bookworm.until = bookworm.until, day
+        try:
+            return make(good, **how)[0]
+        finally:
+            bookworm.until = before
+    yesterday, today = patches.ago(1), patches.ago(0)
+    hosts = {urllib.parse.urlsplit(site).hostname for site in (*patches.DEBIAN_SITES, *patches.SECURITY_SITES, patches.OVAL)}
+    gone = [ended(yesterday, broken={sites["tracker"]: without_bookworm}),
+            ended(yesterday, out=[sites["tracker"]], broken=dict.fromkeys(hosts, lambda url, page: None if "bookworm" in url else page))]
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "sources.txt")) as file:
         sources = set(file.read().split())
     lists = patches.DATED + patches.SHOWN + patches.BUILT + patches.TIMED
     followed = {source for source in sources for name in lists if re.fullmatch(name, source)}
     checks = {
+        "a release of Debian whose updates ended stays as it was": all(one is not patches.Down and sorted_(one) == sorted_(good) for one in gone),
+        "on the last day it is still asked for": ended(today, broken={sites["tracker"]: without_bookworm})["bookworm"] != good["bookworm"],
         "every name in the lists is a package": all(any(re.fullmatch(name, source) for source in sources) for name in lists),
         "programs with a new package for each version": {source for source in sources if re.match(r"(mariadb|mysql|php|tomcat|postgresql-\d)", source)} <= followed,
         "what Ubuntu repaired": app["fixed"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2]} and app["open"] == ["CVE-2024-3", "CVE-2024-4", "CVE-2024-6"],
