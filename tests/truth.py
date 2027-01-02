@@ -5,8 +5,9 @@
 LEVEL is the folder below each WORK with the results. There are two: with the usual ports, and with all ports of the lab.
 Each of them counts for itself. Ends with 1 if an update counts as certainly or likely missing that is not missing, if more
 than one of a hundred that are inferred or called probably fixed is wrong, if too little of what is missing is found (see
-gaps()), if a computer was not built, or if one is silent, not finished or called mixed. If the packages or open ports of a
-computer could not be read, or a port is open that is not in its list, nothing counts.
+gaps()), if a version is told that is not installed, if a computer was not built, or if one is silent, not finished or called
+mixed. Also if a package could not be installed there, or a server of lab/servers does not listen. If the packages or open ports
+of a computer could not be read, or a port is open that is not in its list, nothing counts.
 
 With several WORK more is wanted. One of them alone has few computers, so a service that is not recognised any more, or a few
 new CVEs that nobody can tell, look the same there. All together know the difference. No computer may be there two times, and
@@ -34,6 +35,7 @@ OF_ALL, OF_ONE_PORT = 9 / 10, 1 / 3
 SURE_OF_ALL, SURE_OF_ONE_GROUP = 3 / 5, 2 / 5
 # What runs there does not say enough to know its package. Nothing has to be found there.
 SILENT = {23, 1812, 3050, 3260, 5901, 64738}
+NOT_BEFORE_2 = {161}  # SNMP wants the word that the questions of level 2 know
 NOT_USUAL = {5070, 5301, 5302, 5303, 5304, 9092, 9095}  # nobody looks there without -p
 NOT_VALID = "NOT VALID, see below: "
 RESULTS = {"usual ports": "", "all ports of the lab": "-lab"}  # what stands behind "result" in the name of the file
@@ -61,9 +63,9 @@ def is_missing(patches, host, source, version, cve):
     return bool(about and version and see.misses(about, cve, version))
 
 
-def silent_ports(label):
+def silent_ports(level, label):
     """Where nothing has to be found"""
-    return SILENT | (NOT_USUAL if label == "usual ports" else set())
+    return SILENT | (NOT_BEFORE_2 if level == "level1" else set()) | (NOT_USUAL if label == "usual ports" else set())
 
 
 def count_findings(patches, work, label, findings, truth):
@@ -94,7 +96,7 @@ def is_version_of(told, package):
     told, package = score.see.plain(told), score.see.plain(package)
     number, _, update = told.rpartition("-") if "-" in told else (told, "", "")
     # some packages have their own sign behind the number: 11.8.10+ds-0+deb13u1
-    return bool(re.match(re.escape(number) + r"(?!\d)", package)) and package.endswith(update)
+    return bool(re.match(re.escape(number) + r"(?!\d)", package)) and package.endswith("-" + update if update else "")
 
 
 def wrong_versions(work, services):
@@ -194,7 +196,7 @@ def compare(patches, work, level, label, truth):
     print(os.path.basename(work), label, dict(count))
     return (
         count + count_computers(work, label, result, raw, end, names),
-        count_places(said, truth, silent_ports(label)),
+        count_places(said, truth, silent_ports(level, label)),
     )
 
 
@@ -252,10 +254,10 @@ def other_computers(works, all_of_them):
 
 
 def read_servers():
-    """[(pattern of a package, port)]"""
+    """[(pattern of a package, port, the letter of the computers or "" for all)]"""
     with open(os.path.join(os.path.dirname(score.__file__), "servers")) as file:
         rows = [line.split() for line in file if not line.startswith("#")]
-    return [(package, int(port)) for package, port in rows]
+    return [(package, int(port), role) for package, port, role, *_ in ([*row, ""] for row in rows)]
 
 
 def quiet_servers(works, all_of_them):
@@ -265,19 +267,22 @@ def quiet_servers(works, all_of_them):
         if name[:3] not in score.CODENAMES:
             continue
         packages = [line.split()[0] for line in read(work, "truth", name).splitlines() if line.strip()]
-        listening = score.read_listening(work, name)
-        for package, port in wanted:
-            there = [one for one in packages if re.fullmatch(package, one)]
+        listening, known = score.read_listening(work, name), set()
+        for package, port, role in wanted:
+            there = [one for one in packages if re.fullmatch(package, one) and role in name[3]]
             seen.update([package] if there else [])
             if there and not score.is_open(listening, port):
                 yield "%s: %s does not listen at port %d" % (name, there[0], port)
+            known.update([port] if there else [])
+        for port in sorted(score.PORTS.keys() - known):
+            if score.is_open(listening, port):
+                yield "%s: lab/servers does not say whose port %d is" % (name, port)
         path = os.path.join(work, "skipped-" + name)
         for line in read(path).splitlines() if os.path.exists(path) else ():
             if " not installed: " in line and "has no installation candidate" not in line:
                 yield "%s: %s" % (name, line)
-    for package, _ in wanted if all_of_them else ():
-        if package not in seen:
-            yield "no computer has " + package
+    for package in sorted({package for package, _, _ in wanted} - seen) if all_of_them else ():
+        yield "no computer has " + package
 
 
 def main():

@@ -20,7 +20,7 @@ struct sent {
 	struct text text;
 	double end, last; /* the time limits: after the last piece, and for all */
 	bool refused; /* nobody is at this port, and the computer says so */
-	bool over; /* it had all its time, or an answer came */
+	bool over; /* it was closed: an answer came, or a refusal, or its time was up */
 };
 
 struct visit {
