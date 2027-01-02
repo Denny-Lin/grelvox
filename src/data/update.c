@@ -49,9 +49,11 @@ static CURLcode get(const char *url, FILE *file, char *error)
 static bool download(const char *url, const char *path)
 {
 	char error[CURL_ERROR_SIZE] = "";
-	FILE *file = fopen(path, "wb");
+	FILE *file;
 	CURLcode result;
 
+	unlink(path); /* a link there would lead to another file */
+	file = fopen(path, "wb");
 	if (!file)
 		die("%s: %s", path, strerror(errno));
 	result = get(url, file, error);

@@ -44,13 +44,31 @@ static FILE *open_to_write(const char *path)
 	return file;
 }
 
+static bool is_dash(const char *path)
+{
+	return path && !strcmp(path, "-");
+}
+
+/* Looks at a file, also if it is already open: "-" is the input here. */
+static bool stat_of(const char *path, struct stat *out)
+{
+	int open;
+
+	if (is_dash(path) || !strcmp(path, "/dev/stdin"))
+		return !fstat(STDIN_FILENO, out);
+	if (sscanf(path, "/dev/fd/%d", &open) == 1)
+		return !fstat(open, out);
+	return !stat(path, out);
+}
+
+/* Nothing is lost if a terminal or /dev/null is there two times. */
 static bool is_same(const char *a, const char *b)
 {
 	struct stat x, y;
 
-	return a && b && strcmp(a, "-") && strcmp(b, "-") &&
-	       (!strcmp(a, b) ||
-		(!stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino));
+	return a && b &&
+	       (!strcmp(a, b) || (stat_of(a, &x) && stat_of(b, &y) && !S_ISCHR(x.st_mode) &&
+				  x.st_dev == y.st_dev && x.st_ino == y.st_ino));
 }
 
 /* Whether what is written there would stand between the lines on the screen. /dev/null and the like
@@ -112,9 +130,10 @@ static void choose_data(struct request *r, struct pool *pool)
 /* No file is written that is also read, or two times at once. */
 static void check_files(const struct request *r, struct pool *pool)
 {
+	const char *json = is_dash(r->json) ? NULL : r->json; /* that is the screen */
 	/* an update writes there first */
 	const char *part = r->update ? words(pool, "%s.part", r->data) : NULL;
-	const char *files[] = { r->json, r->save, r->again, r->data, part };
+	const char *files[] = { json, r->save, r->again, r->data, part };
 	const size_t n = sizeof(files) / sizeof(*files);
 
 	for (size_t a = 0; a < n; a++)
@@ -122,14 +141,9 @@ static void check_files(const struct request *r, struct pool *pool)
 			if (is_same(files[a], files[b]))
 				die("-o, --save, --recheck and --data need different files");
 	for (size_t i = 0; i < r->n_lists; i++)
-		if (is_same(r->json, r->lists[i]) || is_same(r->save, r->lists[i]) ||
+		if (is_same(json, r->lists[i]) || is_same(r->save, r->lists[i]) ||
 		    (r->update && is_same(r->data, r->lists[i])) || is_same(part, r->lists[i]))
 			die("%s is a list that was read, so nothing is written there", r->lists[i]);
-}
-
-static bool is_dash(const char *path)
-{
-	return path && !strcmp(path, "-");
 }
 
 static void check_request(struct request *r, struct pool *pool)
@@ -187,7 +201,7 @@ static void open_results(struct work *w, const struct request *r)
 	}
 	if (r->save)
 		w->saved = open_to_write(r->save);
-	if (is_same(r->json, r->save)) /* two names of one new file */
+	if (!to_screen && is_same(r->json, r->save)) /* two names of one new file */
 		die("-o and --save need different files");
 }
 

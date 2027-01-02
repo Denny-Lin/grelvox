@@ -788,8 +788,9 @@ def update(new, old=None):
     )
 
 
-def try_files(*options, keep, usual=False, links=()):
+def try_files(*options, keep, usual=False, links=(), given=os.devnull):
     """(number at the end, what it says, whether the file "keep" is as before) if the files of a request are the same one.
+    "given" is the file at the standard input.
     There are patches.gz (with "usual" also where it is if nobody names it), list, and answers.json and "-" with saved answers.
     Nobody is asked."""
     with tempfile.TemporaryDirectory() as folder:
@@ -798,7 +799,7 @@ def try_files(*options, keep, usual=False, links=()):
         files = {
             "answers.json": b"[]",
             "-": b"[]",
-            "list": b"192.0.2.1\n",
+            "list": b"127.0.0.1\n",
             "patches.gz": PACKED,
             "grelvox/patches.json.gz": PACKED,
         }
@@ -810,13 +811,19 @@ def try_files(*options, keep, usual=False, links=()):
             os.symlink(to, os.path.join(folder, name))
         with open(os.path.join(folder, "new"), "wb") as file:
             file.write(WHOLE)
-        done = subprocess.run(
-            [os.path.abspath(sys.argv[1]), "-q", *options],
-            cwd=folder,
-            env={**os.environ, "XDG_DATA_HOME": folder, "GRELVOX_DATA_URL": "file://" + os.path.join(folder, "new")},
-            capture_output=True,
-            timeout=100,
-        )
+        with open(os.path.join(folder, given), "rb") as file:
+            done = subprocess.run(
+                [os.path.abspath(sys.argv[1]), "-q", *options],
+                cwd=folder,
+                env={
+                    **os.environ,
+                    "XDG_DATA_HOME": folder,
+                    "GRELVOX_DATA_URL": "file://" + os.path.join(folder, "new"),
+                },
+                stdin=file,
+                capture_output=True,
+                timeout=100,
+            )
         with open(os.path.join(folder, keep), "rb") as file:
             return done.returncode, done.stderr.decode(), file.read() == files[keep]
 
@@ -863,6 +870,7 @@ updated |= {
 USUAL = "grelvox/patches.json.gz"
 NEW_DATA = ("--update", "--data")
 AGAIN = ("--recheck", "answers.json")
+LOOK = ("--data", "patches.gz", "-p", "1")
 same_files = {
     "new data into the answers": try_files(*NEW_DATA, "answers.json", *AGAIN, keep="answers.json"),
     "by another name": try_files(*NEW_DATA, "link", *AGAIN, keep="answers.json", links=[("link", "answers.json")]),
@@ -882,6 +890,51 @@ same_files = {
     "the result into data that is not there yet": try_files(
         *NEW_DATA, "first.gz", *AGAIN, "-o", "./first.gz", keep="answers.json"
     ),
+    "the result into the answers": try_files(
+        "--data", "patches.gz", *AGAIN, "-o", "./answers.json", keep="answers.json"
+    ),
+    "answers into the answers": try_files(
+        "--data", "patches.gz", *AGAIN, "--save", "./answers.json", keep="answers.json"
+    ),
+    "answers into the named data": try_files(*LOOK, "127.0.0.1", "--save", "./patches.gz", keep="patches.gz"),
+    "the result into the first part of new data": try_files(
+        *NEW_DATA, "patches.gz", *AGAIN, "-o", "patches.gz.part", keep="answers.json"
+    ),
+    "answers into the first part of new data": try_files(
+        *NEW_DATA, "patches.gz", "-p", "1", "127.0.0.1", "--save", "patches.gz.part", keep="patches.gz"
+    ),
+    "the first part of new data into a list": try_files(
+        *NEW_DATA, "patches.gz", "-iL", "list", "--dry-run", keep="list", links=[("patches.gz.part", "list")]
+    ),
+    "the result into a list": try_files(*LOOK, "-iL", "list", "-o", "./list", keep="list"),
+    "answers into a list": try_files(*LOOK, "-iL", "list", "--save", "./list", keep="list"),
+    "the result into a list at the input": try_files(*LOOK, "-iL", "-", "-o", "list", keep="list", given="list"),
+    "answers into a list at the input": try_files(
+        *LOOK, "--excludefile", "-", "127.0.0.1", "--save", "list", keep="list", given="list"
+    ),
+    "new data into a list at the input": try_files(
+        *NEW_DATA, "list", "-iL", "-", "--dry-run", keep="list", given="list"
+    ),
+    "the result into the answers at the input": try_files(
+        "--data",
+        "patches.gz",
+        "--recheck",
+        "/dev/stdin",
+        "-o",
+        "answers.json",
+        keep="answers.json",
+        given="answers.json",
+    ),
+    "the same by its number": try_files(
+        "--data",
+        "patches.gz",
+        "--recheck",
+        "/dev/fd/0",
+        "-o",
+        "answers.json",
+        keep="answers.json",
+        given="answers.json",
+    ),
 }
 # "-" is the screen or the input for some options, and for the others it was a file
 dashes = [
@@ -895,6 +948,9 @@ dashes = [
 other_files = [
     try_files(*NEW_DATA, "patches.gz", *AGAIN, "-o", "result.json", keep="answers.json"),
     try_files("--data", "patches.gz", "--recheck", "./-", "-o", "-", keep="-"),
+    try_files("--data", "patches.gz", "--recheck", "/dev/stdin", "-o", "-", keep="answers.json", given="answers.json"),
+    try_files("--data", "patches.gz", *AGAIN, "-o", os.devnull, keep="answers.json"),
+    try_files(*NEW_DATA, "patches.gz", keep="list", links=[("patches.gz.part", "list")]),  # a link that was left there
 ]
 
 
