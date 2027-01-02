@@ -1215,7 +1215,6 @@ def libraries(patches, system, ip, answers, out):
             mine = [
                 said for (i, p, s), said in out.items() if i == ip and p == answer["port"] and re.fullmatch(users, s)
             ]
-            # older releases have the same name
             named = (
                 any(said["kind"] == "exact" and not said.get("shared") for said in mine)
                 or any(
@@ -1223,9 +1222,8 @@ def libraries(patches, system, ip, answers, out):
                 )
                 and not any(
                     said.get("unknown")
-                    or said["source"] == "postfix"
-                    and not home.own_postfix
-                    and said.get("limits") == (None, None)
+                    # older releases show Postfix in the same way
+                    or said["source"] == "postfix" and not home.own_postfix and said.get("limits") == (None, None)
                     for said in mine
                 )
             )

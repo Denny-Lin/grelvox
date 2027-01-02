@@ -5,9 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SLACK                                                                                 \
-	(7 * DAY) /* between two packages, half of it for each. Updates come in parts to some \
-		     computers, and not every computer asks each day */
+/* Between two packages, half of it for each. Updates come in parts to some computers, and not every
+ * computer asks each day. */
+#define SLACK (7 * DAY)
 
 struct update {
 	const char *version;
@@ -75,8 +75,7 @@ static struct update *lines_of_updates(struct pool *pool, const struct source *a
 /* One program of the computer, with the packages that are possible for it */
 struct part {
 	struct verdict *verdict;
-	/* only an exact package tells the time: the version of a project can come from a container
-	 */
+	/* only an exact package tells the time: a version alone can come from a container */
 	bool exact;
 	struct update *lines; /* when each of the packages was the newest */
 	size_t n_lines;

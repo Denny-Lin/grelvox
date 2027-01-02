@@ -43,8 +43,7 @@ static int by_time(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-/* The times of the files that a web server sent, each once and sorted. None if there are too many.
- */
+/* The times of the files that a web server sent, each once, sorted. None if they are too many. */
 static size_t read_stamps(struct pool *pool, struct bytes text, int64_t stamps[MANY_DATES])
 {
 	struct list dates = { 0 };

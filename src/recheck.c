@@ -4,8 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A file without the entries about the computers, for example from before: what answered was open.
- */
+/* A file without entries about the computers, for example an old one: what answered was open. */
 static void list_open(struct host *host)
 {
 	host->open = take(&host->pool, (host->n + 1) * sizeof(*host->open));

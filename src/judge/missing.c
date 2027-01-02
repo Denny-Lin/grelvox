@@ -96,9 +96,9 @@ struct verdict judge_version(struct pool *pool, const struct data *data, int sys
 	struct list same, shown = { 0 };
 	bool is_whole = strchr(version, '-') != NULL;
 
-	/* No fix is known for any version of it, so nothing tells whether the package is of the
-	 * distribution. */
 	if (!about) {
+		/* No fix is known for any version of it, so nothing tells whether the package is
+		 * of the distribution. */
 		out.kind = is_whole ? UNLISTED : UPSTREAM;
 		out.unknown = true;
 		return out;

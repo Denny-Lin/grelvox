@@ -300,7 +300,7 @@ def run(*options):
             "-o",
             result,
             *([] if "--recheck" in options else ["--save", raw]),
-            *options
+            *options,
         )
         out, errors = process.communicate(timeout=100)
         took = time.time() - began
@@ -348,7 +348,9 @@ def stopped_at_udp():
     path = os.path.join(FOLDER, "stopped-udp.json")
     for port in (5070, 64738):
         udp_silent(port)
-    process = start("--data", os.path.abspath(sys.argv[2]), "-q", "--rate", "1", "-o", path, "-p", "5060,5070,64738", HERE)
+    process = start(
+        "--data", os.path.abspath(sys.argv[2]), "-q", "--rate", "1", "-o", path, "-p", "5060,5070,64738", HERE
+    )
     while not (first := heard()) and process.poll() is None:
         time.sleep(0.05)
     process.send_signal(signal.SIGINT)
@@ -1325,8 +1327,7 @@ tests = {
         seconds < 3 and code == 3 and not result["complete"] and not result["hosts"][0]["finished"]
         for seconds, code, result in stopped
     ),
-    "stopped between two questions with UDP": at_udp
-    == "stopped by the user; questions with UDP that were left out: 2",
+    "stopped between two questions with UDP": at_udp == "stopped by the user; questions with UDP that were left out: 2",
     "excluded": all(
         excluded(*o)
         for o in [

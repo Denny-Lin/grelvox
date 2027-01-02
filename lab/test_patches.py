@@ -792,7 +792,9 @@ def main():
         ),
         "on the last day it is still asked for": ended(today, broken={sites["tracker"]: without_bookworm})["bookworm"]
         != good["bookworm"],
-        "nothing about it is asked for any more": ended(yesterday, out=[sites["tracker"]], broken=dict.fromkeys(hosts, note))
+        "nothing about it is asked for any more": ended(
+            yesterday, out=[sites["tracker"]], broken=dict.fromkeys(hosts, note)
+        )
         and asked_for
         and not [url for url in asked_for if "bookworm" in url],
         "without an earlier file with it there is no new one": [

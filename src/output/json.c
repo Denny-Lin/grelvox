@@ -157,8 +157,7 @@ static void write_computer(FILE *to, const struct host *host, const struct repor
 	fputs("}", to);
 }
 
-/* "findings": how many there are so far; "number": how many computers were written before this one
- */
+/* "findings": how many there are so far; "number": how many computers stand before this one */
 void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings,
 		       size_t number, bool knows_attacks)
 {

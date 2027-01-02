@@ -1,5 +1,4 @@
-/* What the files share that judge the answers. see.c calls the others: see() there shows the order.
- */
+/* What the files share that judge the answers. see() in see.c shows in which order they work. */
 #ifndef JUDGE_H
 #define JUDGE_H
 
@@ -83,8 +82,7 @@ extern const char *const build_sources[2]; /* programs that show a build number 
 struct dated *dated_packages(const struct state *s, const struct seen *seen, size_t *n);
 const char *built_package(struct pool *pool, const struct source *about, const struct seen *seen);
 
-/* ---- missing.c: what is said about one program: which repairs it misses, and how certain that is
- * ---- */
+/* ---- missing.c: which repairs one program misses, and how certain that is ---- */
 
 struct verdict *verdict_of(struct state *s, int port, const char *source);
 void set_verdict(struct state *s, int port, bool udp, const char *source, struct verdict verdict);
@@ -99,8 +97,7 @@ struct verdict judge_version(struct pool *pool, const struct data *data, int sys
 bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below,
 		   struct verdict *out);
 
-/* ---- signs.c: signs that leave fewer packages: answers that a repair has changed, and the time of
- * the start ---- */
+/* ---- signs.c: answers that a repair has changed, and the time of the start ---- */
 
 int *direct_ports(struct state *s, size_t *n);
 bool is_behind(struct state *s, int port);

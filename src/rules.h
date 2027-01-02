@@ -4,14 +4,8 @@
 
 #include "systems.h"
 
-#define FRONT                                                                                        \
-	"Via|Age|X-Varnish|X-Cache(?:-[\\w-]+)?|X-Proxy-Cache|CF-Cache-Status|X-Served-By" /* what   \
-											      a      \
-											      server \
-											      in     \
-											      front  \
-											      adds   \
-											    */
+/* What a server in front adds */
+#define FRONT "Via|Age|X-Varnish|X-Cache(?:-[\\w-]+)?|X-Proxy-Cache|CF-Cache-Status|X-Served-By"
 #define CACHE "(?i)\\n(?:" FRONT "):"
 /* Tomcat sends none of these, so another server stands before it. Some send nothing either: see
  * direct_ports() */
@@ -24,9 +18,8 @@
 /* Names of systems that the data does not cover. A version alone never tells the system. */
 #define OTHERS \
 	"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\\b|\\.el\\d|Amazon|Oracle Linux|Gentoo|Raspbian|Arch Linux|(?:Free|Open|Net)BSD|\\((?:Unix|Win\\d\\d|Darwin)\\)"
-#define MUMBLE                                                                                 \
-	"\\0([\\x01-\\x09])([\\0-\\x63])(.)lab12345" /* 1.5.517 does not fit into one byte: it \
-							says 1.5.255 */
+/* 1.5.517 does not fit into one byte: it says 1.5.255 */
+#define MUMBLE "\\0([\\x01-\\x09])([\\0-\\x63])(.)lab12345"
 
 /* What in a version names a release, also one that is not supported */
 #define MARK \
@@ -56,11 +49,9 @@ struct mark {
 	const char *old, *new; /* the answer before the fix, and with it */
 	bool sure; /* nothing else can change the answer */
 	/* What is special about one program. Most rules have none of these. */
-	/* an answer with this can come out of the memory of a program in front, and tells nothing
-	 */
+	/* an answer with this can be an old one of a program in front, and tells nothing */
 	const char *cached;
-	/* only sure if an answer at the same port has this, and its group is the name of the family
-	 */
+	/* only sure if an answer at this port has it, and its group is the name of the family */
 	const char *names_family;
 	/* only sure at this port: at others a program in front can repair the broken question */
 	int sure_port;

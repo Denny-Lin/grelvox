@@ -2,8 +2,7 @@
  * the same questions. Dots in the patterns also match line ends. */
 #include "rules.h"
 
-/* {0} and {1} stand for the first two numbers of the version. Without ports: every port with TCP.
- */
+/* {0} and {1} are the first two numbers of the version. Without ports: every port with TCP. */
 const struct rule rules[] = {
 	{ { 22, 2222 }, "SSH-2.0-OpenSSH_([\\w.]+ (?:Ubuntu|Debian)-[\\w.+~]+)", "openssh" },
 	{ { 22, 2222 }, "SSH-2.0-OpenSSH_([\\w.]+)", "openssh" },
@@ -561,8 +560,7 @@ const size_t n_libraries = sizeof(libraries) / sizeof(*libraries);
 #define REPAIRED(source, cve, version) /* only for the patch data */
 #define BACKPORT(sign) .backport = sign,
 #define OWN_SSH(end, whole) .ssh_end = end CHANGED, .ssh = whole CHANGED,
-/* Who builds a package again for another release adds its name at the end, so the last one counts.
- */
+/* A package built again for another release has its name at the end, so the last one counts. */
 #define OWN_MARK(pattern) .mark = "(?i:" pattern ")(?!.*" MARK ")",
 #define GREETING(pattern) .greeting = pattern,
 #define OWN_POSTFIX(yes) .own_postfix = yes,

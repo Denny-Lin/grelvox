@@ -4,8 +4,8 @@
  * counts: this is what runs, not what is installed. */
 #include "judge.h"
 
-/* What the answers to one question show of the library */
-/* the repair; both if two services differ */
+/* What the answers to one question show: the library before the repair or after it, or both if two
+ * services differ */
 enum library_shown { NO_SIGN = 0, BEFORE = 1, AFTER = 2 };
 
 /* Whether older releases show this program in the same way */

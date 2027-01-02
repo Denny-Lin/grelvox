@@ -113,8 +113,7 @@ struct day {
 	int64_t time;
 };
 
-/* A package, and the two short forms of its version that servers show: see plain() and upstream()
- */
+/* A package and the short forms of its version that servers show: see plain() and upstream() */
 struct version {
 	const char *name, *plain, *upstream;
 };

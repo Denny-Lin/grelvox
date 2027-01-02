@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   format:
@@ -35,3 +36,17 @@ jobs:
           retention-days: 14
       - name: Nothing may be left to do
         run: if [ -s format.patch ]; then echo "WRONG form, see the artifact"; exit 1; fi
+
+  failed:
+    needs: format
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/failed.sh

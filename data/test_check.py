@@ -49,7 +49,9 @@ def ready(data):
 
 def with_updates(packages):
     """The names of those that had an update"""
-    return [source for source, about in sorted(packages.items()) if source != "linux" and len(about.get("past") or ()) > 1]
+    return [
+        source for source, about in sorted(packages.items()) if source != "linux" and len(about.get("past") or ()) > 1
+    ]
 
 
 def few(data):

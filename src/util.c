@@ -242,8 +242,7 @@ struct bytes base64(struct pool *pool, struct bytes from)
 	return out;
 }
 
-/* Patterns are made ready once and kept, by the text itself: a pattern can stand in several tables.
- */
+/* Patterns are made ready once and kept by their text: one can stand in several tables. */
 struct ready {
 	struct ready *next;
 	const char *pattern;

@@ -33,8 +33,7 @@ static struct bytes spoken_text(struct pool *pool, const struct answer *answer,
 	return done(&out);
 }
 
-/* The answer without what no rule reads. A server can send anything, and a long answer costs time.
- */
+/* The answer without what no rule reads: a server can send anything, and length costs time. */
 static void shorten(struct pool *pool, struct seen *seen)
 {
 	const struct answer *answer = seen->answer;

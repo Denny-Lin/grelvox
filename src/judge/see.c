@@ -197,8 +197,7 @@ static void lower_doubtful(struct state *s, bool proof)
 	for (size_t i = 0; i < s->report.n; i++) {
 		struct verdict *verdict = &s->report.verdicts[i];
 
-		/* an exact package may be in a container: it says nothing about the other services
-		 */
+		/* an exact package may be in a container: it says nothing about the others */
 		if (!s->confirmed || s->report.apart)
 			for (size_t f = 0; verdict->about && f < verdict->about->n_fixes; f++)
 				if (verdict->level[f] == LIKELY)
