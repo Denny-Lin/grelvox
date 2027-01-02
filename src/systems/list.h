@@ -7,8 +7,10 @@
  * What is left outside of this folder:
  *   docs/grelvox.1, README.md   name the system
  *   data/sources.txt            packages with a new name, such as php8.5
+ *   data/released.json          made by data/released.py: what the release had on its first day
  *   tests/net.py                SHOWN: how its SSH server greets
  *   lab/hosts.sh, lab/host/     computers with it, and both lists of them in .github/workflows (lab.yml, program.yml)
+ *   .github/workflows/readme.yml  the systems on which the README is tried
  *
  * NAME           the family, the number and the code name
  * RELEASED       the day of the release

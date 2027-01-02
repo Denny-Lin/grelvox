@@ -3,6 +3,7 @@ mistake there, and whether something of another system was left in a file that b
 
   python3 tests/releases.py tests/dump
 """
+import json
 import os
 import re
 import shutil
@@ -68,7 +69,16 @@ def main():
         manual = re.search(r"It knows .*", file.read())[0]
     with open(os.path.join(HERE, "tests", "net.py")) as file:
         shown = file.read()
+    with open(os.path.join(HERE, "data", "released.json")) as file:
+        released = json.load(file)
+    with open(os.path.join(HERE, "data", "sources.txt")) as file:
+        sources = set(file.read().split())
+    with open(os.path.join(HERE, ".github", "workflows", "readme.yml")) as file:
+        tried = file.read()
+    with open(os.path.join(HERE, "src", "systems", "list.h")) as file:
+        listed = set(re.findall(r'#include "([^"]+)"', file.read()))
     checks = {"the program and the scripts read the same": subprocess.run(sys.argv[1], stdout=subprocess.PIPE, check=True).stdout.decode().split("\n")[:-1] == list(expected())}
+    checks["each file of a system stands in the list"] = {file for file in os.listdir(os.path.join(HERE, "src", "systems")) if file.endswith(".h")} == listed | {"list.h"}
     for what, (*change, who) in MISTAKES.items():
         checks["%s: noticed by %s" % (what, who)] = noticed(*change) == who
     for code, its in see.SYSTEMS.items():
@@ -83,6 +93,8 @@ def main():
             "each border goes up": all(older(*border) for border in its.borders.values()),
             "no border of another system": not any(re.search(mark, version) for mark in others for border in its.borders.values() for version in border),
             "a test has an SSH server with it": re.search(r'(?m)^SHOWN = .*"%s": b"' % code, shown) is not None,
+            "data/released.json has all packages for it": released.get(code, {}).keys() == sources,
+            "the README is tried on it": '"%s:%s"' % (its.family.lower(), its.number) in tried,
             "the manual names it": re.search(r"\b%s\b.*\b%s\b" % (its.family, re.escape(its.number)), manual) is not None}.items()})
     for what, fine in checks.items():
         print("ok   " if fine else "WRONG", what)

@@ -539,6 +539,7 @@ class Computer:
 
 def read(raw, patches):
     """{(address, port, kind): {"system", "source", "version", "kind", "open", "maybe", "newest"}}"""
+    patches = {**{system: {} for system in SYSTEMS}, **patches}  # a file can lack a release
     hosts = collections.defaultdict(list)
     for answer in raw:
         if answer.get("answers"):

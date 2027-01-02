@@ -410,6 +410,7 @@ def times(patches):
         "without SSH one program speaks only for its own port": "guess" not in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
         "without SSH two programs speak for the computer": "guess" in ask(patches, (3306, "greeting", mysql(b"8.0.45-0ubuntu0.22.04.1")), (53, "version", b"9.18.39-0ubuntu0.22.04.3-Ubuntu"), (873, "greeting", hello)).get(("a", 873, "rsync"), {}),
         "SSH for subscribers": {said["system"] for said in pro} == {"jammy"} and not pro[0]["open"] and pro[1]["open"] and pro[2]["maybe"] and not pro[2]["likely"] and not pro[2]["open"],
+        "a release without data": ask({code: one for code, one in patches.items() if code != "jammy"}, (22, "banner", b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.4~bpo22.04.1\r\n"))["a", 22, "openssh"]["kind"] == "unlisted",
         "a date of two releases": alone and beside is None,
         "an old image of PHP does not date its computer": told((8080, "http /", HTTP + b"X-Powered-By: PHP/8.1.2\r\n\r\n"))["guess"] in (None, told()["guess"]),
         "a kernel that still runs": told(ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n")["guess"] == (told((9100, "http /metrics", kernel), ssh=b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18\r\n"))["guess"],
