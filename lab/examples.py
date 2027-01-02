@@ -139,6 +139,7 @@ EXAMPLES = [  # port, question, program, the version that the rule finds (None: 
     (123, "readvar", "ntpsec", "1.2.1", b'system="Linux/6.1.0", version="ntpd ntpsec-1.2.1",\r\n'),
     (3478, "binding", "coturn", "4.5.2", b"\0\x08\0\x01\r\x97\xac\x1e\0\x0c\x80\x22\0\x18Coturn-4.5.2 'dan Eider'"),
     (3050, "version", "firebird3.0", "3.0", b"LI-V6.3.8.33535 Firebird 3.0"),
+    (3050, "version", "firebird4.0", "4.0", b"LI-V6.3.5.3140 Firebird 4.0"),
     (9102, "version", "bacula", "9.6.7", b"2000 OK Bacula 9.6.7 (10 December 2020)"),
     (
         445,

@@ -810,7 +810,7 @@ def main():
             any(re.fullmatch(name, source) for source in sources) for name in lists
         ),
         "programs with a new package for each version": {
-            source for source in sources if re.match(r"(mariadb|mysql|php|tomcat|postgresql-\d)", source)
+            source for source in sources if re.match(r"(firebird|mariadb|mysql|php|tomcat|postgresql-\d)", source)
         }
         <= followed,
         "what Ubuntu repaired": app["fixed"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2]}

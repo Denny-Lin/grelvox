@@ -338,7 +338,7 @@ def named(said, version, system):
     )
 
 
-WITH_NUMBER = ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0")  # here the number belongs to the name
+WITH_NUMBER = ("bind9", "exim4", "icecast2", "inn2", "krb5")  # here the number belongs to the name
 
 
 class Score:

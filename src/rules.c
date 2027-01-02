@@ -78,7 +78,7 @@ const struct rule rules[] = {
 	{ { 11300 }, "version: \\\"?([\\d.]+)", "beanstalkd" },
 	{ { 123 }, "version=\"ntpd ntpsec-([\\d.]+)", "ntpsec" },
 	{ { 3478 }, "Coturn-([\\d.]+)", "coturn" },
-	{ { 3050 }, "Firebird ([\\d.]+)", "firebird3.0" },
+	{ { 3050 }, "Firebird ([\\d.]+)", "firebird{0}.{1}" },
 	{ { 9102 }, "Bacula ([\\d.]+)", "bacula" },
 };
 const size_t n_rules = sizeof(rules) / sizeof(*rules);

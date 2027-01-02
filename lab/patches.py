@@ -186,7 +186,7 @@ TIMED = [
     "clamav",
     "coturn",
     "etcd",
-    "firebird3.0",
+    r"firebird[\d.]+",
     "influxdb",
     "inn2",
     "kamailio",

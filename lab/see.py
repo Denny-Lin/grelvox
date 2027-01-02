@@ -92,7 +92,7 @@ RULES = [
     ({11300}, rb"version: \"?([\d.]+)", "beanstalkd"),
     ({123}, rb'version="ntpd ntpsec-([\d.]+)', "ntpsec"),
     ({3478}, rb"Coturn-([\d.]+)", "coturn"),
-    ({3050}, rb"Firebird ([\d.]+)", "firebird3.0"),
+    ({3050}, rb"Firebird ([\d.]+)", "firebird{0}.{1}"),
     ({9102}, rb"Bacula ([\d.]+)", "bacula"),
 ]
 
