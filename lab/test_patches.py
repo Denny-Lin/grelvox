@@ -40,7 +40,8 @@ ROWS = re.findall(
 
 
 def version(system, number):
-    """The release has number 0; 1 and 2 are its updates. 3 came to Debian with a point release and repairs nothing."""
+    """The release has number 0; 1 and 2 are its updates. 3 repairs nothing: it came to
+    Debian with a point release, and only the archive of Ubuntu names it."""
     return "1.0-1" + (
         ""
         if not number
@@ -342,11 +343,16 @@ class World:
         ]
         return "".join(rows + ["[%s] %s-0 old\n" % ("02 Jul 2002" if kind == "DSA" else "02 Jun 2014", kind)]).encode()
 
+    def in_log(self, system, source):
+        """The versions that the changelog of a package names"""
+        return (*self.numbers, 3) if system in UBUNTU and source == "redis" and 2 in self.numbers else self.numbers
+
     def log(self, system, source):
         """A changelog, the newest entry first"""
         days = {
             0: datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
             **{n: day - datetime.timedelta(days=1) for n, day in self.days.items()},
+            3: self.days[2],
         }
         return "\n".join(
             "%s (%s) x; urgency=medium\n\n  * Change.\n\n -- A <a@b>  %s\n"
@@ -355,7 +361,7 @@ class World:
                 version(system, n),
                 (days[n] + datetime.timedelta(seconds=len(source))).strftime("%a, %d %b %Y %H:%M:%S +0000"),
             )
-            for n in reversed(self.numbers)
+            for n in reversed(self.in_log(system, source))
         ).encode()
 
     def packed(self, system, source):
@@ -422,7 +428,7 @@ class World:
             )
         if host in ("changelogs.ubuntu.com", "launchpad.net"):
             source, name = re.search(r"/([^/]+)_([^/]+?)(?:/changelog|\.debian\.tar\.xz)$", path).groups()
-            system = next((s for s in UBUNTU for n in self.numbers[1:] if name == version(s, n)), None)
+            system = next((s for s in UBUNTU for n in self.in_log(s, source)[1:] if name == version(s, n)), None)
             if not system or host == "changelogs.ubuntu.com" and ("/main/" in path) != (source != "squid"):
                 return None
             return self.log(system, source) if host == "changelogs.ubuntu.com" else self.packed(system, source)
@@ -457,6 +463,14 @@ class World:
                     )
                 )
             ]
+            if re.search("source_name=(redis|linux)&", query) and 2 in self.numbers:
+                entries.append(
+                    {
+                        "pocket": "Updates",
+                        "source_package_version": version(system, 3),
+                        "date_published": self.iso(2, 1),
+                    }
+                )
             first = "ws.start" not in query
             return json.dumps(
                 {
@@ -604,7 +618,7 @@ def main():
     app, day = good["jammy"]["app"], 86400
     u = [version("jammy", n) for n in range(3)]
     d = [version("bookworm", n) for n in range(3)]
-    squid, shop = good["bookworm"]["squid"], good["jammy"]["openssh"]
+    squid, shop, rebuilt = good["bookworm"]["squid"], good["jammy"]["openssh"], good["jammy"]["redis"]
     redis, point = good["bookworm"]["redis"]["made"], int(POINT.timestamp())
     made = [
         int(datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc).timestamp()) + 5,
@@ -696,13 +710,9 @@ def main():
             re.sub(rb"\(.*?\)", b"(1.0-1+deb12u1.1)", re.sub(rb" \d{4} ", b" 2072 ", first), count=1) + b"\n" + log
         )
 
-    def came_late(system, debian):
+    def came_late(system):
         """What counts if the changelog has another year than the archive: the machine of Ubuntu is right, and for Debian nobody knows"""
-        given, patches.ubuntu_days = patches.ubuntu_days, lambda *_: {"1-1": {"Security": seconds[1]}}
-        try:
-            return patches.came(system, "app", {"1-1": seconds[1] + 300 * day}, debian)
-        finally:
-            patches.ubuntu_days = given
+        return patches.came(system, "app", {"1-1": seconds[1] + 300 * day}, {"app": {"1-1": {"Security": seconds[1]}}})
 
     def still_to_come(data):
         days = [
@@ -836,6 +846,11 @@ def main():
         and sorted(good["bookworm"]["redis"]["built"].values()) == d
         and good["jammy"]["apache2"]["dates"]
         == {str(seconds[n] - day + 7): u[n] for n in (1, 2)} | {str(made[0] + 2): u[0]},
+        "an update of Ubuntu that repairs nothing": version("jammy", 3) in rebuilt["past"]
+        and rebuilt["times"][version("jammy", 3)] > rebuilt["times"][u[2]]
+        and rebuilt["secure"][version("jammy", 3)] is None
+        and make(good, broken={"api.launchpad.net": lambda url, page: b"{}"})[0]["jammy"]["redis"] == rebuilt
+        and version("jammy", 3) not in good["jammy"]["linux"]["past"],
         "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]}
         and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
         "a PostgreSQL whose line no site has yet": lines_of("14.0-1", wanted=(14, 16, 19))
@@ -886,10 +901,9 @@ def main():
         ]["times"][d[2]]
         == seconds[2] - day + len("squid")
         and good["bookworm"]["squid"]["times"][d[2]] == seconds[2] - seconds[2] % day,
-        "a changelog of Ubuntu with a day that is a year too late": came_late("jammy", None)
+        "a changelog of Ubuntu with a day that is a year too late": came_late("jammy")
         == ({"1-1": seconds[1]}, {"1-1": seconds[1]})
-        and came_late("bookworm", {"app": {"1-1": {"Security": seconds[1]}}})
-        == ({"1-1": seconds[1] + 300 * day}, {"1-1": None}),
+        and came_late("bookworm") == ({"1-1": seconds[1] + 300 * day}, {"1-1": None}),
         "how many severities may be taken back": patches.TAKEN_BACK == 50,
         "without that error": same(broken={"salsa.debian.org": lambda url, page: page}),
         "an archive that is two days late": make(good, broken={CANONICAL[0]: two_days_late})[0]["about"]["newest"]

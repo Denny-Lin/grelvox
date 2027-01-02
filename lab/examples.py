@@ -64,6 +64,13 @@ EXAMPLES = [  # port, question, program, the version that the rule finds (None: 
         9090,
         "http /version",
         "prometheus",
+        "2.45.3+ds-2ubuntu0.9",
+        WEB + b'\r\n{"version":"2.45.3+ds","revision":"2.45.3+ds-2ubuntu0.9","branch":"debian/sid"}',
+    ),
+    (
+        9090,
+        "http /version",
+        "prometheus",
         "2.31.2",
         WEB + b'\r\n{"version":"2.31.2","revision":"411021ada9ab41095923b8d2df9365b632fd40c3","branch":"HEAD"}',
     ),

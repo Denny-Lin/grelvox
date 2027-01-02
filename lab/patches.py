@@ -655,26 +655,35 @@ def ubuntu_days(system, source):
     return out
 
 
-def came(system, source, made, debian, before=None):
-    """(times, secure) of the versions in "made" {version: date in the changelog, or None if it does not stand there}.
-    "debian": what debian_days() gave, or why it gave nothing; None for Ubuntu. "before": what the earlier file said
-    about this package. That is enough for a day on which no site tells it."""
+def ubuntu_updates(system, source, named, before):
+    """({source: the days of its versions} or why there are none, all versions that this release had). "named": those that the
+    data of the CVEs names. It lacks updates that repair none, and the program would take those for another release."""
     try:
-        if isinstance(debian, Down):
-            raise debian
-        found = ubuntu_days(system, source) if debian is None else debian.get(source, {})
+        days = ubuntu_days(system, source)
     except Down as problem:
+        return problem, named | {*before.get("past", ())}
+    updates = {version for version, parts in days.items() if parts.keys() & {"Security", "Updates"}}
+    return {source: days}, named | {v for v in updates if not all(older(v, other) for other in named)}
+
+
+def came(system, source, made, days, before=None):
+    """(times, secure) of the versions in "made" {version: date in the changelog, or None if it does not stand there}.
+    "days": {source: {version: {part of the archive: when it came}}}, or why there are none. "before": what the earlier file
+    said about this package. That is enough for a day on which no site tells it."""
+    if isinstance(days, Down):
         if not before:
-            raise
-        instead("the days of the earlier file", problem)
+            raise days
+        instead("the days of the earlier file", days)
         found = None
+    else:
+        found = days.get(source, {})
     times, secure = {}, {}
     for version, date in made.items():
         if found is None and version in before.get("times", {}) and version in before.get("secure", {}):
             times[version], secure[version] = before["times"][version], before["secure"][version]
             continue
         parts = {part: when for part, when in (found or {}).get(version, {}).items() if is_past(when)}
-        if debian is not None:  # People write these days. Nobody can get a version some days before it was made.
+        if system in CODES["Debian"]:  # People write these days. Nobody can get a version some days before it was made.
             parts = {part: when for part, when in parts.items() if when >= (date or 0) - 3 * see.DAY}
         if not parts and date is None:
             continue
@@ -889,11 +898,12 @@ class PatchData:
 
     def add_changelog(self, system, source, days):
         about, before = self.out[system][source], self.earlier.get(system, {}).get(source, {})
+        mine = about["versions"]
+        if system in CODES["Ubuntu"] and source != "linux":
+            days, mine = ubuntu_updates(system, source, mine, before)
+        problem = "no site has the one of %s %s" % (system, source)
         try:
-            (found, names), problem = dates(system, source, about["versions"]), "no site has the one of %s %s" % (
-                system,
-                source,
-            )
+            found, names = dates(system, source, mine)
         except Down as down:
             if not before.get("made"):
                 raise
@@ -903,7 +913,7 @@ class PatchData:
             found, names = {date: version for version, date in before["made"].items()}, set(before["past"])
         # A changelog also names versions of older and of test releases. Those were never in this one.
         own = "deb" + see.SYSTEMS[system].number
-        mine = about["versions"] | {v for v in names | set(found.values()) if system in CODES["Debian"] and own in v}
+        mine = mine | {v for v in names | set(found.values()) if system in CODES["Debian"] and own in v}
         found = {date: version for date, version in found.items() if version in mine}
         made = {version: date for date, version in found.items()}
         about["past"], about["made"] = sorted(mine), made

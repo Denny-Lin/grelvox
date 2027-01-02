@@ -1119,13 +1119,17 @@ def times(patches):
         "Chan": "Sat, 01 Oct 2023 - Debian 12.2 released\napp (1-1+deb12u2) bookworm; urgency=medium\nSat, 10 Jun 2023 - Debian 12.0 released\n",
     }
 
-    def stubbed(name, stub, call):
-        given = getattr(data, name)
-        setattr(data, name, stub)
+    def outcome(call):
         try:
             return call()
         except (ValueError, KeyError, TypeError, SystemExit) as error:
             return type(error)
+
+    def stubbed(name, stub, call):
+        given = getattr(data, name)
+        setattr(data, name, stub)
+        try:
+            return outcome(call)
         finally:
             setattr(data, name, given)
 
@@ -1197,6 +1201,7 @@ def times(patches):
         raise data.Down("x")
 
     day, line = see.DAY, {"times": {"1": 9, "2": 20, "3": 30}}
+    noble, apache = b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.3\r\n", HTTP + b"Server: Apache/2.4.58 (Ubuntu)\r\n\r\n"
     checks = {
         "the time of SSH tells the package of rsync": right
         and told()["guess"] | told()["likely"] == right
@@ -1399,10 +1404,11 @@ def times(patches):
             if version not in {*patches[code][source]["versions"], *patches[code][source].get("past", [])}
         ]
         == [],
-        "a package that only the release had": stubbed(
-            "ubuntu_days",
-            lambda *_: {"1": {"Release": 1}, "2": {"Updates": 2}, "3": {"Security": 1700000000}},
-            lambda: data.came("jammy", "app", {"1": 1, "2": 2, "3": 3}, None),
+        "a package that only the release had": data.came(
+            "jammy",
+            "app",
+            {"1": 1, "2": 2, "3": 3},
+            {"app": {"1": {"Release": 1}, "2": {"Updates": 2}, "3": {"Security": 1700000000}}},
         )[1]
         == {"1": None, "2": None, "3": 1700000000},
         "a list that broke off": debian(DSA="[01 Aug 2023] DSA-1 app\n")
@@ -1547,14 +1553,62 @@ def times(patches):
         ]
         == [False, False, True, True],
         "the days of the earlier file": [
-            stubbed("ubuntu_days", down, lambda: data.came("jammy", "app", {"1": 5, "2": 2 * 10**9}, debian_, before))
-            for debian_, before in (
-                (None, {"times": {"1": 7}, "secure": {"1": 8}}),
-                (data.Down("x"), {"times": {"1": 7}, "secure": {"1": 8}}),
-                (None, None),
+            outcome(lambda: data.came(system, "app", {"1": 5, "2": 2 * 10**9}, data.Down("x"), before))
+            for system, before in (
+                ("jammy", {"times": {"1": 7}, "secure": {"1": 8}}),
+                ("bookworm", {"times": {"1": 7}, "secure": {"1": 8}}),
+                ("jammy", None),
             )
         ]
         == [({"1": 7, "2": 2 * 10**9}, {"1": 8, "2": None})] * 2 + [data.Down],
+        "updates that repair no CVE": stubbed(
+            "ubuntu_days",
+            lambda *_: {
+                "1-1": {"Updates": 1},
+                "1-2build1": {"Release": 2},
+                "1-2ubuntu0.1": {"Security": 3, "Updates": 3},
+                "1-2ubuntu0.2": {"Updates": 4},
+                "1-3": {"Release": 5},
+            },
+            lambda: data.ubuntu_updates("jammy", "app", {"1-2build1", "1-2ubuntu0.1+esm1"}, {})[1],
+        )
+        == {"1-2build1", "1-2ubuntu0.1+esm1", "1-2ubuntu0.1", "1-2ubuntu0.2"},
+        "an update without a CVE does not make the computer a mixed one": [
+            len(said["a", 80, "apache2"].get("guess", ())) > 50
+            for more in (
+                [],
+                [(9090, "http /version", HTTP + b'\r\n{"version":"2.45.3+ds","revision":"2.45.3+ds-2ubuntu0.9"}')],
+            )
+            for said in [ask(patches, (22, "banner", noble), (80, "http /", apache), *more)]
+        ]
+        == [True, True],
+        "the first update is newer than the patch data": [
+            see.is_foreign({system: {"app": {"versions": [known]}}}, system, "app", version)
+            for system, known, version in (
+                ("noble", "1-2", "1-2ubuntu0.1"),
+                ("noble", "1-2build1", "1-2ubuntu0.3"),
+                ("noble", "1-2ubuntu3build1", "1-2ubuntu3.1"),
+                ("noble", "1-2ubuntu3", "1-2ubuntu3.4"),
+                ("noble", "1-2build1", "1-2ubuntu1"),
+                ("noble", "1-2", "1-3ubuntu0.1"),
+                ("noble", "1-2ubuntu3", "1-2ubuntu0.1"),
+                ("bookworm", "1-2", "1-2ubuntu0.1"),
+            )
+        ]
+        == [False] * 4 + [True] * 4,
+        "a container of an Ubuntu that is not known here, on Debian": ask(
+            patches,
+            (22, "banner", DEBIAN12),
+            (80, "http /", HTTP + b"Server: Apache/2.4.65 (Debian)\r\n\r\n"),
+            (2181, "srvr", b"Zookeeper version: 3.8.0-11ubuntu0.1--1, built on Tue, 01 Aug 2023"),
+        )["a", 80, "apache2"]["likely"]
+        == set(),
+        "the updates of the earlier file": stubbed(
+            "ubuntu_days",
+            down,
+            lambda: data.ubuntu_updates("jammy", "app", {"1-2"}, {"past": ["1-2", "1-2ubuntu0.1"]})[1],
+        )
+        == {"1-2", "1-2ubuntu0.1"},
         "a page of Launchpad without the number": ubuntu([("1", "Release", 2)], None) == ValueError,
         "a cache behind a long head": ("a", 9100, "apache2")
         in ask(

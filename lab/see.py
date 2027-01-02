@@ -1395,6 +1395,13 @@ def is_own_ssh(patches, system, version):
 MARK = r"(?i:(?<![a-z0-9])(?:deb(?:ian)?|bpo)\d+|(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\d)\.?(?:04|10)(?!\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~](?:el|fc)\d+(?![a-z]))"
 
 
+def followers(system, version):
+    """How the updates of a package begin. Ubuntu leaves out what it added to build a package again, and one that it had not
+    changed gets "ubuntu0": -2build1 -> -2ubuntu0.1"""
+    base = re.sub(r"build[\d.]+$", "", plain(version))
+    return {stem(base), base + "ubuntu0"} if SYSTEMS[system].family == "Ubuntu" else {stem(base)}
+
+
 def is_foreign(patches, system, source, version):
     """Whether a package other than OpenSSH was made for another release. One that is not known can also come from the
     project itself: only a name tells, or "ubuntu" in a version that this release never had."""
@@ -1405,7 +1412,7 @@ def is_foreign(patches, system, source, version):
     return (
         bool(re.search(r"ubuntu\d", end))
         and stem(re.sub(r"(?i)(?:[.+~](?:fips|esm|local|ppa)\d*(?:\.\d+)*)+$", "", version))
-        not in {stem(v) for v in about.get("versions", [])}
+        not in {begin for v in about.get("versions", []) for begin in followers(system, v)}
         and bool(about or source.startswith("php"))
     )
 

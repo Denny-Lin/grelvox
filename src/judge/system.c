@@ -270,6 +270,19 @@ bool confirm_release(struct state *s)
 	return false;
 }
 
+/* Whether a package can be an update of one that this release has. Ubuntu leaves out what it added
+ * to build a package again, and one that it had not changed gets "ubuntu0": -2build1 ->
+ * -2ubuntu0.1. "begin": without the number of its update */
+static bool can_follow(struct state *s, const char *known, const char *begin)
+{
+	const char *base = replace_all(s->pool, "build[\\d.]+$", plain(s->pool, known), "");
+
+	if (same_words(without_update(s->pool, base), begin))
+		return true;
+	return same_words(systems[s->report.system].family, "Ubuntu") &&
+	       same_words(words(s->pool, "%subuntu0", base), begin);
+}
+
 /* Whether a package other than OpenSSH was made for another release. One that is not known can also
  * come from the project itself: only a name tells, or "ubuntu" in a version that this release never
  * had. */
@@ -285,7 +298,7 @@ static bool is_foreign(struct state *s, const char *source, const char *version)
 	if (has(MARK, bytes(end)))
 		return !has(systems[s->report.system].mark, bytes(end));
 	for (size_t v = 0; about && v < about->n_versions; v++)
-		if (same_words(without_update(s->pool, about->versions[v].name), begin))
+		if (can_follow(s, about->versions[v].name, begin))
 			return false;
 	/* a package that never had a repair is not in the data */
 	return (about || starts_with(source, "php")) && has("ubuntu\\d", bytes(end));

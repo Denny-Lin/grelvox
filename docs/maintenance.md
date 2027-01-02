@@ -63,7 +63,8 @@ still want it.
 
 ## Another program to judge
 
-1. Add its source package to `data/sources.txt`, and install it on the computers of the lab (`lab/host/`).
+1. Add its source package to `data/sources.txt`, and to one of the lists in `lab/patches.py` (`DATED`, `SHOWN`, `BUILT`,
+   `TIMED`), so that the patch data has all its versions. Install it on the computers of the lab (`lab/host/`).
 2. Add the question to the file of its kind in `src/ask/`, and a rule to `src/rules.c` that reads the version from the answer.
    `lab/ask.py` and `lab/see.py` do the same in Python: the tests compare both, so that a mistake in one of them shows.
 3. Only ask what an old server survives and what the usual guards do not count. Anything that looks like a login belongs to
