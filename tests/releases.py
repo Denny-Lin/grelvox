@@ -1,10 +1,12 @@
 """Looks whether the program and the scripts read the same from the files of the systems (src/systems/), whether they notice a
-mistake there, and whether something of another system was left in a file that began as a copy. Ends with 1 if not.
+mistake there, and whether something of another system was left in a file that began as a copy. Also looks whether all places
+name the same systems, groups of computers, rules and ports. Ends with 1 if not.
 
   python3 tests/releases.py tests/dump
 """
 
 import csv
+import itertools
 import json
 import os
 import re
@@ -159,17 +161,19 @@ def questions():
     yield from ("http " + path.decode() for some in (*ask.PATHS.values(), [b"/"]) for path in some)
 
 
-def places(sources):
+def places():
     """{what: whether it is so} for what stands in more than one place"""
     printed = subprocess.run(sys.argv[1], stdout=subprocess.PIPE, check=True).stdout.decode().split("\n")[:-1]
     usual = {tuple(line.split()[1:]) for line in printed if line.startswith("usual ")}
     asked = {"tcp": {*ask.HTTP, *ask.PATHS, *ask.TCP}, "udp": {*ask.UDP}}
     computers = re.search(r"hosts='\n(.*?)\n'", read("lab", "hosts.sh"), re.S)[1]
     groups = {line.split()[-1] for line in computers.split("\n")}
+    told = [line for line in printed if not line.startswith("usual ")]
+    for line in [pair for pair in itertools.zip_longest(told, expected()) if pair[0] != pair[1]][:1]:
+        print("The program says %r, and the scripts say %r" % line)
     numbered = [source.format(9, 0) for _, _, source in see.RULES if "{" in source]
     return {
-        "the program and the scripts read the same": [line for line in printed if not line.startswith("usual ")]
-        == list(expected()),
+        "the program and the scripts read the same": told == list(expected()),
         "each file of a system stands in the list": {
             file for file in os.listdir(os.path.join(HERE, "src", "systems")) if file.endswith(".h")
         }
@@ -184,7 +188,7 @@ def places(sources):
         "a new name of a package is noticed": new_names(
             {"php9.0", "php-defaults", "tomcat12", "postgresql-19", "postgresql-common", "firebird5.0", "mysql-9.7"}
             | {"mariadb-12.3", "php8.1"},
-            sources,
+            {"php8.1"},
         )
         == ["firebird5.0", "mariadb-12.3", "mysql-9.7", "php9.0", "postgresql-19", "tomcat12"],
         "that holds for each program with such names": all(re.fullmatch(NUMBERED, source) for source in numbered),
@@ -196,7 +200,7 @@ def main():
     shown, released = read("tests", "net.py"), json.loads(read("data", "released.json"))
     sources = set(read("data", "sources.txt").split())
     tried, built = choices("readme.yml", "system"), choices("program.yml", "image")
-    checks = places(sources)
+    checks = places()
     for what, (*change, who) in MISTAKES.items():
         checks["%s: noticed by %s" % (what, who)] = noticed(*change) == who
     for code, its in see.SYSTEMS.items():
@@ -255,6 +259,7 @@ def main():
                     is not None,
                     "data/released.json has all packages for it": released.get(code, {}).keys() == sources,
                     "the README is tried on it": "%s:%s" % (its.family.lower(), its.number) in tried,
+                    "the lab has a computer with it": ":%s-" % code in read("lab", "hosts.sh"),
                     "the program is built on it": "%s:%s" % (its.family.lower(), its.number) in built,
                     "the manual and the README name it": all(
                         re.search(r"\b%s\b.*\b%s\b" % (its.family, re.escape(its.number)), text)

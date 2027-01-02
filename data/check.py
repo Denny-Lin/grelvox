@@ -1,6 +1,6 @@
 """Looks at new patch data before everybody gets it. Ends with 1 if something is wrong with it.
 
-  python3 -I data/check.py NEW.json.gz [OLD.json.gz [accept]]
+  python3 -I data/check.py NEW.json.gz [OLD.json.gz] [accept]
 
 It has to be of today and to hold all releases. Compared with the file before, neither a package nor a whole release
 may lose or change much, because a server that gives half an answer must not make holes look closed. A usual day takes
@@ -8,7 +8,8 @@ away up to three repairs in all releases together, and changes none. If the file
 up to seven times as much for most things, so that most of what a distribution really did is taken after some days. A server that stands
 still must not bring back an older state either: then the newest versions of the packages go back, and after three days
 only one package for each release may do that together with its repairs. What is still refused needs "accept" by hand:
-then the faults that come from the comparison are only shown. Those of the file alone always stop it.
+then the faults that come from the comparison, and too few words or scores, are only shown. All others always stop it, and
+also a main server that had more than two repairs and lost all of them.
 """
 
 import datetime
@@ -30,6 +31,7 @@ if SYSTEMS.keys() - RELEASED.keys():
     sys.exit("WRONG: data/released.json lacks " + ", ".join(sorted(SYSTEMS.keys() - RELEASED.keys())))
 # servers that had repairs in each release so far
 SERVERS = ("apache2", "bind9", "dovecot", "exim4", "nginx", "openssh", "openssl", "samba", "squid")
+YOUNG = 2 * 365  # days. Until then a package can have had no repair, and many holes have no score yet
 # how many of the repairs have at least a word of Ubuntu, and a score
 RATED = {"Ubuntu": (0.5, 0.5), "Debian": (0, 0.5)}
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
@@ -163,20 +165,40 @@ def withdrawn(system, now, before, days):
         yield "%s %s: the repair of %s is gone or went back, and its version %s is gone" % found[0]
 
 
-def size(system, now):
+def is_young(system, today):
+    """Whether a release can still lack much. Debian also names the holes that were closed before the release, so its data is
+    whole from the first day."""
+    its = SYSTEMS[system]
+    return its.family == "Ubuntu" and (today - datetime.date.fromisoformat(its.released)).days < YOUNG
+
+
+def size(system, now, today):
     """What can be told without a file before"""
     repairs = sum(len(about["fixed"]) for about in now.values())
     if repairs < SYSTEMS[system].repairs:
         yield "%s: only %d repairs" % (system, repairs)
-    released = {source for source, version in RELEASED[system].items() if version}
-    if len(released & now.keys()) < len(released) / 2:  # the others have no known hole
-        yield "%s: only %d of %d packages" % (system, len(released & now.keys()), len(released))
-    empty = [source for source in SERVERS if not now.get(source, {}).get("fixed")]
-    if empty:
-        yield "%s: no repairs of %s" % (system, ", ".join(empty))
     for part in NEEDED:
         if not any(about.get(part) for about in now.values()):
             yield "%s: no %s at all" % (system, part)
+    if is_young(system, today):
+        return
+    released = {source for source, version in RELEASED[system].items() if version}
+    if len(released & now.keys()) < len(released) / 2:  # the others have no known hole
+        yield "%s: only %d of %d packages" % (system, len(released & now.keys()), len(released))
+
+
+def unrepaired(new, old, today):
+    """Main servers that lost all their repairs. One that had only one or two does not count: they can have been taken back.
+    In the first file with a release, all servers must have some, unless it is young: Ubuntu repaired some of them only a
+    year after the release."""
+    for system in SYSTEMS:
+        before, now = old.get(system), new.get(system, {})
+        wanted = [source for source in SERVERS if len((before or {}).get(source, {}).get("fixed", ())) > 2]
+        if not before and not is_young(system, today):
+            wanted = SERVERS
+        empty = [source for source in wanted if not now.get(source, {}).get("fixed")]
+        if empty:
+            yield "%s: no repairs of %s" % (system, ", ".join(empty))
 
 
 def packages_gone(system, now, before, days):
@@ -233,20 +255,30 @@ def one_release(system, new, old, today):
     yield from open_holes(system, now, before)
     yield from days_to_come(system, now, today)
     yield from withdrawn(system, now, before, days)
-    yield from size(system, now)
+    yield from size(system, now, today)
     yield from packages_gone(system, now, before, days)
     for part in PARTS:
         yield from one_part(system, part, now, before, behind, days)
 
 
+def is_rated(data, system, i):
+    """Whether enough holes of a release have a word (0) or a score (1). Those of the kernel get their score only after months,
+    and they are most of all, so they do not count."""
+    cves = {cve for source, about in data.get(system, {}).items() if source != "linux" for cve in about["fixed"]}
+    known = sum(data.get("severity", {}).get(cve, (None, None))[i] is not None for cve in cves)
+    return known >= RATED[SYSTEMS[system].family][i] * len(cves)
+
+
+def unrated(new, old, today):
+    """What was accepted once is not refused again the next day"""
+    for system in SYSTEMS:
+        for i, name in enumerate(("word", "score")):
+            if not is_young(system, today) and not is_rated(new, system, i) and (not old or is_rated(old, system, i)):
+                yield "%s: too few CVEs have a %s for their severity" % (system, name)
+
+
 def severities(new, old, days):
     severity, before = new.get("severity", {}), old.get("severity", {})
-    for system, its in SYSTEMS.items():
-        # holes of the kernel get their score only after months, and they are most of all
-        cves = {cve for source, about in new.get(system, {}).items() if source != "linux" for cve in about["fixed"]}
-        for i, name in enumerate(("word", "score")):
-            if sum(severity.get(cve, (None, None))[i] is not None for cve in cves) < RATED[its.family][i] * len(cves):
-                yield "%s: too few CVEs have a %s for their severity" % (system, name)
     # (before, now) of the word and of the score
     pairs = [list(zip(before[cve], severity.get(cve, (None, None)))) for cve in before]
     gone = sum(any(was is not None and now is None for was, now in both) for both in pairs)
@@ -319,6 +351,8 @@ def faults(new, old, today):
     for system in SYSTEMS:
         yield from one_release(system, new, old, today)
     yield from famous_holes(new)
+    yield from unrated(new, old, today)
+    yield from unrepaired(new, old, today)
     yield from severities(new, old, days)
     yield from attacks(new, old, days)
     yield from postgres_lines(new, old)
@@ -337,11 +371,13 @@ def changes(new, old):
 
 
 def main():
-    new, old = (json.load(gzip.open(path)) if path else {} for path in (sys.argv[1:] + [""])[:2])
+    paths = [path for path in sys.argv[1:] if path != "accept"]
+    new, old = (json.load(gzip.open(path)) if path else {} for path in (paths + [""])[:2])
     today = datetime.datetime.now(datetime.timezone.utc).date()
     found, accepted = list(faults(new, old, today)), []
-    if sys.argv[3:] == ["accept"]:
-        alone = list(faults(new, {}, today))
+    if sys.argv[-1] == "accept":
+        other = [*unrated(new, {}, today), *unrepaired(new, {}, today)]
+        alone = [fault for fault in faults(new, {}, today) if fault not in other] + list(unrepaired(new, old, today))
         found, accepted = alone, [fault for fault in found if fault not in alone]
     for change in list(changes(new, old))[:40]:
         print(change)
@@ -351,7 +387,7 @@ def main():
         print("WRONG:", fault)
     print(
         len(found),
-        "faults.",
+        "faults, %d accepted." % len(accepted),
         {
             system: "%d packages, %d repairs"
             % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values()))

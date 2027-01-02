@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import patches  # noqa: E402
 
 TODAY = datetime.datetime.now(datetime.timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+LONG_AGO = datetime.datetime(2018, 7, 1, tzinfo=datetime.timezone.utc)  # before all releases
 POINT = TODAY.replace(hour=0) - datetime.timedelta(days=50)  # the day of a point release of Debian
 SOURCES = ["app", "apache2", "openssh", "redis", "squid", "linux"]
 POSTGRES = (14, 15, 16, 17)  # wanted too, and no site has them
@@ -447,7 +448,7 @@ class World:
                 }
                 for n in self.numbers
                 for pocket, shift in (
-                    (("Release", -3000),)
+                    (("Release", (LONG_AGO - self.days[1]).days),)
                     if not n
                     else (
                         (("Updates", 1),)
@@ -1086,7 +1087,7 @@ def served():
             self.end_headers()
             with contextlib.suppress(OSError):
                 if self.path == "/drip":
-                    for _ in range(60):
+                    for _ in range(400):
                         self.wfile.write(b"x")
                         self.wfile.flush()
                         time.sleep(0.05)
@@ -1107,7 +1108,7 @@ def served():
             found = len(page) if page.made[:10] == "2027-01-01" else page.made
         except OSError as error:
             found = str(error)
-        out["a real site: " + path] = found == wanted and time.monotonic() - start < 2
+        out["a real site: " + path] = found == wanted and time.monotonic() - start < 10
     server.shutdown()
     return out
 

@@ -3,11 +3,11 @@
  * To add one: copy the file of the system that is nearest to it, change each line, and add the copy here, beside its
  * family and behind the older ones. Leave out a BORDER where the rule tells nothing about this system. The compiler reads
  * these files (see rules.c) and the scripts too (see lab/systems.py). tests/releases.py looks for mistakes, and whether the
- * places below name it too.
+ * places below name it too, except for the image lists of the jobs "guards" and "limits".
  *
  * What is left outside of this folder:
  *   docs/grelvox.1, README.md   name the system
- *   data/sources.txt            packages with a new name, such as php8.5
+ *   data/sources.txt            packages with a new name, such as php8.6
  *   data/released.json          made by data/released.py: what the release had on its first day
  *   tests/net.py                SHOWN: how its SSH server greets
  *   lab/hosts.sh, lab/host/     computers with it, and both lists of them in .github/workflows (lab.yml, program.yml)

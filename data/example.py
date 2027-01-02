@@ -1,10 +1,11 @@
-"""Patch data that is made up, for data/test_check.py. In all that data/check.py looks at, it is like the file of a usual day.
+"""Patch data that is made up, for data/test_check.py. It has all that data/check.py looks at, in numbers like those of a real file.
 It is the same each time, so a test that fails tells of a mistake in a script, and never of what a distribution did."""
 
 import datetime
 import os
 import re
 import sys
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
@@ -38,6 +39,11 @@ def hole(i, n, family):
     return "CVE-%d-%d" % (2016 + n % 11, 10000 * (i + 1) + n + (5000 if family == "Debian" and n % 3 else 0))
 
 
+def has_no_hole(source):
+    """Ubuntu does not name about a quarter of the packages at all. Which ones must not change with the list of packages."""
+    return zlib.crc32(source.encode()) % 4 == 0 and source not in SERVERS and source != "linux"
+
+
 def package(i, source, version, its):
     """What the file says about one package. "i": its number in the list"""
     known = {cve: fix for (name, cve), fix in its.repaired.items() if name == source}
@@ -46,7 +52,8 @@ def package(i, source, version, its):
     number = its.repairs if source == "linux" else MANY if is_big else REPAIRS[i % len(REPAIRS)]
     last = len(versions) - 1
     fixed = {hole(i, n, its.family): versions[last - n * last // number] for n in range(number)}
-    released = datetime.date.fromisoformat(its.released)
+    # a release that came later is taken for one of the year before
+    released = min(datetime.date.fromisoformat(its.released), DAY - datetime.timedelta(days=365))
     step = (DAY - released).days // len(versions)
     times = {version: at(released, n * step) for n, version in enumerate(versions)}
     about = {
@@ -100,7 +107,7 @@ def make():
         system: {
             source: package(i, source, check.RELEASED[system][source], its)
             for i, source in enumerate(sources)
-            if check.RELEASED[system].get(source)
+            if check.RELEASED[system].get(source) and not (its.family == "Ubuntu" and has_no_hole(source))
         }
         for system, its in check.SYSTEMS.items()
     }

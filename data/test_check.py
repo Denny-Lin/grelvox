@@ -52,6 +52,12 @@ def kernel_holes(number):
     return change
 
 
+def no_scores(data):
+    data["severity"] = {
+        cve: [word, score if cve == "CVE-2024-6387" else None] for cve, (word, score) in data["severity"].items()
+    }
+
+
 def few(data):
     """A package loses a tenth of its repairs."""
     fixed = data["jammy"]["apache2"]["fixed"]
@@ -531,20 +537,57 @@ def try_older(code, now, before):
         return subprocess.run([sys.executable, "-I", script, program, *files], capture_output=True).returncode
 
 
-def try_check(change, *accept):
-    """How data/check.py ends, and what it says, if the file of today is that of yesterday with a change"""
+def try_check(change, *accept, is_first=False, is_old=False):
+    """How data/check.py ends, and what it says, if the file of today has a change. "is_first": there is none of yesterday.
+    "is_old": that one has the change too"""
     days = [datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=i) for i in (0, 1)]
     with tempfile.TemporaryDirectory() as folder:
         paths = [os.path.join(folder, name) for name in ("new.json.gz", "old.json.gz")]
         for path, day_of_file in zip(paths, days):
             data = fresh()
             data["about"] = dict.fromkeys(data["about"], day_of_file.isoformat())
-            if day_of_file == days[0]:
+            if is_old or day_of_file == days[0]:
                 change(data)
             with gzip.open(path, "wt", compresslevel=1) as file:
                 json.dump(data, file)
-        done = subprocess.run([sys.executable, "-I", check.__file__, *paths, *accept], capture_output=True, text=True)
+        done = subprocess.run(
+            [sys.executable, "-I", check.__file__, *paths[: 1 if is_first else 2], *accept],
+            capture_output=True,
+            text=True,
+        )
     return done.returncode, done.stdout
+
+
+def count_wrong_rules(today):
+    """How often the rules for the main servers and for young releases are wrong"""
+    wrong = {}
+    for name, system, source, is_fine in (
+        ("an old release without a server", "jammy", "samba", False),
+        ("a new release of Debian without a server", "trixie", "samba", False),
+        ("a new release of Ubuntu without a server", "resolute", "samba", True),
+        ("a whole release", "jammy", None, True),
+    ):
+        data, before = fresh(), fresh()
+        data[system].pop(source, None)
+        del before[system]
+        found = [fault for fault in check.faults(data, before, today) if "no repairs of" in fault]
+        wrong[name + " is added"] = is_fine == bool(found)
+    for number, is_fine in ((2, True), (3, False)):
+        data, before = fresh(), fresh()
+        fixed = before["jammy"]["squid"]["fixed"]
+        before["jammy"]["squid"]["fixed"] = dict(list(fixed.items())[:number])
+        data["jammy"]["squid"]["fixed"] = {}
+        wrong["all %d repairs are taken back" % number] = is_fine == bool(list(check.unrepaired(data, before, today)))
+    for system, is_fine in (("resolute", True), ("trixie", False)):
+        found = [fault for fault in check.size(system, {}, today) if fault.endswith("packages")]
+        wrong["%s with few packages" % system] = is_fine == bool(found)
+    # OpenSSH got its first repair in Ubuntu 22.04 after 459 days
+    released = datetime.date.fromisoformat(check.SYSTEMS["resolute"].released)
+    young = [check.is_young("resolute", released + datetime.timedelta(days=days)) for days in (0, 540, 729, 730)]
+    wrong["how long a release is young"] = young != [True, True, True, False]
+    for name, is_wrong in wrong.items():
+        print("WRONG" if is_wrong else "ok   ", name)
+    return sum(wrong.values())
 
 
 def main():
@@ -745,21 +788,46 @@ def main():
     if list(check.faults(good, {}, today)) or list(check.faults(data, {}, today)):
         missed += 1
         print("WRONG the first file is refused, or one without scores for the kernel")
+    for name, change, is_first in (
+        ("a young release whose servers had no repair yet", empty("fixed", "nginx", "squid"), True),
+        ("a young release with few scores", no_scores, True),
+        ("a server that never had a repair", empty("fixed", "nginx"), False),
+        ("the day after few scores were accepted", no_scores, False),
+    ):
+        data = fresh()
+        change(data)
+        found = list(check.faults(data, {} if is_first else data, today))
+        right = not [fault for fault in found if not is_first or fault.startswith("resolute")]
+        missed += not right
+        print("ok   " if right else "WRONG", name)
+    missed += count_wrong_rules(today)
     data, later = fresh(), today.replace(year=2099)
     data["about"] = {"date": later.isoformat(), "newest": "", "debian": ""}
     if list(check.faults(data, data, later)):
         missed += 1
         print("WRONG nothing new comes when all releases have ended")
     for name, change, accept, end, words in (
-        ("a usual day", day, (), 0, "0 faults"),
+        ("a usual day", day, (), 0, "0 faults, 0 accepted"),
         ("a package is gone", lambda data: data["jammy"].pop("curl"), (), 1, "WRONG: jammy curl: is gone"),
         ("it is accepted", lambda data: data["jammy"].pop("curl"), ("accept",), 0, "ACCEPTED: jammy curl: is gone"),
+        ("few scores are accepted", no_scores, ("accept",), 0, "ACCEPTED: jammy: too few CVEs have a score"),
         ("no server may be gone", lambda data: data["jammy"].pop("samba"), ("accept",), 1, "WRONG: jammy: no repairs"),
+        ("nor of a new one", lambda data: data["resolute"].pop("samba"), ("accept",), 1, "WRONG: resolute: no repairs"),
     ):
         code, said = try_check(change, *accept)
         right = code == end and words in said
         missed += not right
         print("ok   " if right else "WRONG", "the whole script:", name)
+    code, said = try_check(no_scores, "accept", is_first=True)
+    right = code == 0 and "ACCEPTED: jammy: too few CVEs have a score" in said
+    missed += not right
+    print("ok   " if right else "WRONG", "the whole script: few scores are accepted in a first file")
+    right = try_check(empty("fixed", "nginx"), "accept", is_first=True)[0] == 1
+    missed += not right
+    print("ok   " if right else "WRONG", "the whole script: a first file without repairs of a server")
+    right = try_check(empty("fixed", "nginx"), "accept", is_old=True)[0] == 0
+    missed += not right
+    print("ok   " if right else "WRONG", "the whole script: a server that never had a repair")
     tenth = fresh()
     each("fixed", lambda fixed: dict(list(fixed.items())[: max(1, len(fixed) // 10)]))(tenth)
     tenth["jammy"]["openssh"], tenth["noble"]["openssh"], tenth["bookworm"]["openssh"] = (

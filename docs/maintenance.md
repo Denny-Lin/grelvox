@@ -23,8 +23,12 @@ No failure sends a mail, and a run is shown as successful even if a job in it fa
    on the page of the workflow. People who use the program see it too: it says when its patch data is older than 7 days.
 
 If the daily check refuses a file that is right, start "Patch data" by hand with "accept". Read first what it refuses:
-the lines with `WRONG`, `gone` and `back`. A file without the main servers or without most packages never comes out, also not
-with "accept".
+the lines with `WRONG`, `gone` and `back`. Some things stop a file also with "accept": far too few repairs, a famous repair
+that is wrong, no news of a family for 30 days, a version of PostgreSQL without its line, and a main server that had more than
+two repairs and lost all of them. In the first file with a release each main server must have some, and at least half of the
+packages must always be there. Only a release of Ubuntu that is younger than two years may lack them. If such a file is right
+all the same, change the rule: `SERVERS` or `unrepaired()` in `data/check.py`, or `REPAIRS` and `REPAIRED` in the file of the
+release. Until then everybody keeps the last good file.
 
 Never delete the release "data". When the updates of a Debian release have ended, nobody else has its part of the patch data.
 If the release is lost all the same, each computer with grelvox still has the last file that it got: make the release "data"

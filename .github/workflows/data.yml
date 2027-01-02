@@ -49,7 +49,7 @@ jobs:
           fi
           echo "The file before: $name"
           [ $name = none ] || curl -fsSL --retry 3 -o old.json.gz "https://github.com/$GITHUB_REPOSITORY/releases/download/data/$name"
-      # Their data is made up and the same each day, so a failure is a mistake in the scripts. Then no file may come from them.
+      # Their data is made up, so a failure is a mistake in the scripts. Then no file may come from them.
       - name: Test the scripts that make the data and check it
         timeout-minutes: 10
         run: |
@@ -71,7 +71,7 @@ jobs:
         run: |
           echo "Accept a file that differs much: ${ACCEPT:-false}"
           old=; [ ! -f old.json.gz ] || old=old.json.gz
-          [ -z "$old" ] || [ "$ACCEPT" != true ] || old="$old accept"
+          [ "$ACCEPT" != true ] || old="$old accept"
           python3 -I data/check.py patches.json.gz $old
       - name: Let the program use it
         timeout-minutes: 10
