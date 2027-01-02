@@ -147,23 +147,53 @@ static void print_fix(FILE *to, const struct said *said, const struct fix *fix)
 {
 	fputs("              ", to);
 	print_safe(to, fix->cve);
-	fprintf(to, "%*s fixed in ", strlen(fix->cve) < 16 ? 16 - (int)strlen(fix->cve) : 0, "");
+	fprintf(to, "%*s %-10s  fixed in ", strlen(fix->cve) < 16 ? 16 - (int)strlen(fix->cve) : 0, "", fix->severity < SEVERITIES ? severity_word[fix->severity] : "not rated");
 	print_safe(to, fix->version);
 	fprintf(to, "%*s %s", strlen(fix->version) < 32 ? 32 - (int)strlen(fix->version) : 0, "", link_of(said));
 	print_safe(to, fix->cve);
-	fputc('\n', to);
+	fputs(fix->exploited ? "  USED IN ATTACKS\n" : "\n", to);
+}
+
+/* How bad the missing repairs of a program are: what should be repaired first */
+static void print_worst(FILE *to, const size_t rated[SEVERITIES + 1], size_t attacks, size_t n)
+{
+	int worst = 0;
+	const char *between = " (";
+
+	while (worst < SEVERITIES && !rated[worst])
+		worst++;
+	for (int i = 0; n > 1 && i < 2; i++)
+		if (rated[i]) {
+			fprintf(to, "%s%zu %s", between, rated[i], severity_word[i]);
+			between = ", ";
+		}
+	if (worst < SEVERITIES && (n == 1 || (worst > 1 && !rated[UNRATED]))) {
+		fprintf(to, "%s%s%s", between, n > 1 && worst < SEVERITIES - 1 ? "at most " : "", severity_word[worst]);
+		between = ", ";
+	}
+	if (attacks) {
+		fputs(between, to);
+		if (n > 1)
+			fprintf(to, "%zu ", attacks);
+		fputs("USED IN ATTACKS", to);
+		between = ", ";
+	}
+	if (*between == ',')
+		fputc(')', to);
 }
 
 static void print_row(FILE *to, const struct said *said, const char *ports, int word, bool color, bool verbose)
 {
 	const char *newest = NULL;
-	size_t n = 0;
+	size_t n = 0, attacks = 0, rated[SEVERITIES + 1] = {0};
 
 	for (size_t f = 0; f < said->about->n_fixes; f++)
 		if (word_of(said, f) == word) {
-			const char *version = said->about->fixes[f].version;
+			const struct fix *fix = &said->about->fixes[f];
 
-			newest = !newest || older(newest, version) ? version : newest;
+			newest = !newest || older(newest, fix->version) ? fix->version : newest;
+			rated[fix->severity]++;
+			attacks += fix->exploited;
 			n++;
 		}
 	if (!n)
@@ -175,12 +205,18 @@ static void print_row(FILE *to, const struct said *said, const char *ports, int 
 		print_safe(to, said->version);
 	else
 		fputs("(version not shown)", to);
-	fprintf(to, "  %zu CVE%s, update to ", n, n > 1 ? "s" : "");
+	fprintf(to, "  %zu CVE%s", n, n > 1 ? "s" : "");
+	print_worst(to, rated, attacks, n);
+	fputs(", update to ", to);
 	print_safe(to, newest);
 	fputs(said->through ? " (may be a computer behind this one)\n" : "\n", to);
-	for (size_t f = 0; verbose && f < said->about->n_fixes; f++)
-		if (word_of(said, f) == word)
-print_fix(to, said, &said->about->fixes[f]);
+	for (int severity = -1; verbose && severity <= UNRATED; severity++) /* the worst first, and before them what is used in attacks */
+		for (size_t f = 0; f < said->about->n_fixes; f++) {
+			const struct fix *fix = &said->about->fixes[f];
+
+			if (word_of(said, f) == word && (severity < 0 ? fix->exploited : !fix->exploited && fix->severity == severity))
+				print_fix(to, said, fix);
+		}
 }
 
 static void print_reason(FILE *to, const struct host *host, bool color)
@@ -363,7 +399,7 @@ static void write_place(FILE *to, const struct said *said)
 	write_words(to, *said->version ? said->version : NULL);
 }
 
-void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings, size_t number)
+void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings, size_t number, bool knows_attacks)
 {
 	const struct host *host = result->host;
 	const struct verdict *v = &result->verdict;
@@ -389,6 +425,15 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 			write_words(to, fix->cve);
 			fprintf(to, ", \"certainty\": \"%s\", \"probably_fixed\": %s, \"fixed_in\": ", small_words[word], word == W_FIXED ? "true" : "false");
 			write_words(to, fix->version);
+			fputs(", \"severity\": ", to);
+			write_words(to, fix->severity < SEVERITIES ? severity_word[fix->severity] : NULL);
+			fputs(", \"severity_from\": ", to);
+			write_words(to, fix->severity == UNRATED ? NULL : fix->by_ubuntu ? "Ubuntu" : "CVSS");
+			if (fix->cvss >= 0)
+				fprintf(to, ", \"cvss\": %.1f", fix->cvss);
+			else
+				fputs(", \"cvss\": null", to);
+			fprintf(to, ", \"exploited\": %s", !knows_attacks ? "null" : fix->exploited ? "true" : "false");
 			fputs(", \"link\": ", to);
 			write_words(to, words(pool, "%s%s", link_of(said), fix->cve));
 			fputs("}", to);

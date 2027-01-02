@@ -105,6 +105,8 @@ openssh = odd["jammy"]["openssh"]
 openssh["fixed"]["CVE-2099-\x1b]0;x\x07\""] = "1:9.9\x1b[31m\""
 openssh["times"] = {v: 9e18 for v in openssh.get("times", {})}
 openssh["secure"] = {v: -9e300 for v in openssh.get("secure", {})}
+odd["severity"] = {**dict.fromkeys(openssh["fixed"], ["\x1b[31m", -9e300]), "CVE-2024-6387": [["high"], {}], "": None}
+odd["exploited"] = ["CVE-2099-\x1b]0;x\x07\"", None, [], *["CVE-2024-6387"] * 1000]
 with open(os.path.join(FOLDER, "odd"), "w") as file:
     json.dump(odd, file)
 ssh = b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1\r\n"

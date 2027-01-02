@@ -91,7 +91,13 @@ extern const char *const system_code[SYSTEMS], *const system_name[SYSTEMS], *con
 struct fix {
 	const char *cve, *version;
 	const char *pro; /* the version that only Ubuntu Pro gets, or NULL */
+	int severity; /* 0 is the worst, see severity_word, or UNRATED */
+	double cvss; /* base score of CVSS 3, or -1 */
+	bool by_ubuntu, exploited; /* the severity is the word of Ubuntu; somebody uses it in attacks */
 };
+
+enum { SEVERITIES = 5, UNRATED = SEVERITIES };
+extern const char *const severity_word[SEVERITIES];
 
 struct day {
 	const char *version;
@@ -128,6 +134,7 @@ struct data {
 	struct line_of_postgres *lines;
 	size_t n_lines;
 	const char *date; /* of the newest entry, or NULL */
+	bool knows_attacks; /* whether it has the list of CVEs that are used in attacks */
 };
 
 int64_t time_of(const struct json *number);
@@ -276,7 +283,7 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 void print_totals(FILE *to, const struct totals *totals);
 /* "hosts" is a second file for the part that comes last */
 void write_json_start(FILE *to, const char *data_date, int level);
-void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings, size_t number);
+void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings, size_t number, bool knows_attacks);
 void write_json_end(FILE *to, FILE *hosts, bool complete);
 
 #endif

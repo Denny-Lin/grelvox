@@ -14,7 +14,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "host", "port", "protocol", "source_package", "version", "cve", "certainty", "probably_fixed", "fixed_in", "link"],
+        "required": ["id", "host", "port", "protocol", "source_package", "version", "cve", "certainty", "probably_fixed", "fixed_in", "severity", "severity_from", "cvss", "exploited", "link"],
         "properties": {
           "id": {"type": "string"},
           "host": {"type": "string"},
@@ -26,6 +26,10 @@
           "certainty": {"enum": ["certain", "likely", "inferred", "maybe"]},
           "probably_fixed": {"type": "boolean"},
           "fixed_in": {"type": "string"},
+          "severity": {"enum": ["critical", "high", "medium", "low", "negligible", null]},
+          "severity_from": {"enum": ["Ubuntu", "CVSS", null]},
+          "cvss": {"type": ["number", "null"], "minimum": 0, "maximum": 10},
+          "exploited": {"type": ["boolean", "null"]},
           "link": {"type": "string", "format": "uri"}
         }
       }

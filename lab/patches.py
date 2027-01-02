@@ -12,6 +12,7 @@ Output:
                      "made": {version: when it was made}, "times": {version: when people could get it},
                      "secure": {version: when it came as a security update, None if never; others count from "times"},
                      "pro": {CVE: version that only Ubuntu Pro gets}}},
+ "severity": {CVE: [what Ubuntu thinks of it or None, base score of CVSS 3 or None]}, "exploited": [CVE that is used in attacks],
  "about": {"date": the day of the download, "newest" and "debian": the days of the last news from Ubuntu and from Debian,
            "from": whose data it is}}
 "notices" is the second opinion for Ubuntu (USN).
@@ -63,10 +64,13 @@ DEBIAN = "https://security-tracker.debian.org/tracker/data/json"
 OVAL = "https://www.debian.org/security/oval/oval-definitions-%s.xml.bz2"
 GOOGLE = "https://osv-vulnerabilities.storage.googleapis.com/Debian/all.zip"
 ADVISORIES = "https://salsa.debian.org/security-tracker-team/security-tracker/-/raw/master/data/%s/list"
+ATTACKS = ["https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+           "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json"]
 LAUNCHPAD = "https://api.launchpad.net/1.0/ubuntu"
 POSTGRES = ["https://raw.githubusercontent.com/postgres/postgres/%s", "https://cdn.jsdelivr.net/gh/postgres/postgres@%s"]
 STALE = 30  # days. A list without news for longer stands still. Around New Year up to 20 are usual
 ENOUGH = {"entries": 30000, "definitions": 10000, "advisories": 500, "list": 1000}  # shorter ones are broken off
+WORDS = ("critical", "high", "medium", "low", "negligible")
 bad, told = collections.Counter(), set()  # for how many files in a row a site gave nothing, and lines that were printed
 
 
@@ -217,10 +221,32 @@ def fixes(affected):
     return [e["fixed"] for r in affected.get("ranges", []) for e in r["events"] if "fixed" in e]
 
 
+def score(vector):
+    """The base score of CVSS 3.0 and 3.1, or None for anything else"""
+    has = dict(part.split(":", 1) for part in vector.split("/") if ":" in part)
+    if has.get("CVSS") not in ("3.0", "3.1"):
+        return None
+    wide, harm = has["S"] == "C", {"H": 0.56, "L": 0.22, "N": 0}
+    lost = 1 - (1 - harm[has["C"]]) * (1 - harm[has["I"]]) * (1 - harm[has["A"]])
+    impact = 7.52 * (lost - 0.029) - 3.25 * (lost - 0.02) ** 15 if wide else 6.42 * lost
+    ease = 8.22 * {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}[has["AV"]] * {"L": 0.77, "H": 0.44}[has["AC"]] * {"N": 0.85, "R": 0.62}[has["UI"]]
+    ease *= {"N": 0.85, "L": 0.68 if wide else 0.62, "H": 0.5 if wide else 0.27}[has["PR"]]
+    whole_ = round(min((1.08 if wide else 1) * (impact + ease), 10) * 100000) if impact > 0 else 0
+    return -(-whole_ // 10000) / 10  # always up to the next tenth
+
+
+def severity(entry):
+    """[the word of Ubuntu or None, the score of CVSS 3 or None]. That of NVD comes first, as everybody knows it."""
+    given = entry.get("severity", [])
+    word = next((one["score"] for one in given if one["type"] == "Ubuntu" and one["score"] in WORDS), None)
+    scores = [score(one["score"]) for one in sorted(given, key=lambda one: one.get("source") != "NVD") if one["type"] == "CVSS_V3"]
+    return [word, next((found for found in scores if found is not None), None)]
+
+
 def ubuntu(data, wanted):
     """What Ubuntu says about these packages: cves [(CVE, system, source, its versions, the repair or None, whether only Ubuntu
-    Pro has it)], notices like in the list of notices, and the day of the newest entry"""
-    out, newest, last, seen = types.SimpleNamespace(cves=[], notices={}), "", "", 0
+    Pro has it)], notices like in the list of notices, the day of the newest entry, and how bad each CVE is"""
+    out, newest, last, seen = types.SimpleNamespace(cves=[], notices={}, severity={}), "", "", 0
     for entry in entries(data, "UBUNTU-CVE-", "USN-"):
         seen += 1
         notice = {"timestamp": 0, "cves": set(), "releases": {}}
@@ -237,6 +263,7 @@ def ubuntu(data, wanted):
                 notice["cves"].update(c["id"] for c in one.get("database_specific", {}).get("cves_map", {}).get("cves", []))
         if entry["id"].startswith("UBUNTU-CVE-"):
             newest = max(newest, entry.get("modified", ""))
+            out.severity[entry["id"][7:]] = severity(entry)
             continue
         last = max(last, entry["published"])
         if notice["releases"]:
@@ -246,6 +273,13 @@ def ubuntu(data, wanted):
     fresh(last)  # Google changes "modified" also when it only reads the same entry again
     out.newest = fresh(newest)
     return out
+
+
+def attacks(data):
+    """Which CVEs somebody uses in attacks, from the list of the American agency CISA"""
+    found = json.loads(data)
+    fresh(found["dateReleased"])
+    return [one["cveID"] for one in many(found["vulnerabilities"])]
 
 
 def usn(data):
@@ -511,7 +545,7 @@ def main():
             about["fixed"][cve] = fix
         else:
             about["open"].append(cve)
-    newest = found.newest
+    newest, found_severity = found.newest, found.severity
     print("Ubuntu CVE data, newest entry", newest)
     try:
         notices = load(USN, usn, needed=True, seconds=600)
@@ -594,6 +628,17 @@ def main():
             if lost:
                 instead("the earlier file for PostgreSQL", "no site has " + " ".join(lost))
                 mine[int(line)] = sorted({*mine.get(int(line), []), *lost}, key=lambda v: int(v.split(".")[1]))
+    repaired = {cve for system in first for about in out[system].values() for cve in (*about["fixed"], *about["pro"])}
+    out["severity"] = {cve: about for cve, about in found_severity.items() if cve in repaired and any(one is not None for one in about)}
+    try:
+        out["exploited"] = sorted(repaired & set(load(ATTACKS, attacks, needed=True, seconds=600)))
+    except Down as problem:
+        instead("the earlier list of attacks", problem)
+        out["exploited"] = earlier.get("exploited", [])
+    for system in first:
+        cves = {cve for about in out[system].values() for cve in about["fixed"]}
+        words, scores = (sum(out["severity"].get(cve, (None, None))[i] is not None for cve in cves) for i in (0, 1))
+        print("%s: of %d CVEs %d have a word of Ubuntu, %d a score, %d are used in attacks" % (system, len(cves), words, scores, len(cves & set(out["exploited"]))))
     print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
     out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "newest": min(newest, last), "debian": debian_last,
                     "from": "data of Canonical Ltd. (Ubuntu, CC BY-SA 4.0) and of the Debian security team, see data/NOTES.md in github.com/Denny-Lin/grelvox"}

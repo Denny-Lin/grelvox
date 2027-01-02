@@ -45,6 +45,10 @@ class World:
         # CVE 3 is open, 4 is only repaired by Ubuntu Pro, 5 does not affect Debian. 2 was repaired twice.
         self.repairs = {"CVE-2024-1": 1, "CVE-2024-2": 2 if 2 in self.numbers else None, "CVE-2024-3": None}
 
+    cvss = {score: {"type": "CVSS_V3", "score": "CVSS:3.1/" + vector} for score, vector in ((8.1, "AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"), (6.1, "AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"))}
+    severity = {"CVE-2024-1": [{**cvss[6.1], "source": "CNA"}, {**cvss[8.1], "source": "NVD"}, {"type": "Ubuntu", "score": "high", "source": "SELF"}], "CVE-2024-2": [{"type": "CVSS_V4", "score": "CVSS:4.0/AV:N"}, cvss[6.1]],
+                "CVE-2024-3": [{"type": "Ubuntu", "score": "low"}], "CVE-2024-4": [{"type": "Ubuntu", "score": "untriaged"}]}
+
     def iso(self, number=None, shift=0):
         return ((self.days[number] if number else self.now) + datetime.timedelta(days=shift)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -75,7 +79,7 @@ class World:
             rows = [affected(system, source, [version(system, 1), version(system, 2)] if number == 2 else [version(system, number)] if number else [None]) for system, source in places]
             if cve == "CVE-2024-4":
                 rows += [affected(system, source, [version(system, 1) + "+esm1"], True) for system, source in places]
-            yield {"id": "UBUNTU-" + cve, "published": self.iso(1), "modified": self.iso(shift=late), "affected": rows}
+            yield {"id": "UBUNTU-" + cve, "published": self.iso(1), "modified": self.iso(shift=late), "affected": rows, "severity": self.severity[cve]}
         for name, number, cves in self.notices():
             rows = [affected(system, source, [version(system, number)]) for system, source in places]
             if name == "1-1":  # also in the archive of Ubuntu Pro, with another version
@@ -155,6 +159,8 @@ class World:
             return self.oval(system)
         if host == "salsa.debian.org":
             return self.salsa("DSA" if "DSA" in path else "DLA")
+        if "known_exploited" in path:
+            return json.dumps({"dateReleased": self.iso(shift=-10), "vulnerabilities": [{"cveID": cve} for cve in (["CVE-2024-2", "CVE-2024-3"] if 2 in self.numbers else []) + ["CVE-2000-1"]]}).encode()
         if path.endswith("/ChangeLog"):
             return ("Mon, 01 Sep 2025 - Debian %s.9 released\n======\n\n%s (%s) %s; urgency=medium\n\nSat, 10 Jun 2023 - %s\n" % (NAMES[system], "squid", version(system, 1), system, patches.OLDEST[system])).encode()
         if path.endswith("/Sources.xz"):
@@ -230,7 +236,7 @@ def make(earlier=None, out=(), broken=None, least=None):
 
 def sorted_(data):
     """Without the order of lists, which means nothing"""
-    return {k: sorted_(v) for k, v in data.items()} if isinstance(data, dict) else sorted(data) if isinstance(data, list) else data
+    return {k: sorted_(v) for k, v in data.items()} if isinstance(data, dict) else sorted(data, key=str) if isinstance(data, list) else data
 
 
 WORLD, PAST = World(), World(60)
@@ -266,6 +272,8 @@ def main():
         "the days of Debian": squid["times"] == {d[0]: patches.OUT["bookworm"], d[1]: int(datetime.datetime(2025, 9, 1, tzinfo=datetime.timezone.utc).timestamp()), d[2]: seconds[2] - seconds[2] % day},
         "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]} and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
         "the lines of PostgreSQL": good["postgres lines"] == {str(major): {"2": ["%d.0" % major, "%d.1" % major], "3": ["%d.2" % major]} for major in (14, 15, 16, 17)},
+        "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1]} and good["exploited"] == ["CVE-2024-2"],
+        "without the list of attacks": same(out=["www.cisa.gov", "raw.githubusercontent.com"]) and same(out=["www.cisa.gov"]), "the list of attacks stands still": old("www.cisa.gov"),
         "the days of the news": good["about"]["newest"] == WORLD.iso(2)[:10] and good["about"]["debian"] == WORLD.iso(2)[:10] and good["about"]["date"] in (TODAY.isoformat()[:10], datetime.datetime.now(datetime.timezone.utc).isoformat()[:10]),
         "the same on the next day": same(),
         "five rows in the workflow": len(ROWS) == 5,
@@ -278,7 +286,7 @@ def main():
         "without the advisories": same(out=["salsa.debian.org", GOOGLE]), "without the advisories and no earlier file": make(out=["salsa.debian.org", GOOGLE])[0] is patches.Down,
         "only the notices of Canonical are new": same(broken={CANONICAL[0]: lambda url, page: WORLD.archive("xz", "./", [{**entry, "modified": PAST.iso()} for entry in WORLD.ubuntu()])}),
         "GitHub comes before Google": make(good, out=[CANONICAL[0]])[1][GOOGLE] == 0, "Debian's OVAL comes before Google": make(good, out=[sites["tracker"]])[1][GOOGLE] == 0,
-        "nobody asks a second site without need": set(make()[1]) == {*CANONICAL, sites["tracker"], "salsa.debian.org", "deb.debian.org", "security.debian.org", "raw.githubusercontent.com", "archive.ubuntu.com", "snapshot.debian.org"} - {"launchpad.net"},
+        "nobody asks a second site without need": set(make()[1]) == {*CANONICAL, sites["tracker"], "salsa.debian.org", "deb.debian.org", "security.debian.org", "raw.githubusercontent.com", "archive.ubuntu.com", "snapshot.debian.org", "www.cisa.gov"} - {"launchpad.net"},
         "Canonical stands still": old(CANONICAL[0]), "Canonical and GitHub stand still": old(CANONICAL[0], "codeload.github.com"),
         "all of Ubuntu's sites stand still": make(good, broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], lambda url, page: PAST.page(url)))[0] is patches.Down,
         "the notices stand still": old(sites["usn"]), "Debian's OVAL stands still": old(sites["oval"], out=[sites["tracker"]]), "the advisories stand still": old("salsa.debian.org"),

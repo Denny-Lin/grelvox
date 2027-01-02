@@ -472,6 +472,25 @@ with open(os.path.join(FOLDER, "small.json"), "w") as file:
 with open(os.path.join(FOLDER, "fixed.json"), "w") as file:
     json.dump([kept(22, ssh.split(b"Ubuntu")[0] + b"Ubuntu-3ubuntu0.13\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nServer: lighttpd/1.4.63\r\n\r\n", "http /")], file)
 fixed = run("--data", os.path.join(FOLDER, "small.json"), "--recheck", os.path.join(FOLDER, "fixed.json"))
+RATED = {"CVE-1": ["low", 9.8], "CVE-2": [None, 9.0], "CVE-3": ["high", None], "CVE-4": [None, 0], "CVE-5": [None, None], "CVE-6": ["medium", 3.9], "CVE-7": ["odd", 11], "CVE-8": 5, "CVE-9": ["critical"], "CVE-10": [7.5, "high"]}
+rated = {}
+for system, answer, repair in (("jammy", b"8.9p1 Ubuntu-3ubuntu0.1", "1:8.9p1-3ubuntu0.10"), ("bookworm", b"9.2p1 Debian-2+deb12u1", "1:9.2p1-2+deb12u3")):
+    for name, cves, more in (("all", [*RATED, "CVE-11"], {"severity": RATED, "exploited": ["CVE-5", "CVE-6", 3]}), ("one", ["CVE-3"], {"severity": RATED, "exploited": ["CVE-3"]}), ("mild", ["CVE-4", "CVE-6"], {"severity": RATED, "exploited": []}),
+                             ("none", ["CVE-1", "CVE-2"], {}), ("odd", ["CVE-1", "CVE-2"], {"severity": ["x"], "exploited": {"CVE-1": 1}})):
+        data = {key: value for key, value in json.load(open(sys.argv[2])).items() if key not in ("severity", "exploited")}
+        data[system]["openssh"] = dict(data[system]["openssh"], fixed=dict.fromkeys(cves, repair), pro={})
+        for path, what in (("rated.json", dict(data, **more)), ("ssh.json", [kept(22, b"SSH-2.0-OpenSSH_" + answer + b"\r\n")])):
+            with open(os.path.join(FOLDER, path), "w") as file:
+                json.dump(what, file)
+        rated[system, name] = run("--data", os.path.join(FOLDER, "rated.json"), "--recheck", os.path.join(FOLDER, "ssh.json"), "-v")
+
+
+def words(system, name):
+    """{CVE: what the file says about its severity}, and the rows on the screen"""
+    found = rated[system, name]
+    return {f["cve"][4:]: (f["severity"], f["severity_from"], f["cvss"], f["exploited"]) for f in found["json"]["findings"]}, [line for line in found["text"].splitlines() if "CVE" in line]
+
+
 OTHER = [b"10.0p2 Debian-7~bpo12+1", b"9.2p1 Debian-2~bpo11+1", b"9.6p1 Ubuntu-3ubuntu13~ubuntu22.04.1"]  # beside a web server of Debian 13, Debian 12 and Ubuntu 24.04
 beside = [b"8.4.16-1~deb13u1", b"8.2.7-1~deb12u1", b"8.3.6-0ubuntu0.24.04.1"]
 with open(os.path.join(FOLDER, "strange.json"), "w") as file:
@@ -513,11 +532,11 @@ def excluded(*options):
 
 def fits(value, schema):
     """Whether the value is as docs/output.schema.json says, with exactly the fields that stand there"""
-    kinds = {"string": str, "integer": int, "boolean": bool, "null": type(None), "object": dict, "array": list}
+    kinds = {"string": [str], "integer": [int], "number": [int, float], "boolean": [bool], "null": [type(None)], "object": [dict], "array": [list]}
     wanted = schema.get("type", [])
     if value not in schema.get("enum", [value]) or value != schema.get("const", value):
         return False
-    if wanted and not any(type(value) is kinds[k] for k in ([wanted] if isinstance(wanted, str) else wanted)):
+    if wanted and not any(type(value) in kinds[k] for k in ([wanted] if isinstance(wanted, str) else wanted)):
         return False
     if isinstance(value, dict):
         return set(value) == set(schema["properties"]) == set(schema["required"]) and all(fits(v, schema["properties"][k]) for k, v in value.items())
@@ -537,6 +556,13 @@ tests = {
     "knows missing updates for sure": len(certain) > 20,
     "a web server behind TLS": ports[8443]["version"] == "2.4.52" if 8443 in ports else False,
     "what is likely is not called certain": {f["certainty"] for f in good["json"]["findings"] if f["port"] in (8080, 11211)} & {"certain"} == set(),
+    "how bad a hole is": words("jammy", "all")[0] == {**dict.fromkeys(["7", "8", "9", "10", "11"], (None, None, None, False)), "1": ("low", "Ubuntu", 9.8, False), "2": ("critical", "CVSS", 9, False), "3": ("high", "Ubuntu", None, False),
+                                                      "4": ("negligible", "CVSS", 0, False), "5": (None, None, None, True), "6": ("medium", "Ubuntu", 3.9, True)},
+    "how bad a hole is on Debian": {n: words("bookworm", "all")[0][n] for n in "136"} == {"1": ("critical", "CVSS", 9.8, False), "3": ("high", "Ubuntu", None, False), "6": ("low", "CVSS", 3.9, True)},
+    "data without severity": all(set(words(system, name)[0].values()) == {(None, None, None, None)} and "2 CVEs, update to" in words(system, name)[1][0] for system in ("jammy", "bookworm") for name in ("none", "odd")),
+    "what to repair first": [words(*which)[1][0].split("ubuntu0.1  ")[-1].split("deb12u1  ")[-1].split(", update to")[0] for which in (("jammy", "all"), ("bookworm", "all"), ("jammy", "one"), ("jammy", "mild"), ("bookworm", "mild"))]
+        == ["11 CVEs (1 critical, 1 high, 2 USED IN ATTACKS)", "11 CVEs (2 critical, 1 high, 2 USED IN ATTACKS)", "1 CVE (high, USED IN ATTACKS)", "2 CVEs (at most medium)", "2 CVEs (at most low)"],
+    "the worst first": [line.split()[0][4:] for line in words("jammy", "all")[1][1:]] == ["6", "5", "2", "3", "1", "4", "11", "10", "9", "8", "7"] and [line.endswith("  USED IN ATTACKS") for line in words("jammy", "all")[1][1:]] == [True] * 2 + [False] * 9,
     "ends with 0": good["code"] == 0 and done["none"]["code"] == 0 and host(good)["finished"],
     "the exit code for findings": done["coded"]["code"] == 7,
     "the first connection is used for the first question": OPEN[11211]["visits"] == 1 and visits == 2,

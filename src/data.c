@@ -11,6 +11,7 @@
 
 const char *const system_code[SYSTEMS] = {"jammy", "noble", "bookworm", "trixie"};
 const char *const system_name[SYSTEMS] = {"Ubuntu 22.04", "Ubuntu 24.04", "Debian 12", "Debian 13"};
+const char *const severity_word[SEVERITIES] = {"critical", "high", "medium", "low", "negligible"};
 const char *const system_kin[SYSTEMS] = {"ubuntu", "ubuntu", "debian", "debian"};
 
 static int order(char c)
@@ -194,15 +195,80 @@ static int by_cve(const void *a, const void *b)
 	return -compare_versions(((const struct fix *)a)->cve, ((const struct fix *)b)->cve);
 }
 
-static void read_source(struct pool *pool, const struct json *from, struct source *out)
+/* What the data says about a CVE, sorted by its name */
+struct rating {
+	const char *cve;
+	const struct json *about;
+};
+
+struct ratings {
+	struct rating *severity, *attacks;
+	size_t n_severity, n_attacks;
+};
+
+static int by_rated(const void *a, const void *b)
+{
+	return strcmp(((const struct rating *)a)->cve, ((const struct rating *)b)->cve);
+}
+
+static void read_ratings(struct pool *pool, const struct json *all, struct ratings *out)
+{
+	const struct json *severity = at(all, "severity"), *attacks = at(all, "exploited");
+
+	if (severity && severity->kind == OBJECT) {
+		out->severity = take(pool, severity->n * sizeof(*out->severity));
+		for (size_t i = 0; i < severity->n; i++)
+			out->severity[out->n_severity++] = (struct rating){severity->names[i].p, &severity->in[i]};
+		qsort(out->severity, out->n_severity, sizeof(*out->severity), by_rated);
+	}
+	if (attacks && attacks->kind == LIST) {
+		out->attacks = take(pool, attacks->n * sizeof(*out->attacks));
+		for (size_t i = 0; i < attacks->n; i++)
+			if (attacks->in[i].kind == WORDS)
+				out->attacks[out->n_attacks++] = (struct rating){attacks->in[i].words.p, NULL};
+		qsort(out->attacks, out->n_attacks, sizeof(*out->attacks), by_rated);
+	}
+}
+
+/* Ubuntu gives each CVE a word of its own, which fits how Ubuntu builds the program. Debian does not, so there the word comes
+   from the score, like everybody reads it. Each of them stands in for the other. */
+static void rate(struct fix *fix, const struct ratings *ratings, bool ubuntu)
+{
+	struct rating key = {fix->cve, NULL};
+	const struct rating *found = ratings->n_severity ? bsearch(&key, ratings->severity, ratings->n_severity, sizeof(key), by_rated) : NULL;
+	const struct json *about = found ? found->about : NULL;
+	int word = UNRATED, scored = UNRATED;
+
+	fix->cvss = -1;
+	fix->exploited = ratings->n_attacks && bsearch(&key, ratings->attacks, ratings->n_attacks, sizeof(key), by_rated);
+	if (about && about->kind == LIST && about->n == 2) {
+		const struct json *said = &about->in[0], *score = &about->in[1];
+
+		for (int i = 0; said->kind == WORDS && i < SEVERITIES; i++)
+			if (!strcmp(said->words.p, severity_word[i]))
+				word = i;
+		if (score->kind == NUMBER && score->number >= 0 && score->number <= 10) {
+			fix->cvss = score->number;
+			scored = fix->cvss >= 9 ? 0 : fix->cvss >= 7 ? 1 : fix->cvss >= 4 ? 2 : fix->cvss > 0 ? 3 : 4;
+		}
+	}
+	fix->by_ubuntu = word != UNRATED && (ubuntu || scored == UNRATED);
+	fix->severity = fix->by_ubuntu ? word : scored;
+}
+
+static void read_source(struct pool *pool, const struct json *from, struct source *out, const struct ratings *ratings)
 {
 	const struct json *fixed = at(from, "fixed"), *pro = at(from, "pro"), *dates = at(from, "dates"), *built = at(from, "built");
 
 	if (fixed && fixed->kind == OBJECT) {
 		out->fixes = take(pool, fixed->n * sizeof(*out->fixes));
 		for (size_t i = 0; i < fixed->n; i++)
-			if (fixed->in[i].kind == WORDS)
-				out->fixes[out->n_fixes++] = (struct fix){fixed->names[i].p, fixed->in[i].words.p, words_at(pro, fixed->names[i].p)};
+			if (fixed->in[i].kind == WORDS) {
+				struct fix *fix = &out->fixes[out->n_fixes++];
+
+				*fix = (struct fix){.cve = fixed->names[i].p, .version = fixed->in[i].words.p, .pro = words_at(pro, fixed->names[i].p)};
+				rate(fix, ratings, !strcmp(system_kin[out->system], "ubuntu"));
+			}
 		qsort(out->fixes, out->n_fixes, sizeof(*out->fixes), by_cve);
 	}
 	out->versions = read_versions(pool, at(from, "versions"), &out->n_versions);
@@ -232,9 +298,12 @@ void load_data(struct data *data, const char *path)
 	struct pool *pool = &data->pool;
 	const char *why = NULL;
 	struct json *all = read_json(pool, read_file(pool, path), &why), *lines;
+	struct ratings ratings = {0};
 
 	if (!all)
 		die("%s: %s", path, why);
+	read_ratings(pool, all, &ratings);
+	data->knows_attacks = ratings.attacks;
 	for (int system = 0; system < SYSTEMS; system++) {
 		const struct json *from = at(all, system_code[system]);
 		struct source *out;
@@ -245,7 +314,7 @@ void load_data(struct data *data, const char *path)
 		for (size_t i = 0; i < from->n; i++) {
 			out[i].name = from->names[i].p;
 			out[i].system = system;
-			read_source(pool, &from->in[i], &out[i]);
+			read_source(pool, &from->in[i], &out[i], &ratings);
 		}
 		qsort(out, from->n, sizeof(*out), by_name);
 		data->sources[system] = out;

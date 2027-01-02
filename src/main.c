@@ -373,7 +373,7 @@ static void finish(struct work *w, struct host *host, struct verdict verdict)
 			w->failed = errno;
 	}
 	if (w->json)
-		write_json_result(w->json, w->json_hosts, &result, &w->findings, w->written++);
+		write_json_result(w->json, w->json_hosts, &result, &w->findings, w->written++, w->data.knows_attacks);
 	if (w->json && (fflush(w->json) || fflush(w->json_hosts)) && !w->failed)
 		w->failed = errno;
 	for (size_t i = 0; w->saved && i < host->n; i++) {

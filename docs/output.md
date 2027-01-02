@@ -13,7 +13,7 @@ A small example:
 "data_date": "2027-01-02",
 "level": 1,
 "findings": [
-{"id": "192.0.2.10/22/tcp/openssh/CVE-2024-6387", "host": "192.0.2.10", "port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "cve": "CVE-2024-6387", "certainty": "certain", "probably_fixed": false, "fixed_in": "1:8.9p1-3ubuntu0.10", "link": "https://ubuntu.com/security/CVE-2024-6387"}
+{"id": "192.0.2.10/22/tcp/openssh/CVE-2024-6387", "host": "192.0.2.10", "port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "cve": "CVE-2024-6387", "certainty": "certain", "probably_fixed": false, "fixed_in": "1:8.9p1-3ubuntu0.10", "severity": "high", "severity_from": "Ubuntu", "cvss": 8.1, "exploited": false, "link": "https://ubuntu.com/security/CVE-2024-6387"}
 ],
 "hosts": [
 {"host": "192.0.2.10", "name": null, "answered": true, "system": "Ubuntu 22.04", "updated_after": "2024-02-10T00:00:00Z", "updated_before": "2024-04-15T00:00:00Z", "mixed": false, "finished": true, "not_finished_because": null, "silent_ports": 0, "silent_udp_ports": 0, "untried_ports": 0, "open_ports": [22], "unknown_ports": [], "services": [{"port": 22, "protocol": "tcp", "source_package": "openssh", "version": "8.9p1-3ubuntu0.6", "judged": true, "maybe_behind": false}]}
@@ -47,6 +47,10 @@ A small example:
 | `certainty` | `certain`, `likely`, `inferred` or `maybe`, see below |
 | `probably_fixed` | `true`: only possible, and the time of the last update says that the repair is probably there. Always with `maybe`. |
 | `fixed_in` | The first version of the package that has the repair |
+| `severity` | `critical`, `high`, `medium`, `low` or `negligible`; `null` if nobody rated it |
+| `severity_from` | `Ubuntu`: its own word, which fits how Ubuntu builds the program. `CVSS`: the word that belongs to the score in `cvss` (9 critical, 7 high, 4 medium). Ubuntu comes first on a computer with Ubuntu, and CVSS on one with Debian, which gives no word of its own. |
+| `cvss` | Base score of CVSS 3, mostly from NVD; `null` if there is none |
+| `exploited` | `true`: somebody is known to use this hole in attacks, in any system, says the [list of CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog). Repair these first. `false` does not mean that nobody does. `null`: the patch data has no such list |
 | `link` | The page of the distribution about this CVE |
 
 | Certainty | Meaning |
@@ -84,7 +88,7 @@ A small example:
 With `jq`, all missing repairs that are certain or likely, as lines:
 
 ```sh
-jq -r '.findings[] | select(.certainty == "certain" or .certainty == "likely") | [.host, .port, .source_package, .cve, .fixed_in] | @tsv' result.json
+jq -r '.findings[] | select(.certainty == "certain" or .certainty == "likely") | [.host, .port, .source_package, .cve, .severity, .fixed_in] | @tsv' result.json
 ```
 
 The texts in `version` and `name` come from the network. Treat them as untrusted.

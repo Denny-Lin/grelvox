@@ -147,6 +147,10 @@ BROKEN = {
     "nothing new from Debian": lambda data: data["about"].update(debian="2026-06-01"), "Ubuntu of a week ago": lambda data: data["about"].update(newest=ago(data, "newest", 7)),
     "Debian of a week ago": lambda data: data["about"].update(debian=ago(data, "debian", 7)), "the state of some days ago": before(5),
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
+    "no severity": lambda data: data.pop("severity"), "no list of attacks": lambda data: data.pop("exploited"), "a short list of attacks": lambda data: data.update(exploited=["CVE-2023-44487"]),
+    "no words of Ubuntu": lambda data: data.update(severity={**{cve: [None, score] for cve, (_, score) in data["severity"].items()}, "CVE-2024-6387": ["high", 8.1]}),
+    "a third of the scores gone": lambda data: data.update(severity={cve: [word, score if i % 3 or cve == "CVE-2024-6387" else None] for i, (cve, (word, score)) in enumerate(data["severity"].items())}),
+    "another severity of a known hole": lambda data: data["severity"].update({"CVE-2024-6387": ["low", 8.1]}),
     "one repair less in many packages": few_everywhere, "no hole without a repair": affects_nobody, "one repair with the version 0": lambda data: data["bookworm"]["samba"]["fixed"].update({"CVE-1999-2": "0"}),
     "no date": lambda data: data.pop("about"), "an old date": lambda data: data["about"].update(date="2026-01-01"), "nothing": lambda data: data.clear(),
 }

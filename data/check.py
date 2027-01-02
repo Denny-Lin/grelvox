@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
 from order import older  # noqa: E402
 
+RATED = {"jammy": (0.5, 0.5), "noble": (0.5, 0.5), "bookworm": (0, 0.5), "trixie": (0, 0.5)}  # how many of the repairs have at least a word of Ubuntu, and a score
 LEAST = {"jammy": 11500, "noble": 12200, "bookworm": 21900, "trixie": 26300}  # repairs: nine of ten that there were in January 2027
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
 PARTS = (*NEEDED, "pro", "dates", "built")  # the program does not read the others
@@ -103,6 +104,20 @@ def faults(new, old, today):
                 yield "%s %s: %d went back to an older version in all packages together" % (system, part, all_back)
             if all_other > 100:
                 yield "%s %s: %d are different in all packages together" % (system, part, all_other)
+    severity, attacks = new.get("severity", {}), set(new.get("exploited", []))
+    if severity.get("CVE-2024-6387") != ["high", 8.1] or "CVE-2023-44487" not in attacks:
+        yield "the severity of CVE-2024-6387 is %r, and CVE-2023-44487 is %sin the list of attacks" % (severity.get("CVE-2024-6387"), "" if "CVE-2023-44487" in attacks else "not ")
+    for system, least in RATED.items():
+        cves = {cve for about in new.get(system, {}).values() for cve in about["fixed"]}
+        for i, name in enumerate(("word", "score")):
+            if sum(severity.get(cve, (None, None))[i] is not None for cve in cves) < least[i] * len(cves):
+                yield "%s: too few CVEs have a %s for their severity" % (system, name)
+    before = old.get("severity", {})
+    gone = sum(any(was is not None and now is None for was, now in zip(before[cve], severity.get(cve, (None, None)))) for cve in before)
+    if gone > 50 + len(before) // 50:
+        yield "%d of %d severities are gone" % (gone, len(before))
+    if len(set(old.get("exploited", [])) - attacks) > 3:
+        yield "%d are gone from the list of attacks" % len(set(old["exploited"]) - attacks)
     lines, before = new.get("postgres lines", {}), old.get("postgres lines", {})
     if not lines:
         yield "no lines of PostgreSQL"
