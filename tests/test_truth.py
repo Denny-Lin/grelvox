@@ -1,8 +1,9 @@
-"""Tries tests/truth.py with a made-up computer: it must notice each kind of mistake, and in each of the two results.
+"""Tries tests/truth.py with made-up computers: it must notice each kind of mistake, and in each of the two results.
 
 python3 tests/test_truth.py
 """
 
+import base64
 import json
 import os
 import subprocess
@@ -10,66 +11,75 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-IP, HOST, VERSION = "192.0.2.1", "d12-now", "1:9.2p1-2+deb12u2"
-PACKAGES, LISTENING = "openssh-server openssh %s\n" % VERSION, "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* \n"
+IP, NAME = "192.0.2.1", "d12-now"
+SSH, FTP, DNS = ("openssh", 22), ("vsftpd", 21), ("unbound", 5301)
+LISTENING = "tcp LISTEN 0 128 0.0.0.0:%d 0.0.0.0:* \n"
 MISSING = ["CVE-2024-%d" % (1000 + i) for i in range(100)]
-REPAIRED = ["CVE-2023-%d" % (1000 + i) for i in range(100)]
+REPAIRED = ["CVE-2023-%d" % (1000 + i) for i in range(200)]
 PATCHES = {
     "bookworm": {
-        "openssh": {
-            "fixed": {**dict.fromkeys(MISSING, "1:9.2p1-2+deb12u3"), **dict.fromkeys(REPAIRED, VERSION)},
+        source: {
+            "fixed": {**dict.fromkeys(MISSING, "3-1"), **dict.fromkeys(REPAIRED, "2-1")},
             "notices": {},
             "open": [],
         }
+        for source, _ in (SSH, FTP, DNS)
     }
 }
 
 
-def found(certainty, cves):
-    return [
-        {
-            "host": IP,
-            "port": 22,
-            "source_package": "openssh",
-            "cve": cve,
-            "certainty": certainty,
-            "probably_fixed": False,
-        }
-        for cve in cves
-    ]
+def found(certainty, cves, host=IP, service=SSH, fixed=False):
+    one = {"host": host, "port": service[1], "source_package": service[0], "certainty": certainty}
+    return [{**one, "cve": cve, "probably_fixed": fixed} for cve in cves]
 
 
-def result(findings, **computer):
-    about = {"host": IP, "finished": True, "not_finished_because": None, "answered": True, "mixed": False, **computer}
-    return {"hosts": [about], "findings": findings, "complete": True}
+def host(ip=IP, because=None, answered=True, mixed=False):
+    about = {"host": ip, "finished": not because, "not_finished_because": because}
+    return {**about, "answered": answered, "mixed": mixed}
+
+
+def result(*findings, hosts=None, complete=True):
+    return {"hosts": [host()] if hosts is None else hosts, "findings": sum(findings, []), "complete": complete}
+
+
+def computer(*services):
+    """(its packages, its open ports)"""
+    packages = "".join("%s %s 2-1\n" % (source, source) for source, _ in services)
+    return packages, "".join(LISTENING % port for _, port in services)
 
 
 def write(path, what):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as file:
         file.write(what if isinstance(what, str) else json.dumps(what))
 
 
-def judge(usual, lab, ends=("0", "0"), not_built="", packages=PACKAGES, listening=LISTENING, name="work"):
-    """(how truth.py ends, what it calls wrong) for the two results in a folder with this name. "packages" and "listening" are
-    what was read from the computer itself, or None if there is no such file"""
-    with tempfile.TemporaryDirectory() as folder:
-        work = os.path.join(folder, name)
-        for path in (work, os.path.join(work, "truth"), os.path.join(work, "level1")):
-            os.mkdir(path)
-        write(os.path.join(work, "patches.json"), PATCHES)
-        write(os.path.join(work, "hosts"), "%s %s\n" % (IP, HOST))
-        for path, text in ((os.path.join("truth", HOST), packages), ("listening-" + HOST, listening)):
+def write_work(work, usual, lab, ends=("0", "0"), raw=(), not_built="", computers=None, level="level1"):
+    """What the program and the computers leave behind. "computers": {name: (packages, open ports)}, where None is no file"""
+    computers = computers or {NAME: computer(SSH)}
+    write(os.path.join(work, "hosts"), "".join("192.0.2.%d %s\n" % one for one in enumerate(computers, 1)))
+    for name, texts in computers.items():
+        for path, text in zip((os.path.join("truth", name), "listening-" + name), texts):
             if text is not None:
                 write(os.path.join(work, path), text)
-        if not_built:
-            write(os.path.join(work, "not-built"), not_built + "\n")
-        for which, one, end in (("", usual, ends[0]), ("-lab", lab, ends[1])):
-            write(os.path.join(work, "level1", "raw%s.json" % which), [])
-            write(os.path.join(work, "level1", "code" + which), end + "\n")
-            if one:
-                write(os.path.join(work, "level1", "result%s.json" % which), one)
+    if not_built:
+        write(os.path.join(work, "not-built"), not_built + "\n")
+    for which, one, end in (("", usual, ends[0]), ("-lab", lab, ends[1])):
+        write(os.path.join(work, level, "raw%s.json" % which), list(raw))
+        write(os.path.join(work, level, "code" + which), end + "\n")
+        if one:
+            write(os.path.join(work, level, "result%s.json" % which), one)
+
+
+def judge(*works, level="level1"):
+    """(how truth.py ends, what it calls wrong) for these folders: each (its name, the two results, and what else there is)"""
+    with tempfile.TemporaryDirectory() as folder:
+        write(os.path.join(folder, "patches.json"), PATCHES)
+        for name, usual, lab, other in works:
+            write_work(os.path.join(folder, name), usual, lab, **other)
+        folders = [os.path.join(folder, name) for name in dict.fromkeys(work[0] for work in works)]
         done = subprocess.run(
-            [sys.executable, os.path.join(HERE, "truth.py"), os.path.join(work, "patches.json"), "level1", work],
+            [sys.executable, os.path.join(HERE, "truth.py"), os.path.join(folder, "patches.json"), level, *folders],
             capture_output=True,
             text=True,
         )
@@ -77,71 +87,200 @@ def judge(usual, lab, ends=("0", "0"), not_built="", packages=PACKAGES, listenin
     return done.returncode, said or done.stderr.splitlines()[-1:]
 
 
+GOOD = result(found("certain", MISSING))
+LITTLE, GAP = "finds too little", "finds too little on one computer or at one port"
+TWO = {"computers": {NAME: computer(SSH), "d12-old": computer(SSH)}}
+TWO_HOSTS = [host(), host("192.0.2.2")]
+SECOND = "192.0.2.2"
+BUSY = "port 119 turns us away"
+BUSY_RAW = [{"ip": IP, "port": 119, "answers": [base64.b64encode(b"400 load at 31.2, try later").decode()]}]
+
+
+def both(*wanted):
+    return [label + ": " + one for label in ("usual ports", "all ports of the lab") for one in wanted]
+
+
+# name: (the result with the usual ports, the one with all ports of the lab, what else there is, what must be called wrong)
+CASES = {
+    "all is found": (GOOD, GOOD, {}, []),
+    "nothing with the usual ports": (result(), GOOD, {}, both(LITTLE, GAP)[:2]),
+    "nothing with the ports of the lab": (GOOD, result(), {}, both(LITTLE, GAP)[2:]),
+    "only half": (result(found("likely", MISSING[:50])), GOOD, {}, []),
+    "less than half": (result(found("likely", MISSING[:49])), GOOD, {}, both(LITTLE)[:1]),
+    "maybe is not found": (result(found("maybe", MISSING)), GOOD, {}, both(LITTLE, GAP)[:2]),
+    "found at another port": (
+        result(found("certain", MISSING, service=("openssh", 80))),
+        GOOD,
+        {},
+        both(LITTLE, GAP)[:2],
+    ),
+    "one wrong certain one": (
+        result(GOOD["findings"], found("certain", REPAIRED[:1])),
+        GOOD,
+        {},
+        ["usual ports: a wrong certain or likely one"],
+    ),
+    "one wrong likely one in the lab": (
+        GOOD,
+        result(GOOD["findings"], found("likely", REPAIRED[:1])),
+        {},
+        ["all ports of the lab: a wrong certain or likely one"],
+    ),
+    "the only inferred one is wrong": (
+        result(GOOD["findings"], found("inferred", REPAIRED[:1])),
+        GOOD,
+        {},
+        ["usual ports: too many wrong inferred ones"],
+    ),
+    "one of a hundred inferred ones is wrong": (
+        result(found("inferred", MISSING[:99]), found("inferred", REPAIRED[:1])),
+        GOOD,
+        {},
+        [],
+    ),
+    "one of 99 inferred ones is wrong": (
+        result(found("inferred", MISSING[:98]), found("inferred", REPAIRED[:1])),
+        GOOD,
+        {},
+        ["usual ports: too many wrong inferred ones"],
+    ),
+    "a good result does not hide a bad one": (
+        result(found("inferred", MISSING), found("inferred", REPAIRED[:2])),
+        result(found("inferred", MISSING)),
+        {},
+        ["usual ports: too many wrong inferred ones"],
+    ),
+    "one of a hundred fixed ones is missing": (
+        result(found("certain", MISSING[1:]), found("maybe", MISSING[:1] + REPAIRED[:99], fixed=True)),
+        GOOD,
+        {},
+        [],
+    ),
+    "one of 99 fixed ones is missing": (
+        result(found("certain", MISSING[1:]), found("maybe", MISSING[:1] + REPAIRED[:98], fixed=True)),
+        GOOD,
+        {},
+        ["usual ports: too many wrong fixed ones"],
+    ),
+    "what is called fixed is not found": (
+        result(found("certain", MISSING[:49]), found("certain", MISSING[49:], fixed=True)),
+        GOOD,
+        {},
+        both("too many wrong fixed ones", LITTLE)[:2],
+    ),
+    "nothing on one of two computers": (
+        result(found("certain", MISSING), hosts=TWO_HOSTS),
+        result(found("certain", MISSING), found("certain", MISSING[:25], host=SECOND), hosts=TWO_HOSTS),
+        TWO,
+        both(GAP)[:1],
+    ),
+    "nothing at one of two ports": (
+        result(found("certain", MISSING)),
+        result(found("certain", MISSING), found("certain", MISSING[:1], service=FTP)),
+        {"computers": {NAME: computer(SSH, FTP)}},
+        both(GAP)[:1],
+    ),
+    "a port that only the lab looks at": (
+        result(found("certain", MISSING)),
+        result(found("certain", MISSING)),
+        {"computers": {NAME: computer(SSH, DNS)}},
+        both(GAP)[1:],
+    ),
+    "no result": (None, GOOD, {}, both("no result", "nothing to compare")[:2]),
+    "called mixed": (result(GOOD["findings"], hosts=[host(mixed=True)]), GOOD, {}, both("called mixed")[:1]),
+    "silent": (GOOD, result(GOOD["findings"], hosts=[host(answered=False)]), {}, both("silent or not finished")[1:]),
+    "not in the result": (GOOD, result(GOOD["findings"], hosts=[]), {}, both("silent or not finished")[1:]),
+    "broken off": (GOOD, result(GOOD["findings"], complete=False), {}, both("silent or not finished")[1:]),
+    "not finished": (
+        result(GOOD["findings"], hosts=[host(because="it refuses us")]),
+        GOOD,
+        {"ends": ("3", "0"), "raw": BUSY_RAW},
+        both("silent or not finished")[:1],
+    ),
+    "the news server has too much to do": (
+        result(GOOD["findings"], hosts=[host(because=BUSY)]),
+        GOOD,
+        {"ends": ("3", "0"), "raw": BUSY_RAW},
+        [],
+    ),
+    "it only says so": (
+        result(GOOD["findings"], hosts=[host(because=BUSY)]),
+        GOOD,
+        {"ends": ("3", "0")},
+        both("silent or not finished")[:1],
+    ),
+    "another number at the end": (GOOD, GOOD, {"ends": ("0", "3")}, both("the number at the end does not fit")[1:]),
+    "its open ports were not read": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: (computer(SSH)[0], None)}},
+        [NAME + ": No such file or directory"],
+    ),
+    "the list of them is empty": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: (computer(SSH)[0], "")}},
+        [NAME + ": no open ports"],
+    ),
+    "only its own programs can reach them": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: (computer(SSH)[0], computer(SSH)[1].replace("0.0.0.0:22", "127.0.0.1:22"))}},
+        [NAME + ": no open ports"],
+    ),
+    "its packages were not read": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: (None, computer(SSH)[1])}},
+        [NAME + ": No such file or directory"],
+    ),
+    "the list of packages is empty": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: ("", computer(SSH)[1])}},
+        [NAME + ": no packages"],
+    ),
+    "a computer was not built": (GOOD, GOOD, {"not_built": "d13-now"}, ["not built: ['d13-now']"]),
+}
+BAD = result(GOOD["findings"], found("certain", REPAIRED[:1]))
+WRONG = both("a wrong certain or likely one")
+FOLDERS = {
+    "a folder called like a file": ([("results", GOOD, GOOD, {})], []),
+    "the first of two folders is bad": ([("a", BAD, BAD, {}), ("b", GOOD, GOOD, {})], WRONG),
+    "the second one is bad": ([("a", GOOD, GOOD, {}), ("b", BAD, BAD, {})], WRONG),
+    "another level is bad": ([("a", BAD, BAD, {"level": "level2"}), ("a", GOOD, GOOD, {})], []),
+    "the level that was asked for is bad": (
+        [("a", BAD, BAD, {"level": "level2"}), ("a", GOOD, GOOD, {})],
+        WRONG,
+        "level2",
+    ),
+    "only another level is good": ([("a", GOOD, GOOD, {"level": "level2"}), ("a", BAD, BAD, {})], WRONG),
+}
+
+
+def borders_without_answers():
+    """How tests/borders.py ends if nobody answered"""
+    with tempfile.TemporaryDirectory() as folder:
+        write_work(folder, GOOD, GOOD)
+        raw = os.path.join(folder, "level1", "raw.json")
+        return subprocess.run(
+            [sys.executable, os.path.join(HERE, "borders.py"), folder, raw], capture_output=True
+        ).returncode
+
+
 def main():
-    good = result(found("certain", MISSING))
-    one_wrong = found("inferred", REPAIRED[:1])
-    read = ("0", "0"), ""  # the usual ends, and all computers were built
-    cases = {
-        # name: (the results and what else there is, the words that must be said, or nothing if all is well)
-        "all is found": ((good, good), ()),
-        "nothing with the usual ports": ((result([]), good), ("usual ports: finds too little",)),
-        "nothing with the ports of the lab": ((good, result([])), ("all ports of the lab: finds too little",)),
-        "only half": ((result(found("likely", MISSING[:50])), good), ()),
-        "less than half": ((result(found("likely", MISSING[:49])), good), ("usual ports: finds too little",)),
-        "maybe is not found": ((result(found("maybe", MISSING)), good), ("usual ports: finds too little",)),
-        "one wrong certain one": (
-            (result(good["findings"] + found("certain", REPAIRED[:1])), good),
-            ("usual ports: a wrong certain or likely one",),
-        ),
-        "one wrong likely one in the lab": (
-            (good, result(good["findings"] + found("likely", REPAIRED[:1]))),
-            ("all ports of the lab: a wrong certain or likely one",),
-        ),
-        "the only inferred one is wrong": (
-            (result(good["findings"] + one_wrong), good),
-            ("usual ports: too many wrong inferred ones",),
-        ),
-        "one of a hundred inferred ones is wrong": (
-            (result(found("inferred", MISSING[:99]) + one_wrong), good),
-            (),
-        ),
-        "one of 99 inferred ones is wrong": (
-            (result(found("inferred", MISSING[:98]) + one_wrong), good),
-            ("usual ports: too many wrong inferred ones",),
-        ),
-        "a good result does not hide a bad one": (
-            (result(found("inferred", MISSING) + found("inferred", REPAIRED[:2])), result(found("inferred", MISSING))),
-            ("usual ports: too many wrong inferred ones",),
-        ),
-        "no result": ((None, good), ("usual ports: no result", "usual ports: nothing to compare")),
-        "called mixed": ((result(good["findings"], mixed=True), good), ("usual ports: called mixed",)),
-        "silent": ((good, result(good["findings"], answered=False)), ("all ports of the lab: silent or not finished",)),
-        "not finished": (
-            (result(good["findings"], finished=False, not_finished_because="it refuses us"), good, ("3", "0")),
-            ("usual ports: silent or not finished",),
-        ),
-        "another number at the end": (
-            (good, good, ("0", "3")),
-            ("all ports of the lab: the number at the end does not fit",),
-        ),
-        "a folder called like a file": ((good, good, ("0", "0"), "", PACKAGES, LISTENING, "results"), ()),
-        "its open ports were not read": ((good, good, *read, PACKAGES, None), (HOST + ": No such file or directory",)),
-        "the list of them is empty": ((good, good, *read, PACKAGES, ""), (HOST + ": no open ports",)),
-        "only its own programs can reach them": (
-            (good, good, *read, PACKAGES, LISTENING.replace("0.0.0.0:22", "127.0.0.1:22")),
-            (HOST + ": no open ports",),
-        ),
-        "its packages were not read": ((good, good, *read, None), (HOST + ": No such file or directory",)),
-        "the list of packages is empty": ((good, good, *read, ""), (HOST + ": no packages",)),
-        "a computer is not there": ((good, good, ("0", "0"), "d13-now"), ("not built: ['d13-now']",)),
-    }
+    tries = {name: ([("work", usual, lab, other)], wanted) for name, (usual, lab, other, wanted) in CASES.items()}
+    tries.update(FOLDERS)
     wrong = 0
-    for name, (given, wanted) in cases.items():
-        end, said = judge(*given)
+    for name, (works, wanted, *level) in tries.items():
+        end, said = judge(*works, **({"level": level[0]} if level else {}))
         right = end == bool(wanted) and len(said) == len(wanted) and all(a.endswith(b) for a, b in zip(said, wanted))
         wrong += not right
         print("ok   " if right else "WRONG", name, "" if right else (end, said))
-    print(wrong, "of", len(cases), "wrong")
+    if borders_without_answers() != 1:
+        wrong += 1
+        print("WRONG borders.py is content with no answers")
+    print(wrong, "of", len(tries) + 1, "wrong")
     sys.exit(bool(wrong))
 
 

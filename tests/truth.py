@@ -4,8 +4,9 @@
 
 LEVEL is the folder below each WORK with the results. There are two: with the usual ports, and with all ports of the lab.
 Each of them counts for itself. Ends with 1 if an update counts as certainly or likely missing that is not missing, if more
-than one of a hundred inferred ones is wrong, if less than half of what is missing is found, if a computer was not built, or
-if one is silent, not finished or called mixed. If the packages or open ports of a computer could not be read, nothing counts.
+than one of a hundred that are inferred or called probably fixed is wrong, if less than half of what is missing is found, less
+than a quarter on one computer or nothing at one port, if a computer was not built, or if one is silent, not finished or
+called mixed. If the packages or open ports of a computer could not be read, nothing counts.
 """
 
 import base64
@@ -18,6 +19,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import score  # noqa: E402
 import see  # noqa: E402
 
+FOUND = ("certain", "likely", "inferred")
+MANY = 20  # so many missing repairs of one computer or at one port say something
+# Nobody looks at the second DNS servers by himself, and the remote desktop of Debian 13 does not show what it is.
+UNSEEN = {"usual ports": {5301, 5302, 3389}, "all ports of the lab": {3389}}
 RESULTS = {"usual ports": "", "all ports of the lab": "-lab"}  # what stands behind "result" in the name of the file
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
 BUSY = "port 119 turns us away"
@@ -54,7 +59,7 @@ def count_findings(patches, work, label, findings, truth):
         count["said " + word] += 1
         version = packages[host].get(source)
         missing = is_missing(patches, host, source, version, cve)
-        if word in ("certain", "likely", "inferred") and not missing or word == "fixed" and missing:
+        if word in FOUND and not missing or word == "fixed" and missing:
             count["wrong " + word] += 1
             if count["wrong " + word] < 15:
                 print("WRONG", label, host, port, source, version, cve, word)
@@ -62,6 +67,23 @@ def count_findings(patches, work, label, findings, truth):
         for source, (_, missing, _, _) in sources.items():
             count["missing"] += len(missing)
             count.update(said[host, port, source].get(cve, "not named") for cve in missing)
+    return count + count_gaps(label, said, truth)
+
+
+def count_gaps(label, said, truth):
+    """Single computers and ports with much too little. In the sum of all nobody would see them."""
+    missing, found, count = collections.Counter(), collections.Counter(), collections.Counter()
+    for (host, port), sources in truth.items():
+        for source, (_, cves, _, _) in sources.items():
+            mine = said.get((host, port, source), {})
+            for one in (host, port):
+                missing[one] += len(cves)
+                found[one] += sum(mine.get(cve) in FOUND for cve in cves)
+    for one, number in missing.items():
+        least = 1 if isinstance(one, int) else number / 4  # a port has one kind of service, and some show little
+        if number >= MANY and found[one] < least and one not in UNSEEN[label]:
+            print("WRONG", label, one, "misses %d repairs, and %d are found" % (number, found[one]))
+            count["gaps"] += 1
     return count
 
 
@@ -108,9 +130,11 @@ def faults(count):
     checks = {
         "a wrong certain or likely one": count["wrong certain"] + count["wrong likely"],
         "too many wrong inferred ones": count["wrong inferred"] * 100 > count["said inferred"],
+        "too many wrong fixed ones": count["wrong fixed"] * 100 > count["said fixed"],
         "no result": count["no file"],
         "nothing to compare": not count["missing"],
         "finds too little": found * 2 < count["missing"],
+        "finds too little on one computer or at one port": count["gaps"],
         "silent or not finished": count["silent or not finished"],
         "the number at the end does not fit": count["wrong end"],
         "called mixed": count["called mixed"],

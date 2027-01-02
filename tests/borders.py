@@ -74,6 +74,8 @@ def main():
                 % (system, border, name, version, which, last, first)
             )
         seen[system, border][which].add(version)
+    if not seen:
+        sys.exit("WRONG: no answer tells anything about a border")
     order = functools.cmp_to_key(lambda a, b: older(b, a) - older(a, b))
     for (system, border), versions in sorted(seen.items()):
         if border not in see.SYSTEMS[system].borders and versions["before"] and versions["after"]:
