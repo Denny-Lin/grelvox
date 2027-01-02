@@ -295,12 +295,12 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 		fputs(unjudged > 20 && !verbose ? " and more (-v)\n" : "\n", to);
 	for (size_t i = 0, n = 0; i < host->n_open; i++)
 		if (!is_known(v, host->open[i])) {
-			fprintf(to, "%s%d", n++ ? ", " : "  Open, but the program is not known: ", host->open[i]);
+			open = true;
 			if (n == 20 && !verbose) {
 				fputs(" and more (-v)", to);
-				i = host->n_open;
+				break;
 			}
-			open = true;
+			fprintf(to, "%s%d", n++ ? ", " : "  Open, but the program is not known: ", host->open[i]);
 		}
 	if (open)
 		fputc('\n', to);

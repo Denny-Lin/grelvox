@@ -1351,6 +1351,26 @@ static int which_release(struct state *s, struct votes *votes)
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 
+/* Whether an SSH package belongs to this release, also when somebody changed it: "3ubuntu0.10+Fips1" */
+static bool is_own_ssh(struct state *s, int system, const char *version)
+{
+	const struct source *about = source_of(s->data, system, "openssh");
+
+	if (strstr(version, backports[system]))
+		return true;
+	if (has("~bpo\\d", bytes(version)))
+		return false;
+	if (strstr(version, repairs[system]))
+		return true;
+	for (size_t v = 0; about && v < about->n_versions; v++) {
+		const char *begin = stem(s->pool, about->versions[v].name);
+
+		if (starts_with(version, begin) && !has("\\A\\d|deb\\d+u\\d|ubuntu\\d|~\\d\\d\\.\\d\\d", bytes(version + strlen(begin))))
+			return true;
+	}
+	return false;
+}
+
 /* Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says: Debian
  * gives updates for two releases the same date. The server at port 22 decides, or else one that names its whole package:
  * another one can run in a container. */
@@ -1367,7 +1387,7 @@ static bool confirm(struct state *s, const struct votes *votes)
 			const struct shown *shown = &s->seen[i].shown[k];
 			const char *mine, *form;
 			const struct source *about;
-			bool is_package, own, fits = false;
+			bool is_package, fits = false;
 			int weight;
 
 			if (!same_words(shown->source, "openssh") || has(OTHERS, s->seen[i].text))
@@ -1379,14 +1399,7 @@ static bool confirm(struct state *s, const struct votes *votes)
 			fits = strstr(mine, backports[system]) != NULL;
 			for (size_t v = 0; about && v < about->n_versions; v++)
 				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
-			/* A package of this release that somebody changed, "3ubuntu0.10+Fips1", does not fit, but names no other one. */
-			own = strstr(mine, repairs[system]) != NULL;
-			for (size_t v = 0; about && v < about->n_versions; v++) {
-				const char *begin = stem(s->pool, about->versions[v].name);
-
-				own = own || (starts_with(mine, begin) && !isdigit((unsigned char)mine[strlen(begin)]));
-			}
-			elsewhere = elsewhere || (is_package && !fits && !own);
+			elsewhere = elsewhere || (is_package && !fits && !is_own_ssh(s, system, mine));
 			weight = s->seen[i].answer->port == 22 ? 2 : is_package;
 			fitting[weight] = fitting[weight] || fits;
 			other[weight] = other[weight] || !fits;
@@ -1433,7 +1446,7 @@ static bool is_mixed(struct state *s)
 				bool here = false;
 
 				for (size_t v = 0; about && v < about->n_versions; v++)
-					here = here || same_words(about->versions[v].plain, short_form) || (system == s->v.system && same_words(source, "openssh") && same_words(stem(s->pool, about->versions[v].name), stem(s->pool, version)));
+					here = here || same_words(about->versions[v].plain, short_form) || (system == s->v.system && same_words(source, "openssh") && is_own_ssh(s, system, version));
 				for (size_t v = 0; about && v < about->n_past; v++)
 					here = here || same_words(about->past[v].plain, short_form);
 				*(system == s->v.system ? &mine : &theirs) |= here;

@@ -338,7 +338,7 @@ def read(raw, patches):
                 if system and "-" in version and BACKPORTS[system] not in version:
                     have = {s: patches.get(s, {}).get(source, {}) for s in SYSTEMS}
                     homes = {s for s, about in have.items() if plain(version) in {plain(v) for v in [*about.get("versions", []), *about.get("past", [])]}}
-                    if source == "openssh" and stem(version) in {stem(v) for v in have[system].get("versions", [])}:
+                    if source == "openssh" and is_own_ssh(patches, system, version):
                         homes.add(system)
                     repair = REPAIRS[system] not in version and re.search(r"[+~]deb\d+u\d|ubuntu\d+\.\d\d\.\d\d(?!\d)", version)
                     apart = apart or bool(re.search(r"~bpo\d", version)) or system not in homes and bool(homes or repair or source == "openssh" and not re.search(OTHERS, text))
@@ -676,6 +676,14 @@ def cautious(said):
 def stem(version):
     """The package without the number of its update: 9.2p1-2+deb12u3 -> 9.2p1-2, 8.9p1-3ubuntu0.6 -> 8.9p1-3ubuntu0"""
     return re.sub(r"\+deb\d+u\d+$|(?<=ubuntu\d)\.\d+$|(?<=ubuntu\d\d)\.\d+$", "", plain(version))
+
+
+def is_own_ssh(patches, system, version):
+    """Whether an SSH package belongs to this release, also when somebody changed it: 3ubuntu0.10+Fips1"""
+    if BACKPORTS[system] in version or re.search(r"~bpo\d", version):
+        return BACKPORTS[system] in version
+    begins = {stem(v) for v in patches.get(system, {}).get("openssh", {}).get("versions", [])}
+    return REPAIRS[system] in version or any(version.startswith(b) and not re.search(r"\A\d|deb\d+u\d|ubuntu\d|~\d\d\.\d\d", version[len(b):]) for b in begins)
 
 
 def dated(patches, text):
