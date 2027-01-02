@@ -523,17 +523,19 @@ WORDS = {
 }
 
 
-def try_older(code, now, before):
-    """How data/older.py ends if the older program ends with this code and finds so much in each file"""
+def try_older(now, before, ends=(0, 0)):
+    """How data/older.py ends if the older program finds so much in the new file and in the one before (None: there is none),
+    and "ends" with these codes"""
     with tempfile.TemporaryDirectory() as folder:
         program, *files = (os.path.join(folder, name) for name in ("program", "answers", "new", "old"))
         with open(program, "w") as file:
-            file.write('#!/bin/sh\ncp "$3" "$7"\nexit %d\n' % code)
+            file.write('#!/bin/sh\ncp "$3" "$7"\ncase "$3" in */new) exit %d ;; esac\nexit %d\n' % ends)
         os.chmod(program, 0o700)
-        for path, number in zip(files, (0, now, before)):
+        for path, number in zip(files, (0, now, before or 0)):
             with open(path, "w") as file:
                 json.dump({"hosts": [{"host": "a", "system": "Debian 12"}], "findings": [{"host": "a"}] * number}, file)
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "older.py")
+        files = files[:2] if before is None else files
         return subprocess.run([sys.executable, "-I", script, program, *files], capture_output=True).returncode
 
 
@@ -606,8 +608,10 @@ def main():
         ("no file before", some, {}, False),
         ("a little less", {**some, "Debian 12": 91}, some, False),
         ("one more system", {**some, "Debian 13": 1}, some, False),
-        ("the older program refuses it", {}, some, True),
-        ("the same without a file before", {}, {}, True),
+        ("the older program refuses it", None, some, True),
+        ("the same without a file before", None, {}, True),
+        ("the older program refuses the file before", some, None, True),
+        ("nothing is found", {}, {}, True),
         ("less for one system", {**some, "Debian 12": 89}, some, True),
         ("nothing for one system", {"Ubuntu 22.04": 1000}, some, True),
     ):
@@ -615,10 +619,14 @@ def main():
         missed += bool(said) != wrong
         print("ok   " if bool(said) == wrong else "WRONG", "the older program:", name, "-", said or "no fault")
     for name, tried, end in (
-        ("as before", (0, 100, 100), 0),
-        ("some computers were not finished", (3, 100, 100), 0),
-        ("less", (0, 89, 100), 1),
-        ("it ends with an error", (1, 100, 100), 1),
+        ("as before", (100, 100), 0),
+        ("some computers were not finished", (100, 100, (3, 3)), 0),
+        ("less", (89, 100), 1),
+        ("it ends with an error", (100, 100, (1, 1)), 1),
+        ("only the new file is refused", (100, 100, (2, 0)), 1),
+        ("only the file before is refused", (100, 100, (0, 2)), 1),
+        ("the file before has nothing", (100, 0), 0),
+        ("there is no file before", (100, None), 0),
     ):
         right = try_older(*tried) == end
         missed += not right
