@@ -47,6 +47,39 @@ static void print_step(struct pool *pool, const struct step *step, const char *i
 		printf(":%s", base64(pool, data).p);
 }
 
+/* Which questions are asked after each of these answers, at the same port and at the other port of
+ * the same server. questions.py has the same. */
+static void print_needed(int port, const char *name)
+{
+	const struct bytes said[] = {
+		BYTES("220 a ESMTP Postfix (Ubuntu)\r\n"),
+		BYTES("220 a ESMTP Postfix (Debian/GNU)\r\n"),
+		BYTES("220 a ESMTP Postfix (Debian)\r\n"),
+		BYTES("220 a ESMTP Postfix\r\n"),
+		BYTES("220 a ESMTP Exim 4.95\r\n"),
+		BYTES("+OK Dovecot ready.\r\n"),
+		BYTES("HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\n\r\n"),
+		BYTES("HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n"),
+		BYTES("HTTP/1.1 200 OK\r\nServer: Apache/2.4.6 (CentOS)\r\n\r\n"),
+		BYTES("HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.40 (Debian)</h3>"),
+		BYTES("HTTP/1.1 200 OK\r\nX-Varnish: 2\r\n\r\n"),
+		BYTES("HTTP/1.1 200 OK\r\nserver: Cowboy\r\n\r\n<title>RabbitMQ Management</title>"),
+		BYTES("unbound 1.13.1"),
+		BYTES("unbound 1.19.2"),
+		BYTES("SSH-2.0-OpenSSH_9.7\r\n"),
+	};
+
+	printf("needed %d %s | ", port, name);
+	for (size_t i = 0; i < sizeof(said) / sizeof(*said); i++) {
+		struct bytes part = said[i];
+		struct answer here = { .port = port, .parts = &part, .n = 1 };
+		struct answer there = { .port = same_server(port), .parts = &part, .n = 1 };
+
+		printf("%d%d", is_needed(port, name, &here, 1), is_needed(port, name, &there, 1));
+	}
+	putchar('\n');
+}
+
 int main(int argc, char **argv)
 {
 	struct pool pool = { 0 };
@@ -70,6 +103,8 @@ int main(int argc, char **argv)
 				print_step(&pool, &udp.steps[k], argv[1], port);
 			putchar('\n');
 		}
+		for (size_t q = 0; q < all.n; q++)
+			print_needed(port, all.in[q].name);
 	}
 	drop(&pool);
 	return 0;

@@ -20,6 +20,9 @@ import see  # noqa: E402
 from order import older  # noqa: E402
 
 RULES = [rule[:3] for rule in see.MARKS + see.LIBRARIES]
+OUTDATED = (
+    "  OUTDATED  %s has had no free updates since %s. Holes found later are not listed here: install a newer release"
+)
 FILE = "ubuntu-22.04.h"
 MISTAKES = {  # what: (file, what stands there, what comes instead, who has to notice it)
     "no mistake": (FILE, "SYSTEM(", "SYSTEM(", "nobody"),
@@ -62,7 +65,11 @@ def expected():
         )
         yield from (pattern + see.CHANGED.replace(r"\Z", r"\z") for pattern in (its.ssh_end, its.ssh))
         yield from ("(?i:%s)(?!.*%s)" % (its.mark, see.MARK), its.greeting, str(int(its.own_postfix)))
-        yield "ended 0 1, at least %d repairs" % its.repairs  # in the last second of the last day, and in the next one
+        yield "at least %d repairs" % its.repairs
+        for version in ("1.0-1", "1.0-1+esm1", "1.0-1~esm1"):  # on a computer that has such a package
+            yield OUTDATED % ("%s %s" % (its.family, its.number), its.until) + (
+                ", or get Ubuntu Pro" if its.family == "Ubuntu" and "esm" not in version else ""
+            )
         yield from (
             "border %d %s %s" % (i, *its.borders[name]) for i, (name, _, _) in enumerate(RULES) if name in its.borders
         )

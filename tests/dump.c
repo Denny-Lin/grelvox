@@ -37,6 +37,20 @@ static void print_level(struct pool *pool, const struct verdict *verdict, const 
 	print_list(name, out);
 }
 
+/* What is said about a release in the last second of its free updates, and after it */
+static void print_end(int system, double over)
+{
+	static const char *const versions[] = { "1.0-1", "1.0-1+esm1", "1.0-1~esm1" };
+	struct verdict verdicts[2] = { { .version = NULL } };
+	struct report report = { .system = system, .verdicts = verdicts, .n = 2 };
+
+	print_outdated(stdout, &report, over - 1);
+	for (size_t i = 0; i < sizeof(versions) / sizeof(*versions); i++) {
+		verdicts[1].version = versions[i];
+		print_outdated(stdout, &report, over);
+	}
+}
+
 static void print_systems(void)
 {
 	for (size_t i = 0; i < n_marks; i++)
@@ -57,8 +71,8 @@ static void print_systems(void)
 		       s->released, s->until);
 		printf("%s\n%s\n%s\n%s\n%s\n%d\n", s->backport, s->ssh_end, s->ssh, s->mark,
 		       s->greeting, s->own_postfix);
-		printf("ended %d %d, at least %zu repairs\n", has_ended(s, (double)over - 1),
-		       has_ended(s, (double)over), s->repairs);
+		printf("at least %zu repairs\n", s->repairs);
+		print_end(i, (double)over);
 		for (int k = 0; k < BORDERS; k++)
 			if (s->borders[k].last)
 				printf("border %d %s %s\n", k, s->borders[k].last,

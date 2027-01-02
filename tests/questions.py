@@ -17,6 +17,33 @@ IP = "192.0.2.7"
 # ports where programs are outside of the lab, with questions that the lab asks at others
 MORE = {9090, 9091, 5060, 5900}
 
+SAID = [  # the same as in questions.c
+    b"220 a ESMTP Postfix (Ubuntu)\r\n",
+    b"220 a ESMTP Postfix (Debian/GNU)\r\n",
+    b"220 a ESMTP Postfix (Debian)\r\n",
+    b"220 a ESMTP Postfix\r\n",
+    b"220 a ESMTP Exim 4.95\r\n",
+    b"+OK Dovecot ready.\r\n",
+    b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\n\r\n",
+    b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.52 (Ubuntu)\r\n\r\n",
+    b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.6 (CentOS)\r\n\r\n",
+    b"HTTP/1.1 404 \r\n\r\n<h3>Apache Tomcat/10.1.40 (Debian)</h3>",
+    b"HTTP/1.1 200 OK\r\nX-Varnish: 2\r\n\r\n",
+    b"HTTP/1.1 200 OK\r\nserver: Cowboy\r\n\r\n<title>RabbitMQ Management</title>",
+    b"unbound 1.13.1",
+    b"unbound 1.19.2",
+    b"SSH-2.0-OpenSSH_9.7\r\n",
+]
+
+
+def needed(port, name):
+    """Whether the lab asks this after each of those answers, at the same port and at the other port of the same server"""
+    return "".join(
+        str(int(bool(ask.needed(port, name, [{"port": at, "answers": [base64.b64encode(said).decode()]}]))))
+        for said in SAID
+        for at in (port, ask.LATE.get(port, 0))
+    )
+
 
 def sample(port):
     """The same answers as in questions.c"""
@@ -65,7 +92,8 @@ ports = sorted({*ask.HTTP, *ask.PATHS, *ask.TCP, *ask.UDP, 7})
 lab = []
 for port in ports:
     web = [("http " + p.decode(), [ask.http(p)]) for p in ask.PATHS.get(port, [b"/"])] + ask.MORE.get(port, [])
-    for name, steps in web if port in ask.HTTP | set(ask.PATHS) else ask.TCP.get(port, [("banner", [None])]):
+    asked = web if port in ask.HTTP | set(ask.PATHS) else ask.TCP.get(port, [("banner", [None])])
+    for name, steps in asked:
         lab.append(
             "tcp %d%s %s | %s" % (port, " careful" if (port, name) in ask.SLOW else "", name, shown(steps, port))
         )
@@ -74,6 +102,7 @@ for port in ports:
         lab.append(
             "udp %d%s %s | %s" % (port, " careful" if (port, name) in ask.SLOW else "", name, shown([data], port))
         )
+    lab += ["needed %d %s | %s" % (port, name, needed(port, name)) for name, _ in asked]
 program = (
     subprocess.run([sys.argv[1], IP, *map(str, ports)], stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()
 )
@@ -89,5 +118,5 @@ if [x.split(" | ")[0] for x in program if int(x.split()[1]) not in MORE] != [
 ]:
     bad += 1
     print("the order differs")
-print("%d questions, %d differ" % (len(lab), bad))
+print("%d questions, %d differ" % (sum(not x.startswith("needed") for x in lab), bad))
 sys.exit(bad > 0)

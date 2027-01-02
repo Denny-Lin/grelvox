@@ -10,7 +10,7 @@ int word_of(const struct verdict *verdict, size_t fix);
 bool is_judged(const struct verdict *verdict);
 const char *package_of(const struct verdict *verdict);
 void day(char *to, size_t size, double time, bool exact);
-bool has_ended(const struct system *system, double now);
+void print_outdated(FILE *to, const struct report *report, double now);
 const char *link_of(const struct verdict *verdict);
 bool is_empty(const struct host *host);
 bool knows_port(const struct report *report, int port);

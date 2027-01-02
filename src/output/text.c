@@ -229,7 +229,7 @@ static void print_system(const struct paper *paper, const struct report *report)
 }
 
 /* Whether the last day with free updates is over */
-bool has_ended(const struct system *system, double now)
+static bool has_ended(const struct system *system, double now)
 {
 	char today[16];
 
@@ -237,18 +237,24 @@ bool has_ended(const struct system *system, double now)
 	return strcmp(system->until, today) < 0;
 }
 
+/* Whether a package came from Ubuntu Pro: 1.0+esm1 or 1.0~esm1 */
+static bool has_pro(const struct report *report)
+{
+	for (size_t i = 0; i < report->n; i++)
+		if (report->verdicts[i].version && strstr(report->verdicts[i].version, "esm"))
+			return true;
+	return false;
+}
+
 /* A release without free updates: then the patch data stands still too. */
-static void print_outdated(const struct paper *paper, const struct report *report)
+void print_outdated(FILE *to, const struct report *report, double now)
 {
 	const struct system *system = &systems[report->system];
-	bool may_get_pro = !strcmp(system->family, "Ubuntu");
+	bool may_get_pro = !strcmp(system->family, "Ubuntu") && !has_pro(report);
 
-	for (size_t i = 0; i < report->n; i++) /* it has Ubuntu Pro already */
-		if (report->verdicts[i].version && strstr(report->verdicts[i].version, "+esm"))
-			may_get_pro = false;
-	if (!has_ended(system, (double)time(NULL)))
+	if (!has_ended(system, now))
 		return;
-	fprintf(paper->to,
+	fprintf(to,
 		"  OUTDATED  %s has had no free updates since %s. Holes found later are not listed here: install a newer release%s\n",
 		system->name, system->until, may_get_pro ? ", or get Ubuntu Pro" : "");
 }
@@ -419,7 +425,7 @@ static void print_computer(const struct paper *paper, const struct host *host,
 
 	print_system(paper, report);
 	if (report->system >= 0)
-		print_outdated(paper, report);
+		print_outdated(paper->to, report, (double)time(NULL));
 	summary = print_rows(paper, verdicts, report->n);
 	print_summary(paper, report, &summary);
 	print_unjudged(paper, verdicts, report->n, summary.any);
