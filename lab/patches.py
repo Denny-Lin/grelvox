@@ -572,151 +572,195 @@ def postgres_lines(mains):
     return out
 
 
-def main():
-    wanted = {line.split()[-2] for line in sys.stdin if len(line.split()) == 3}
-    out = {c: collections.defaultdict(empty) for c in see.SYSTEMS}
-    earlier = json.load((gzip.open if sys.argv[2].endswith(".gz") else open)(sys.argv[2])) if sys.argv[2:] else {}
-    try:
-        notices = load(USN, usn, needed=True, seconds=600)
-        last = newest(one["timestamp"] for one in notices.values())
-    except Down as problem:
-        notices, last, silent = None, "", problem
-    try:
-        found = load(OSV, lambda data: ubuntu(data, wanted, last), needed=True, seconds=600)
-    except Down as problem:
-        if not last:
-            raise
-        found = load(OSV, lambda data: ubuntu(data, wanted), needed=True, seconds=600)
-        instead("an archive of Ubuntu without the last notices", problem)
-    for cve, system, source, versions, fix, pro in found.cves:
-        if pro:
-            if fix:
-                out[system][source]["pro"][cve] = fix
-            else:  # when the free updates of a release end, its open holes are only named here
-                out[system][source]["open"].append(cve)
-            continue
-        about = out[system][source]
-        about["versions"].update(versions)
-        if fix:
-            about["fixed"][cve] = fix
-        else:
-            about["open"].append(cve)
-    ubuntu_last, severities = found.newest, found.severity
-    print("Ubuntu CVE data, newest entry", ubuntu_last)
-    if not last:
-        instead("the notices in the CVE data", silent)
-        notices = many(found.notices)
-        last = fresh(*(one["timestamp"] for one in notices.values()))
-    print("Ubuntu notices", len(notices), "newest", last)
-    for notice in sorted(notices.values(), key=lambda n: n["timestamp"], reverse=True):  # the oldest fix wins
-        for system in CODES["Ubuntu"]:
-            for source, about in notice["releases"].get(system, {}).get("sources", {}).items():
-                if source in wanted:
-                    out[system][source]["versions"].add(about["version"])
-                    for cve in notice["cves"]:
-                        if cve.startswith("CVE-"):
-                            out[system][source]["notices"][cve] = about["version"]
-    for source, cves in debian().items():
-        if source not in wanted:
-            continue
-        for cve, about in cves.items():
-            for system in CODES["Debian"]:
-                at = about["releases"].get(system)
-                if at is None or not cve.startswith("CVE-"):
-                    continue
-                mine = out[system][source]
-                mine["versions"].update(at.get("repositories", {}).values())
-                fix = at.get("fixed_version")
-                if at["status"] == "resolved" and fix == "0":
-                    continue  # it does not affect this release
-                if at["status"] == "resolved" and fix:
-                    mine["fixed"][cve] = fix
-                    mine["versions"].add(fix)
-                else:
-                    mine["open"].append(cve)
-    for sources in out.values():
-        for about in sources.values():
+class PatchData:
+    """The file that comes out, and the one before, which stands in for a site that gives nothing today"""
+
+    def __init__(self, wanted, earlier):
+        self.wanted, self.earlier = wanted, earlier
+        self.out = {system: collections.defaultdict(empty) for system in see.SYSTEMS}
+        self.about = {}
+
+    def make(self):
+        severities = self.add_ubuntu()
+        self.add_debian()
+        for about in (about for system in see.SYSTEMS for about in self.out[system].values()):
             about["open"] = set(about["open"]) - about["fixed"].keys()
-    first = {system: released(system, wanted) for system in see.SYSTEMS}
-    debian_last = ""
-    for system, sources in out.items():
-        days = None
+        first = {system: released(system, self.wanted) for system in see.SYSTEMS}  # before the days: what is missing there ends the work
+        for system in see.SYSTEMS:
+            self.add_days(system, first[system])
+        self.add_postgres_lines()
+        repaired = {cve for system in see.SYSTEMS for about in self.out[system].values() for cve in (*about["fixed"], *about["pro"])}
+        self.add_severities(severities, repaired)
+        self.add_attacks(repaired)
+
+    def add_ubuntu(self):
+        """Adds the repairs and the notices, and gives how bad each CVE is"""
+        notices, last, silent = None, "", None
+        try:
+            notices = load(USN, usn, needed=True, seconds=600)
+            last = newest(one["timestamp"] for one in notices.values())
+        except Down as problem:
+            silent = problem
+        try:
+            found = load(OSV, lambda data: ubuntu(data, self.wanted, last), needed=True, seconds=600)
+        except Down as problem:
+            if not last:
+                raise
+            found = load(OSV, lambda data: ubuntu(data, self.wanted), needed=True, seconds=600)
+            instead("an archive of Ubuntu without the last notices", problem)
+        print("Ubuntu CVE data, newest entry", found.newest)
+        if not last:
+            instead("the notices in the CVE data", silent)
+            notices = many(found.notices)
+            last = fresh(*(one["timestamp"] for one in notices.values()))
+        print("Ubuntu notices", len(notices), "newest", last)
+        self.about["newest"] = min(found.newest, last)
+        self.add_cves(found.cves)
+        self.add_notices(notices)
+        return found.severity
+
+    def add_cves(self, cves):
+        for cve, system, source, versions, fix, pro in cves:
+            about = self.out[system][source]
+            if not pro:
+                about["versions"].update(versions)
+            if fix:
+                about["pro" if pro else "fixed"][cve] = fix
+            else:  # when the free updates of a release end, its open holes are only named for Ubuntu Pro
+                about["open"].append(cve)
+
+    def add_notices(self, notices):
+        for notice in sorted(notices.values(), key=lambda n: n["timestamp"], reverse=True):  # the oldest fix wins
+            for system in CODES["Ubuntu"]:
+                for source, about in notice["releases"].get(system, {}).get("sources", {}).items():
+                    if source in self.wanted:
+                        mine = self.out[system][source]
+                        mine["versions"].add(about["version"])
+                        mine["notices"].update({cve: about["version"] for cve in notice["cves"] if cve.startswith("CVE-")})
+
+    def add_debian(self):
+        for source, cves in debian().items():
+            for cve, about in cves.items() if source in self.wanted else ():
+                for system in CODES["Debian"]:
+                    if system in about["releases"] and cve.startswith("CVE-"):
+                        self.add_entry(self.out[system][source], cve, about["releases"][system])
+
+    @staticmethod
+    def add_entry(mine, cve, entry):
+        """One entry of Debian's tracker"""
+        mine["versions"].update(entry.get("repositories", {}).values())
+        fix = entry.get("fixed_version")
+        if entry["status"] == "resolved" and fix == "0":
+            return  # it does not affect this release
+        if entry["status"] == "resolved" and fix:
+            mine["fixed"][cve] = fix
+            mine["versions"].add(fix)
+        else:
+            mine["open"].append(cve)
+
+    def add_days(self, system, first):
+        """Adds when the packages were made and when people could get them. "first": {source: version at the release}"""
+        days, sources = None, self.out[system]
         if system in CODES["Debian"]:
             try:
-                days, debian_last = debian_days(system)
+                days, self.about["debian"] = debian_days(system)
             except Down as problem:
-                if system not in earlier:
+                if system not in self.earlier:
                     raise
-                days, debian_last = problem, earlier["about"].get("debian", "")
-        for source, version in first[system].items():  # the data of Ubuntu also names versions from before the release
+                days, self.about["debian"] = problem, self.earlier["about"].get("debian", "")
+        for source, version in first.items():  # the data of Ubuntu also names versions from before the release
             if source in sources:
                 sources[source]["versions"] = {v for v in sources[source]["versions"] if not older(v, version)} | {version}
         for source in [source for name in DATED + SHOWN + BUILT + TIMED for source in sorted(sources) if re.fullmatch(name, source)]:
             if sources[source]["versions"]:
-                before = earlier.get(system, {}).get(source, {})
-                try:
-                    (found, names), problem = dates(system, source, sources[source]["versions"]), "no site has the one of %s %s" % (system, source)
-                except Down as down:
-                    if not before.get("made"):
-                        raise
-                    found, names, problem = {}, set(), down
-                if not found and before.get("made"):
-                    instead("the earlier file for changelogs", problem)
-                    found = {date: version for version, date in before["made"].items()}
-                    names = set(before["past"])
-                # A changelog also names versions of older and of test releases. Those were never in this one.
-                mine = sources[source]["versions"]
-                mine = mine | {v for v in names | set(found.values()) if system in CODES["Debian"] and "deb" + see.SYSTEMS[system].number in v}
-                found = {date: v for date, v in found.items() if v in mine}
-                sources[source]["past"] = sorted(mine)
-                made = {v: date for date, v in found.items()}
-                sources[source]["made"] = made
-                sources[source]["times"], sources[source]["secure"] = came(system, source, dict.fromkeys(mine) | made, days, before) if source != "linux" else (made, {})
-                if source in BUILT:
-                    sources[source]["built"] = built(source, found)
-                if any(re.fullmatch(name, source) for name in DATED):
-                    sources[source]["dates"] = found
-                print(system, source, len(found), "versions in the changelog")
-    try:
-        lines = postgres_lines(sorted(int(source[11:]) for source in wanted if re.fullmatch(r"postgresql-\d+", source)))
-    except Down as problem:
-        if not earlier.get("postgres lines"):
-            raise
-        instead("the earlier file for PostgreSQL", problem)
-        lines = {int(major): {} for major in earlier["postgres lines"]}
-    out["postgres lines"] = lines
-    for major, known in earlier.get("postgres lines", {}).items():  # a version never changes, but a site can lack it
-        for line, versions in known.items():
-            mine = lines[int(major)]
-            lost = [v for v in versions if not any(v in other for other in mine.values())]
-            if lost:
-                instead("the earlier file for PostgreSQL", "no site has " + " ".join(lost))
-                mine[int(line)] = sorted({*mine.get(int(line), []), *lost}, key=lambda v: int(v.split(".")[1]))
-    repaired = {cve for system in first for about in out[system].values() for cve in (*about["fixed"], *about["pro"])}
-    severities = {cve: about for cve, about in severities.items() if cve in repaired}
-    known = {cve: about for cve, about in earlier.get("severity", {}).items() if cve in repaired}
-    gone = [cve for cve, about in known.items() if any(was is not None and now is None for was, now in zip(about, severities.get(cve, (None, None))))]
-    if len(gone) > TAKEN_BACK:  # without this, another form of them would stop the repairs too
-        for cve in gone:
-            severities[cve] = [was if now is None else now for was, now in zip(known[cve], severities.get(cve, (None, None)))]
-        instead("the earlier file for %d severities" % len(gone), "they are gone")
-    out["severity"] = {cve: about for cve, about in severities.items() if any(one is not None for one in about)}
-    try:
-        attacks_last, used = load(ATTACKS, attacks, needed=True, seconds=600)
-    except Down as problem:
-        instead("the earlier list of attacks", problem)
-        attacks_last, used = earlier.get("about", {}).get("attacks", ""), set(earlier.get("exploited", []))
-    out["exploited"] = sorted(repaired & used)
-    for system in first:
-        cves = {cve for about in out[system].values() for cve in about["fixed"]}
-        words, scores = (sum(out["severity"].get(cve, (None, None))[i] is not None for cve in cves) for i in (0, 1))
-        print("%s: of %d CVEs %d have a word of Ubuntu, %d a score, %d are used in attacks" % (system, len(cves), words, scores, len(cves & set(out["exploited"]))))
-    print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
-    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "newest": min(ubuntu_last, last), "debian": debian_last, "attacks": attacks_last,
-                    "from": "data of Canonical Ltd. (Ubuntu, CC BY-SA 4.0) and of the Debian security team, see data/NOTES.md in github.com/Denny-Lin/grelvox"}
-    with open(sys.argv[1], "w") as file:
-        json.dump(out, file, default=sorted)
-    print({c: (len(s), sum(len(a["fixed"]) for a in s.values())) for c, s in out.items() if c in see.SYSTEMS})
+                self.add_changelog(system, source, days)
+
+    def add_changelog(self, system, source, days):
+        about, before = self.out[system][source], self.earlier.get(system, {}).get(source, {})
+        try:
+            (found, names), problem = dates(system, source, about["versions"]), "no site has the one of %s %s" % (system, source)
+        except Down as down:
+            if not before.get("made"):
+                raise
+            found, names, problem = {}, set(), down
+        if not found and before.get("made"):
+            instead("the earlier file for changelogs", problem)
+            found, names = {date: version for version, date in before["made"].items()}, set(before["past"])
+        # A changelog also names versions of older and of test releases. Those were never in this one.
+        own = "deb" + see.SYSTEMS[system].number
+        mine = about["versions"] | {v for v in names | set(found.values()) if system in CODES["Debian"] and own in v}
+        found = {date: version for date, version in found.items() if version in mine}
+        made = {version: date for date, version in found.items()}
+        about["past"], about["made"] = sorted(mine), made
+        about["times"], about["secure"] = came(system, source, dict.fromkeys(mine) | made, days, before) if source != "linux" else (made, {})
+        if source in BUILT:
+            about["built"] = built(source, found)
+        if any(re.fullmatch(name, source) for name in DATED):
+            about["dates"] = found
+        print(system, source, len(found), "versions in the changelog")
+
+    def add_postgres_lines(self):
+        before = self.earlier.get("postgres lines", {})
+        try:
+            lines = postgres_lines(sorted(int(source[11:]) for source in self.wanted if re.fullmatch(r"postgresql-\d+", source)))
+        except Down as problem:
+            if not before:
+                raise
+            instead("the earlier file for PostgreSQL", problem)
+            lines = {int(major): {} for major in before}
+        for major, known in before.items():  # a version never changes, but a site can lack it
+            for line, versions in known.items():
+                mine = lines[int(major)]
+                lost = [v for v in versions if not any(v in other for other in mine.values())]
+                if lost:
+                    instead("the earlier file for PostgreSQL", "no site has " + " ".join(lost))
+                    mine[int(line)] = sorted({*mine.get(int(line), []), *lost}, key=lambda v: int(v.split(".")[1]))
+        self.out["postgres lines"] = lines
+
+    def add_severities(self, severities, repaired):
+        severities = {cve: about for cve, about in severities.items() if cve in repaired}
+        known = {cve: about for cve, about in self.earlier.get("severity", {}).items() if cve in repaired}
+        both = lambda cve: zip(known[cve], severities.get(cve, (None, None)))  # noqa: E731
+        gone = [cve for cve in known if any(was is not None and now is None for was, now in both(cve))]
+        if len(gone) > TAKEN_BACK:  # without this, another form of them would stop the repairs too
+            severities.update({cve: [was if now is None else now for was, now in both(cve)] for cve in gone})
+            instead("the earlier file for %d severities" % len(gone), "they are gone")
+        self.out["severity"] = {cve: about for cve, about in severities.items() if any(one is not None for one in about)}
+
+    def add_attacks(self, repaired):
+        try:
+            self.about["attacks"], used = load(ATTACKS, attacks, needed=True, seconds=600)
+        except Down as problem:
+            instead("the earlier list of attacks", problem)
+            self.about["attacks"], used = self.earlier.get("about", {}).get("attacks", ""), set(self.earlier.get("exploited", []))
+        self.out["exploited"] = sorted(repaired & used)
+
+    def describe(self):
+        for system in see.SYSTEMS:
+            cves = {cve for about in self.out[system].values() for cve in about["fixed"]}
+            words, scores = (sum(self.out["severity"].get(cve, (None, None))[i] is not None for cve in cves) for i in (0, 1))
+            print("%s: of %d CVEs %d have a word of Ubuntu, %d a score, %d are used in attacks" % (system, len(cves), words, scores, len(cves & set(self.out["exploited"]))))
+        print("PostgreSQL lines", {major: len(lines) for major, lines in self.out["postgres lines"].items()})
+        print({system: (len(self.out[system]), sum(len(about["fixed"]) for about in self.out[system].values())) for system in see.SYSTEMS})
+
+    def write(self, path):
+        self.out["about"] = {"date": ago(0), "newest": self.about["newest"], "debian": self.about.get("debian", ""), "attacks": self.about["attacks"],
+                             "from": "data of Canonical Ltd. (Ubuntu, CC BY-SA 4.0) and of the Debian security team, see data/NOTES.md in github.com/Denny-Lin/grelvox"}
+        with open(path, "w") as file:
+            json.dump(self.out, file, default=sorted)
+
+
+def read_earlier(path):
+    with (gzip.open if path.endswith(".gz") else open)(path) as file:
+        return json.load(file)
+
+
+def main():
+    wanted = {line.split()[-2] for line in sys.stdin if len(line.split()) == 3}
+    data = PatchData(wanted, read_earlier(sys.argv[2]) if sys.argv[2:] else {})
+    data.make()
+    data.describe()
+    data.write(sys.argv[1])
 
 
 if __name__ == "__main__":
