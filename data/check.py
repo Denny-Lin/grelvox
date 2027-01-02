@@ -2,29 +2,42 @@
 
   python3 -I data/check.py NEW.json.gz [OLD.json.gz]
 
-It has to be of today and to hold all four releases. Compared with the file before, no package may lose or change much,
-because a server that gives half an answer must not make holes look closed. From one day to the next, a package loses
-one or two entries at most.
+It has to be of today and to hold all four releases. Compared with the file before, neither a package nor a whole release
+may lose or change much, because a server that gives half an answer must not make holes look closed. A usual day takes
+away up to three repairs in all four releases together, and changes none.
 """
 import datetime
 import gzip
 import json
 import sys
 
-SYSTEMS = ("jammy", "noble", "bookworm", "trixie")
+LEAST = {"jammy": 11500, "noble": 12200, "bookworm": 21900, "trixie": 26300}  # repairs: nine of ten that there were in January 2027
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
 PARTS = (*NEEDED, "notices", "pro", "dates", "built")
 KNOWN = {("jammy", "openssh", "CVE-2024-6387"): "1:8.9p1-3ubuntu0.10", ("noble", "openssh", "CVE-2024-6387"): "1:9.6p1-3ubuntu13.3",
          ("bookworm", "openssh", "CVE-2024-6387"): "1:9.2p1-2+deb12u3"}  # repairs that will never change
 
 
-def compare(name, now, before):
-    """What is wrong with one list, seen from the one before"""
-    lost = before - now
-    if lost > max(2, before // 20) or (before > 1 and not now):
-        yield "%s: only %d, and %d before" % (name, now, before)
-    if -lost > max(100, before // 2):
-        yield "%s: %d, and only %d before" % (name, now, before)
+def entries(about, part):
+    """{name: value}, with no values for a plain list"""
+    found = about.get(part) or {}
+    return found if isinstance(found, dict) else dict.fromkeys(found)
+
+
+def compare(name, now, before, real=()):
+    """What is wrong with one list, seen from the one before: (fault or None, how many it lost, how many are different).
+    A repair that now has another version is fine for a package if that version is a real one."""
+    lost = len(before.keys() - now.keys())
+    other = [k for k in before if k in now and now[k] != before[k]]
+    odd = sum(now[k] not in real for k in other)
+    fault = None
+    if lost > max(2, len(before) // 20) or (len(before) > 1 and not now):
+        fault = "%s: %d of %d are gone" % (name, lost, len(before))
+    elif odd > max(5, len(before) // 10):
+        fault = "%s: %d of %d are different" % (name, odd, len(before))
+    elif len(now) - len(before) > max(100, len(before) // 2):
+        fault = "%s: %d, and only %d before" % (name, len(now), len(before))
+    return fault, lost, len(other)
 
 
 def faults(new, old, today):
@@ -34,26 +47,34 @@ def faults(new, old, today):
     date = new.get("about", {}).get("date", "")
     if not (today - datetime.timedelta(days=1)).isoformat() <= date <= today.isoformat():
         yield "it is of %r, not of today" % date
-    for system in SYSTEMS:
+    for system, least in LEAST.items():
         now, before = new.get(system, {}), old.get(system, {})
+        repairs = sum(len(about["fixed"]) for about in now.values())
+        if repairs < least:
+            yield "%s: only %d repairs" % (system, repairs)
         for part in NEEDED:
             if not any(about.get(part) for about in now.values()):
                 yield "%s: no %s at all" % (system, part)
-        for source, was in before.items():
-            if source not in now:
-                yield "%s %s: is gone" % (system, source)
-                continue
-            for part in PARTS:
-                yield from compare("%s %s %s" % (system, source, part), len(now[source].get(part) or ()), len(was.get(part) or ()))
-            fixed = now[source]["fixed"]
-            other = [cve for cve, version in was["fixed"].items() if fixed.get(cve, version) != version]
-            if len(other) > max(5, len(was["fixed"]) // 10):
-                yield "%s %s: %d of %d repairs have another version than before" % (system, source, len(other), len(was["fixed"]))
+        yield from ("%s %s: is gone" % (system, source) for source in before if source not in now)
+        for part in PARTS:
+            all_lost = all_other = 0
+            for source in before.keys() & now.keys():
+                real = {*now[source].get("versions", ()), *now[source].get("past", ())} if part == "fixed" else ()
+                fault, lost, other = compare("%s %s %s" % (system, source, part), entries(now[source], part), entries(before[source], part), real)
+                if fault:
+                    yield fault
+                all_lost += lost
+                all_other += other
+            if all_lost > 30:
+                yield "%s %s: %d are gone in all packages together" % (system, part, all_lost)
+            if all_other > 100:
+                yield "%s %s: %d are different in all packages together" % (system, part, all_other)
     lines, before = new.get("postgres lines", {}), old.get("postgres lines", {})
     if not lines:
         yield "no lines of PostgreSQL"
     for major, was in before.items():
-        yield from compare("PostgreSQL " + major, len(lines.get(major, ())), len(was))
+        if lines.get(major) != was and len(lines.get(major, ())) <= len(was):
+            yield "PostgreSQL %s: other lines than before" % major
 
 
 def main():
@@ -61,7 +82,7 @@ def main():
     found = list(faults(new, old, datetime.datetime.now(datetime.timezone.utc).date()))
     for fault in found[:40]:
         print("WRONG:", fault)
-    print(len(found), "faults.", {system: "%d packages, %d repairs" % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values())) for system in SYSTEMS})
+    print(len(found), "faults.", {system: "%d packages, %d repairs" % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values())) for system in LEAST})
     sys.exit(bool(found))
 
 

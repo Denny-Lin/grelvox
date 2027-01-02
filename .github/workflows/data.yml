@@ -1,13 +1,18 @@
 # Makes the patch data new each day, tests it, and puts it where "grelvox --update" gets it. A failure only shows in the
-# run and sends no mail. Then the file of the day before stays, and the program says how old it is after a week.
-# If data/check.py refuses a file that is right, delete the release "data" and start this by hand.
-# GitHub stops the daily start if nothing happens in the repository for 60 days.
+# run and sends no mail. Then the file of the day before stays, and after a week the program says that it is old.
+# If data/check.py refuses a file that is right, for example after a change to lab/patches.py, start this by hand with
+# "accept". GitHub stops the daily start if nothing happens in the repository for 60 days.
 name: Patch data
 
 on:
   schedule:
     - cron: "37 3 * * *"
   workflow_dispatch:
+    inputs:
+      accept:
+        description: Take the new file also if it differs much from the one before
+        type: boolean
+        default: false
   push:
     paths: ["data/**", .github/workflows/data.yml]
 
@@ -33,20 +38,29 @@ jobs:
           sed 's/.*/- & -/' data/sources.txt | python3 -I lab/patches.py patches.json | tail -3
           gzip -9n patches.json && ls -l patches.json.gz
       - name: Compare it with the day before
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACCEPT: ${{ inputs.accept }}
         run: |
           python3 -I data/test_check.py patches.json.gz
-          url=https://github.com/$GITHUB_REPOSITORY/releases
-          get() { curl -sSL --retry 3 -o "$1" -w '%{http_code}' "$2"; }
-          release=$(get /dev/null $url/tag/data)
-          old=$(get old.json.gz $url/download/data/patches.json.gz)
-          # If the job of the day before broke off near its end, the file still has its first name.
-          [ $old != 404 ] || old=$(get old.json.gz $url/download/data/patches-new.json.gz)
-          case $release-$old in
-            200-200) python3 -I data/check.py patches.json.gz old.json.gz ;;
-            404-404) echo "There is none yet"; python3 -I data/check.py patches.json.gz ;;
-            *) echo "WRONG: the release answers $release, its file $old"; exit 1 ;;
-          esac
+          if files=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/data" --jq '.assets[] | select(.state == "uploaded") | .name' 2>&1); then
+            # If the last run broke off near its end, the file still has another name.
+            for name in patches.json.gz patches-new.json.gz none; do grep -qx $name <<< "$files" && break; done
+          elif [[ $files == *"HTTP 404"* ]]; then
+            name=none
+          else
+            echo "WRONG: GitHub does not say what there is: $files"; exit 1
+          fi
+          echo "The file before: $name. Accept a file that differs much: ${ACCEPT:-false}"
+          if [ $name = none ] || [ "$ACCEPT" = true ]; then
+            python3 -I data/check.py patches.json.gz
+          else
+            curl -fsSL --retry 3 -o old.json.gz "https://github.com/$GITHUB_REPOSITORY/releases/download/data/$name"
+            python3 -I data/check.py patches.json.gz old.json.gz
+          fi
       - name: Let the program use it
+        timeout-minutes: 10
         run: |
           sudo apt-get -qq update && sudo apt-get -qq -y install --no-install-recommends libpcre2-dev libssl-dev libcurl4-openssl-dev zlib1g-dev > /dev/null
           make -j4 grelvox > /dev/null
@@ -61,45 +75,37 @@ jobs:
           path: |
             patches.json.gz
             data/NOTES.md
+          retention-days: 1  # so that nobody starts an old run again and puts its file over a newer one
 
   # Only this job may write, and it only passes the file on: it does not open it. Without a good file there is no
-  # artifact, and it stops at the first step.
+  # artifact, and it stops at the download.
   publish:
     needs: make
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     continue-on-error: true
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Finish what the last run left half done
+        timeout-minutes: 5
+        run: bash data/publish.sh repair
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: patches
           path: new
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: Put the new file in its place
+        timeout-minutes: 15
+        run: bash data/publish.sh new/patches.json.gz new/data/NOTES.md
+      - name: Get it like everybody does
+        timeout-minutes: 5
         run: |
-          if ! gh release view data > /dev/null 2>&1; then
-            gh release create data new/patches.json.gz --latest=false --title "Patch data" --notes-file new/data/NOTES.md
-            exit
-          fi
-          # "gh release upload --clobber" deletes the old file first. So the new one comes under another name, and takes
-          # the place of the old one when it is there completely.
-          mv new/patches.json.gz new/patches-new.json.gz
-          id() { gh api "repos/$GH_REPO/releases/tags/data" --jq ".assets[] | select(.name == \"$1\" and .state == \"uploaded\") | .id"; }
-          replace() {
-            gh release upload data new/patches-new.json.gz --clobber || return 1
-            new=$(id patches-new.json.gz) && [ -n "$new" ] && old=$(id patches.json.gz) || return 1
-            [ -z "$old" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$old" || return 1
-            gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name=patches.json.gz --jq .name
-          }
-          for wait in 10 60 0; do
-            if replace; then
-              gh release edit data --notes-file new/data/NOTES.md
-              exit
-            fi
-            sleep $wait
-          done
-          echo "WRONG: the new file is not in its place"; exit 1
+          curl -fsSL --retry 5 --retry-all-errors -o got.json.gz "https://github.com/$GH_REPO/releases/download/data/patches.json.gz"
+          cmp new/patches.json.gz got.json.gz && echo "It is there"

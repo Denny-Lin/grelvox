@@ -15,7 +15,7 @@ import check  # noqa: E402
 
 def empty(part, *sources):
     def change(data):
-        for system in check.SYSTEMS:
+        for system in check.LEAST:
             for source in sources or data[system]:
                 if part in data[system].get(source, {}):
                     data[system][source][part] = {}
@@ -39,6 +39,33 @@ def many(data):
     data["noble"]["nginx"]["fixed"].update({"CVE-1999-%d" % i: "9" for i in range(200)})
 
 
+def each(part, change):
+    """Does something to this part of every package."""
+    def all_of_them(data):
+        for system in check.LEAST:
+            for about in data[system].values():
+                if about.get(part):
+                    about[part] = change(about[part])
+    return all_of_them
+
+
+def newest(fixed):
+    """Without the newest repairs, but not more of them than one package may lose"""
+    return dict(sorted(fixed.items())[:-max(1, min(2, len(fixed) - 1))]) if len(fixed) > 1 else fixed
+
+
+def few_zero(fixed):
+    return {**fixed, **dict.fromkeys(list(fixed)[:5], "0:0")}
+
+
+def replaced(data):
+    """Ubuntu puts a second update in the place of the first."""
+    about = data["jammy"]["dovecot"]
+    last = about["fixed"][max(about["fixed"])]
+    about["versions"] = [*about["versions"], last + ".1"]
+    about["fixed"] = {cve: last + ".1" if version == last else version for cve, version in about["fixed"].items()}
+
+
 def day(data):
     """What a usual day brings"""
     linux = data["trixie"]["linux"]["fixed"]
@@ -48,7 +75,13 @@ def day(data):
     data["bookworm"]["samba"]["versions"] = [*data["bookworm"]["samba"]["versions"], "2:4.17.12+dfsg-0+deb12u9"]
 
 
+GOOD = {"nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced}
 BROKEN = {
+    "the newest repairs of every package gone": each("fixed", newest), "five repairs of every package 0:0": each("fixed", few_zero),
+    "packages with one repair lose it": each("fixed", lambda fixed: {} if len(fixed) == 1 else fixed),
+    "other names in past": each("past", lambda past: ["9:%d" % i for i, _ in enumerate(past)]),
+    "other names in versions": each("versions", lambda versions: ["9:%d" % i for i, _ in enumerate(versions)]),
+    "secure all null": each("secure", dict.fromkeys), "times all 1": each("times", lambda times: dict.fromkeys(times, 1)),
     "no repairs of openssl": empty("fixed", "openssl"), "no repairs of four packages": empty("fixed", "openssl", "nginx", "bind9", "dovecot"),
     "a tenth less of apache2": few, "all versions 0:0": zero, "too much": many,
     **{"no " + part: empty(part) for part in check.PARTS},
@@ -62,7 +95,7 @@ def main():
     good = json.load(gzip.open(sys.argv[1]))
     today = datetime.date.fromisoformat(good["about"]["date"])
     missed = 0
-    for name, change in {"nothing changed": lambda data: None, "a usual day": day, **BROKEN}.items():
+    for name, change in {**GOOD, **BROKEN}.items():
         data = copy.deepcopy(good)
         change(data)
         found = list(check.faults(data, good, today))
@@ -72,6 +105,12 @@ def main():
     if list(check.faults(good, {}, today)):
         missed += 1
         print("WRONG the first file is refused")
+    tenth = copy.deepcopy(good)
+    each("fixed", lambda fixed: dict(list(fixed.items())[:max(1, len(fixed) // 10)]))(tenth)
+    tenth["jammy"]["openssh"], tenth["noble"]["openssh"], tenth["bookworm"]["openssh"] = (good[s]["openssh"] for s in ("jammy", "noble", "bookworm"))
+    if not list(check.faults(tenth, {}, today)):
+        missed += 1
+        print("WRONG a first file with a tenth of the repairs is taken")
     sys.exit(bool(missed))
 
 
