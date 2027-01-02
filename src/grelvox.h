@@ -247,7 +247,7 @@ bool question_for_udp(struct pool *pool, int port, struct question *question);
 bool is_careful(int port, const char *question); /* not asked on level 1 */
 bool is_needed(int port, const char *question, const struct answer *answers, size_t n);
 
-/* ---- net.c ---- */
+/* ---- net/: connects, asks and keeps the answers ---- */
 
 struct options {
 	int level;

@@ -26,9 +26,7 @@ grelvox: src/main.o $(OBJECTS)
 tests/questions: tests/questions.o $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
 
-tests/replay.o: src/net.c
-
-tests/replay: tests/replay.o $(filter-out src/net.o,$(OBJECTS))
+tests/replay: tests/replay.o $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
 
 check: grelvox tests/dump tests/questions tests/replay

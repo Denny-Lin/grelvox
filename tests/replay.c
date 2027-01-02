@@ -2,7 +2,9 @@
  * no longer answers. None of them did. What needs a clock or several questions is not looked at here: see tests/net.py.
  *
  *   tests/replay raw.json... */
-#include "../src/net.c"
+#include "../src/net/net.h"
+
+#include <string.h>
 
 /* These did, and the lab knows it. */
 static bool is_known(const struct answer *answer, struct bytes got)
@@ -17,7 +19,7 @@ static size_t look(struct pool *pool, const struct answer *answer, const struct 
 
 	for (size_t i = 0; i < question->n && part < answer->n; i++) {
 		const struct step *step = &question->steps[i];
-		struct bytes got;
+		struct heard heard = {.flows = false};
 		const char *fault;
 		bool greets = step->kind == WAIT;
 
@@ -25,15 +27,16 @@ static size_t look(struct pool *pool, const struct answer *answer, const struct 
 			spoke = false;
 			continue;
 		}
-		got = answer->parts[part++];
+		heard.text = answer->parts[part++];
 		if (step->kind == TLS || step->kind == ANONYMOUS_TLS)
 			continue;
 		(*parts)++;
-		fault = fault_of(answer->port, question, i, got, got.n && is_half(pool, got, starts_with(step->data.p ? step->data.p : "", "HEAD "), greets), false, spoke);
-		if (!fault && greets && !got.n && answer->port != 6667 && i + 1 < question->n)
+		heard.half = heard.text.n && is_half(pool, heard.text, starts_with(step->data.p ? step->data.p : "", "HEAD "), greets);
+		fault = fault_of(answer->port, question, i, &heard, spoke);
+		if (!fault && greets && !heard.text.n && answer->port != 6667 && i + 1 < question->n)
 			fault = "would get no more questions";
-		spoke = spoke || got.n;
-		if (fault && is_known(answer, got))
+		spoke = spoke || heard.text.n;
+		if (fault && is_known(answer, heard.text))
 			break; /* the program asks no more */
 		if (fault) {
 			printf("WRONG %s port %d %s, step %zu: %s\n", answer->ip, answer->port, question->name, i + 1, fault);
@@ -88,7 +91,9 @@ static size_t look_at_made_up(void)
 			if (!tries[t].question || !strcmp(questions.in[q].name, tries[t].question)) {
 				bool greets = questions.in[q].steps[tries[t].step].kind == WAIT;
 
-				fault = fault_of(tries[t].port, &questions.in[q], tries[t].step, got, got.n && is_half(&pool, got, false, greets), tries[t].flows, tries[t].spoke);
+				struct heard heard = {got, got.n && is_half(&pool, got, false, greets), tries[t].flows};
+
+				fault = fault_of(tries[t].port, &questions.in[q], tries[t].step, &heard, tries[t].spoke);
 				break;
 			}
 		if (fault != tries[t].fault && (!fault || !tries[t].fault || strcmp(fault, tries[t].fault))) {
@@ -105,7 +110,7 @@ static size_t look_at_made_up(void)
 			put_words(&page, "a healthy page that is only long\n");
 		while (flood.n < ANSWER_LIMIT)
 			put_words(&flood, "220-again and again\r\n");
-		if (fault_of(80, &web.in[0], 0, (struct bytes){page.p, page.n}, true, false, false)) {
+		if (fault_of(80, &web.in[0], 0, &(struct heard){{page.p, page.n}, .half = true}, false)) {
 			puts("WRONG a long page is a fault");
 			bad++;
 		}
@@ -114,12 +119,12 @@ static size_t look_at_made_up(void)
 				struct question metrics = web.in[q];
 
 				metrics.name = "http /metrics";
-				if (fault_of(80, &web.in[q], 0, (struct bytes){page.p, 70000}, true, true, false) || !fault_of(80, &web.in[q], 0, (struct bytes){page.p, 60000}, true, true, false) || !fault_of(80, &metrics, 0, (struct bytes){page.p, 70000}, true, true, false)) {
+				if (fault_of(80, &web.in[q], 0, &(struct heard){{page.p, 70000}, true, true}, false) || !fault_of(80, &web.in[q], 0, &(struct heard){{page.p, 60000}, true, true}, false) || !fault_of(80, &metrics, 0, &(struct heard){{page.p, 70000}, true, true}, false)) {
 					puts("WRONG how much of a slow page is enough");
 					bad++;
 				}
 			}
-		if (!fault_of(21, &talk.in[0], 0, (struct bytes){flood.p, flood.n}, true, false, false)) {
+		if (!fault_of(21, &talk.in[0], 0, &(struct heard){{flood.p, flood.n}, .half = true}, false)) {
 			puts("WRONG a greeting without an end is no fault");
 			bad++;
 		}
