@@ -298,6 +298,14 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 		fputs(", its programs are from different times", to);
 	}
 	fputc('\n', to);
+	if (v->system >= 0) {
+		const struct system *system = &systems[v->system];
+
+		day(end, sizeof(end), (double)time(NULL), false);
+		if (strcmp(system->until, end) < 0) /* then the patch data stands still too */
+			fprintf(to, "  OUTDATED  %s has had no free updates since %s. Holes found later are not listed here: install a newer release%s\n", system->name, system->until,
+				!strcmp(system->family, "Ubuntu") ? ", or get Ubuntu Pro" : "");
+	}
 	for (int word = 0; word < WORDS_N; word++)
 		for (size_t i = 0; i < v->n; i++) {
 			size_t n = 0, used;
@@ -473,6 +481,8 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 	write_words(hosts, host->name && strcmp(host->name, host->ip) ? host->name : NULL);
 	fprintf(hosts, ", \"answered\": %s, \"system\": ", host->alive ? "true" : "false");
 	write_words(hosts, v->system >= 0 ? systems[v->system].name : NULL);
+	fputs(", \"free_updates_until\": ", hosts);
+	write_words(hosts, v->system >= 0 ? systems[v->system].until : NULL);
 	fputs(", \"updated_after\": ", hosts);
 	if (v->has_span)
 		write_time(hosts, v->from);

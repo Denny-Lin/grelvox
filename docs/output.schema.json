@@ -38,12 +38,13 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["host", "name", "answered", "system", "updated_after", "updated_before", "mixed", "finished", "not_finished_because", "silent_ports", "silent_udp_ports", "untried_ports", "open_ports", "unknown_ports", "services"],
+        "required": ["host", "name", "answered", "system", "free_updates_until", "updated_after", "updated_before", "mixed", "finished", "not_finished_because", "silent_ports", "silent_udp_ports", "untried_ports", "open_ports", "unknown_ports", "services"],
         "properties": {
           "host": {"type": "string"},
           "name": {"type": ["string", "null"]},
           "answered": {"type": "boolean"},
           "system": {"type": ["string", "null"]},
+          "free_updates_until": {"type": ["string", "null"], "format": "date"},
           "updated_after": {"type": ["string", "null"], "format": "date-time"},
           "updated_before": {"type": ["string", "null"], "format": "date-time"},
           "mixed": {"type": "boolean"},

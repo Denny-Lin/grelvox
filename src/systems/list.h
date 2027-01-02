@@ -12,7 +12,7 @@
  *
  * NAME           the family, the number and the code name
  * RELEASED       the day of the release
- * UPDATES_UNTIL  the last day with free updates. Nothing uses it yet
+ * UPDATES_UNTIL  the last day with free updates. From the day after, the program says so
  * REPAIRS        so many repairs the patch data must have at least: nine of ten that there are when this is written. The
  *                numbers here are from January 2027
  * REPAIRED       source, CVE, version: a repair that will never change, so the patch data must have it

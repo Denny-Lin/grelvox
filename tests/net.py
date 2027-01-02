@@ -607,6 +607,8 @@ tests = {
         == ["11 CVEs (1 critical, 1 high, 6 not rated, 2 USED IN ATTACKS)", "11 CVEs (2 critical, 1 high, 6 not rated, 2 USED IN ATTACKS)", "1 CVE (high, USED IN ATTACKS)", "2 CVEs (at most medium)", "2 CVEs (at most low)", "4 CVEs (1 high)", "3 CVEs (at most medium, 1 not rated, 1 USED IN ATTACKS)", "2 CVEs (not rated)", "1 CVE (not rated)"],
     "where the words begin": {n: one[0] for n, one in words("bookworm", "edges")[0].items()} == {"12": "high", "13": "medium", "14": "medium", "15": "low"}, "an empty list of attacks": {one[3] for one in words("jammy", "mild")[0].values()} == {False},
     "the worst first": [line.split()[0][4:] for line in words("jammy", "all")[1][1:]] == ["6", "5", "2", "3", "1", "4", "11", "10", "9", "8", "7"] and [line.endswith("  USED IN ATTACKS") for line in words("jammy", "all")[1][1:]] == [True] * 2 + [False] * 9,
+    "says when the free updates end": all(host(one)["free_updates_until"] == until and ("OUTDATED" in one["text"]) == (time.strftime("%Y-%m-%d", time.gmtime()) > until)
+                                          for one, until in ((rated["jammy", "one"], "2027-06-01"), (rated["bookworm", "one"], "2028-06-30"))),
     "ends with 0": good["code"] == 0 and done["none"]["code"] == 0 and host(good)["finished"],
     "the exit code for findings": done["coded"]["code"] == 7,
     "the first connection is used for the first question": OPEN[11211]["visits"] == 1 and visits == 2,
