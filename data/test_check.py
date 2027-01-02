@@ -1,21 +1,27 @@
-"""Breaks good patch data in many ways and looks whether data/check.py notices. Ends with 1 if it does not.
+"""Breaks good patch data in many ways and looks whether data/check.py notices. Ends with 1 if it does not. The data is made
+up, so it is the same each day: see data/example.py."""
 
-python3 -I data/test_check.py GOOD.json.gz
-"""
-
-import copy
 import datetime
 import functools
 import gzip
 import json
 import os
+import pickle
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
+import example  # noqa: E402
 import older  # noqa: E402
+
+MADE = pickle.dumps(example.make())
+
+
+def fresh():
+    """The good data once more. This is the fastest way to get a copy."""
+    return pickle.loads(MADE)
 
 
 def empty(part, *sources):
@@ -28,30 +34,22 @@ def empty(part, *sources):
     return change
 
 
-def ready(data):
-    """The file of the day, with what the tests need. Honest data lacks it on some days: the last update of a package repaired
-    no hole, the last entry is weeks old, or no site has the lines of a new PostgreSQL yet."""
-    date = data["about"]["date"]
-    data["about"].update(newest=date, debian=date)
-    for system in check.SYSTEMS:
-        for source in {*with_updates(data[system])[:5], "openssh", "memcached", "haproxy", "dovecot", "apache2"}:
-            about = data[system].get(source, {})
-            if about.get("past"):
-                last = check.newest(about["past"])
-                for i in range(3 - list(about["fixed"].values()).count(last)):
-                    about["fixed"]["CVE-1998-%d" % i] = last
-    for major, versions in check.postgres_versions(data).items():
-        lines = data["postgres lines"].setdefault(major, {})
-        named = {version for some in lines.values() for version in some}
-        lines.update({"1": sorted(versions.keys() - named)} if versions.keys() - named else {})
-    return data
-
-
 def with_updates(packages):
     """The names of those that had an update"""
     return [
         source for source, about in sorted(packages.items()) if source != "linux" and len(about.get("past") or ()) > 1
     ]
+
+
+def kernel_holes(number):
+    """A new kernel repairs so many more, and none of them has a score yet."""
+
+    def change(data):
+        for system in check.SYSTEMS:
+            fixed = data[system]["linux"]["fixed"]
+            fixed.update(dict.fromkeys(("CVE-1999-%d" % i for i in range(number)), check.newest(fixed.values())))
+
+    return change
 
 
 def few(data):
@@ -295,16 +293,13 @@ def one_each(part, number, value=None, least=60):
         for about in [
             about
             for source, about in sorted(data["bookworm"].items())
-            if len(about.get(part) or ()) >= least and source != "linux"
+            if len(about.get(part) or ()) >= least
+            and source != "linux"
+            and not (value and {*about[part].values()} == {value(about)})
         ][:number]:
             first = min(about[part])
-            if value:  # of the last hole that has another one
-                about[part].update(
-                    {
-                        cve: value(about)
-                        for cve in [cve for cve in sorted(about[part]) if about[part][cve] != value(about)][-1:]
-                    }
-                )
+            if value:
+                about[part][max(cve for cve in about[part] if about[part][cve] != value(about))] = value(about)
             elif isinstance(about[part], dict):
                 del about[part][first]
             else:
@@ -417,6 +412,7 @@ GOOD = {
     ),
     "nothing changed": lambda data: None,
     "a usual day": day,
+    "twenty thousand repairs of the kernel without a score": kernel_holes(20000),
     "an update that was replaced": replaced,
     "new versions of PostgreSQL": minor,
     "a new PostgreSQL that has no lines": lambda data: (new_postgres(data), data["postgres lines"].update({"14": {}})),
@@ -514,6 +510,10 @@ WORDS = {
     "nothing about the lines of a PostgreSQL": "nothing about its lines",
     "a PostgreSQL loses its lines": "its lines are gone",
     "a new PostgreSQL without its line": "no line for version",
+    "less lines of PostgreSQL": "a version is gone from its line",
+    "a tenth less of apache2": "apache2 fixed: 7 of",
+    "a package of the day before": "its newest version is gone",
+    "a tenth of the severities gone": "severities are gone",
 }
 
 
@@ -531,12 +531,27 @@ def try_older(code, now, before):
         return subprocess.run([sys.executable, "-I", script, program, *files], capture_output=True).returncode
 
 
+def try_check(change, *accept):
+    """How data/check.py ends, and what it says, if the file of today is that of yesterday with a change"""
+    days = [datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=i) for i in (0, 1)]
+    with tempfile.TemporaryDirectory() as folder:
+        paths = [os.path.join(folder, name) for name in ("new.json.gz", "old.json.gz")]
+        for path, day_of_file in zip(paths, days):
+            data = fresh()
+            data["about"] = dict.fromkeys(data["about"], day_of_file.isoformat())
+            if day_of_file == days[0]:
+                change(data)
+            with gzip.open(path, "wt", compresslevel=1) as file:
+                json.dump(data, file)
+        done = subprocess.run([sys.executable, "-I", check.__file__, *paths, *accept], capture_output=True, text=True)
+    return done.returncode, done.stdout
+
+
 def main():
-    good = ready(json.load(gzip.open(sys.argv[1])))
-    today = datetime.date.fromisoformat(good["about"]["date"])
+    good, today = fresh(), example.DAY
     missed = 0
     for name, change in {**GOOD, **BROKEN}.items():
-        data = copy.deepcopy(good)
+        data = fresh()
         change(data)
         found = [fault for fault in check.faults(data, good, today) if WORDS.get(name, "") in fault]
         right = bool(found) == (name in BROKEN)
@@ -568,6 +583,16 @@ def main():
     first = {
         **{"no " + part: (empty(part), "no %s at all" % part) for part in check.NEEDED},
         "no lines of PostgreSQL": (lambda data: data.pop("postgres lines"), "no lines"),
+        "a kernel with few repairs": (
+            lambda data: data["noble"]["linux"].update(fixed=dict(list(data["noble"]["linux"]["fixed"].items())[:99])),
+            "noble: only",
+        ),
+        "no samba": (lambda data: data["noble"].pop("samba"), "noble: no repairs of samba"),
+        "no repairs of two servers": (empty("fixed", "nginx", "squid"), "jammy: no repairs of nginx, squid"),
+        "most packages are gone": (
+            lambda data: data.update(jammy={name: data["jammy"][name] for name in ("linux", *check.SERVERS)}),
+            "jammy: only 10 of",
+        ),
         "another repair of openssh": (
             lambda data: data["noble"]["openssh"]["fixed"].update({"CVE-2024-6387": "1:1"}),
             "is not repaired by",
@@ -609,7 +634,7 @@ def main():
         ),
     }
     for name, (change, words) in first.items():  # here nothing can be compared
-        data = copy.deepcopy(good)
+        data = fresh()
         change(data)
         right = any(words in fault for fault in check.faults(data, {}, today))
         missed += not right
@@ -677,7 +702,7 @@ def main():
         ),
         ("a hundred and ten in one day", 1, one_each("fixed", 110, last_of, least=1), False),
     ):
-        data, old = copy.deepcopy(good), copy.deepcopy(good)
+        data, old = fresh(), fresh()
         change(data)
         old["about"] = {**old["about"], "date": ago(good, "date", days)} if days else {}
         found = list(check.faults(data, old, today))
@@ -685,33 +710,57 @@ def main():
         print("ok   " if bool(found) != fine else "WRONG", name, "-", found[0] if found else "no fault")
     for part in ("made", "times", "secure"):
         for days, fine in ((1, True), (4, False)):
-            data = copy.deepcopy(good)
+            data = fresh()
             to_come(part, days)(data)
             right = all(
                 any("still to come" in fault for fault in check.faults(data, old, today)) != fine for old in (good, {})
             )
             missed += not right
             print("ok   " if right else "WRONG", "%s of a version %d days ahead, also in a first file" % (part, days))
-    data, old = copy.deepcopy(good), copy.deepcopy(good)
+    data, old = fresh(), fresh()
     young(old)
     young(data, "6.8.0-999.999")
     if list(check.faults(data, old, today)):
         missed += 1
         print("WRONG another kernel for a new release")
-    wrong = copy.deepcopy(good)
+    old = fresh()
+    rated(lambda i, word, score: [word, None] if i % 3 == 0 else [word, score])(old)
+    if list(check.faults(good, old, today)):
+        missed += 1
+        print("WRONG a third of the scores came in one day")
+    wrong = fresh()
     wrong["about"]["debian"] = ago(good, "debian", -40)
     right = not list(check.faults(good, wrong, today))
     missed += not right
     print("ok   " if right else "WRONG", "after a file with a day that will come")
-    data = copy.deepcopy(good)
-    data["jammy"]["lua5.4"]["pro"] = {}  # a short list that is empty now
-    if not any("lua5.4" in fault for fault in check.faults(data, good, today)):
+    data = fresh()
+    short = next(source for source, about in data["jammy"].items() if len(about["pro"]) == 2)
+    data["jammy"][short]["pro"] = {}
+    if not any("%s pro: 2 of 2 are gone" % short in fault for fault in check.faults(data, good, today)):
         missed += 1
         print("WRONG a short list that is empty now")
-    if list(check.faults(good, {}, today)):
+    data = fresh()
+    for source in ("linux", "curl"):
+        data["severity"].update({cve: ["high", None] for cve in data["trixie"][source]["fixed"]})
+    if list(check.faults(good, {}, today)) or list(check.faults(data, {}, today)):
         missed += 1
-        print("WRONG the first file is refused")
-    tenth = copy.deepcopy(good)
+        print("WRONG the first file is refused, or one without scores for the kernel")
+    data, later = fresh(), today.replace(year=2099)
+    data["about"] = {"date": later.isoformat(), "newest": "", "debian": ""}
+    if list(check.faults(data, data, later)):
+        missed += 1
+        print("WRONG nothing new comes when all releases have ended")
+    for name, change, accept, end, words in (
+        ("a usual day", day, (), 0, "0 faults"),
+        ("a package is gone", lambda data: data["jammy"].pop("curl"), (), 1, "WRONG: jammy curl: is gone"),
+        ("it is accepted", lambda data: data["jammy"].pop("curl"), ("accept",), 0, "ACCEPTED: jammy curl: is gone"),
+        ("no server may be gone", lambda data: data["jammy"].pop("samba"), ("accept",), 1, "WRONG: jammy: no repairs"),
+    ):
+        code, said = try_check(change, *accept)
+        right = code == end and words in said
+        missed += not right
+        print("ok   " if right else "WRONG", "the whole script:", name)
+    tenth = fresh()
     each("fixed", lambda fixed: dict(list(fixed.items())[: max(1, len(fixed) // 10)]))(tenth)
     tenth["jammy"]["openssh"], tenth["noble"]["openssh"], tenth["bookworm"]["openssh"] = (
         good[s]["openssh"] for s in ("jammy", "noble", "bookworm")

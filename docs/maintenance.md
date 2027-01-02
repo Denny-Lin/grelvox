@@ -17,14 +17,18 @@ run on your own computer.
 No failure sends a mail, and a run is shown as successful even if a job in it failed. So once a month:
 
 1. Open the last run of each workflow. Red marks at a job, yellow notes and lines with `WRONG` need a look.
-2. A yellow note "A test failed" in "Patch data": the file came all the same, but a test there has to be repaired.
-3. A yellow note "Another site was used" that is there for weeks: one source is gone. Put another one in its place in
+2. A yellow note "Another site was used" that is there for weeks: one source is gone. Put another one in its place in
    `lab/patches.py`.
-4. If nobody changes anything for 60 days, GitHub stops the daily runs, usually with a mail some days before. Then press "Enable workflow"
+3. If nobody changes anything for 60 days, GitHub stops the daily runs, usually with a mail some days before. Then press "Enable workflow"
    on the page of the workflow. People who use the program see it too: it says when its patch data is older than 7 days.
 
 If the daily check refuses a file that is right, start "Patch data" by hand with "accept". Read first what it refuses:
-the lines with `WRONG`, `gone` and `back`.
+the lines with `WRONG`, `gone` and `back`. A file without the main servers or without most packages never comes out, also not
+with "accept".
+
+Never delete the release "data". When the updates of a Debian release have ended, nobody else has its part of the patch data.
+If the release is lost all the same, each computer with grelvox still has the last file that it got: make the release "data"
+again and put that file there as `patches.json.gz`.
 
 ## A new release of Ubuntu or Debian
 

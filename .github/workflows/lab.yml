@@ -124,7 +124,7 @@ jobs:
         run: |
           gh run download ${{ github.run_id }} -p 'answers-*' -D answers
           # The published file has the releases of Debian whose updates have ended. Nobody else has their data then.
-          gh release download data -p patches.json.gz || echo "::warning title=No published patch data::so none is used"
+          gh release download data -p patches.json.gz || { rm -f patches.json.gz; echo "::warning title=No published patch data::so none is used"; }
           old=; [ ! -f patches.json.gz ] || old=patches.json.gz
           cat answers/answers-*/truth/* | time python3 -I lab/patches.py patches.json $old
           # Ragnar once more, with the data of Ubuntu from here, because ubuntu.com does not answer it in time.

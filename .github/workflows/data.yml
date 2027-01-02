@@ -2,8 +2,6 @@
 # run and sends no mail. Then the file of the day before stays, and after a week the program says that it is old.
 # If data/check.py refuses a file that is right, for example after a change to lab/patches.py, start this by hand with
 # "accept". After a failure start all jobs again, not only the failed one.
-# The tests of the scripts only stop a push. On other days they can fail because of what honest data looks like that day,
-# so then there is a yellow note, and the file still comes: data/check.py is what looks at it.
 # GitHub stops the daily start if nothing happens in the repository for 60 days.
 name: Patch data
 
@@ -18,7 +16,7 @@ on:
         type: boolean
         default: false
   push:
-    paths: ["data/**", "src/systems/**", lab/patches.py, lab/test_patches.py, lab/systems.py, lab/order.py, lab/see.py, .github/workflows/data.yml]
+    paths: ["data/**", "src/systems/**", lab/patches.py, lab/test_patches.py, lab/systems.py, lab/order.py, lab/see.py, lab/test_see.py, .github/workflows/data.yml]
 
 permissions:
   contents: read
@@ -51,10 +49,12 @@ jobs:
           fi
           echo "The file before: $name"
           [ $name = none ] || curl -fsSL --retry 3 -o old.json.gz "https://github.com/$GITHUB_REPOSITORY/releases/download/data/$name"
-      - name: Test the script that makes the data
-        timeout-minutes: 5
+      # Their data is made up and the same each day, so a failure is a mistake in the scripts. Then no file may come from them.
+      - name: Test the scripts that make the data and check it
+        timeout-minutes: 10
         run: |
-          python3 -I lab/test_patches.py || { echo "::warning title=A test failed::lab/test_patches.py"; [ $GITHUB_EVENT_NAME != push ]; }
+          python3 -I lab/test_patches.py
+          python3 -I data/test_check.py
       - name: Get the data of Ubuntu and Debian
         timeout-minutes: 45  # a usual day takes 6; a step that ends this way fails, while a whole job would be cancelled
         run: |
@@ -69,9 +69,9 @@ jobs:
         env:
           ACCEPT: ${{ inputs.accept }}
         run: |
-          python3 -I data/test_check.py patches.json.gz || { echo "::warning title=A test failed::data/test_check.py"; [ $GITHUB_EVENT_NAME != push ]; }
           echo "Accept a file that differs much: ${ACCEPT:-false}"
-          old=; [ ! -f old.json.gz ] || [ "$ACCEPT" = true ] || old=old.json.gz
+          old=; [ ! -f old.json.gz ] || old=old.json.gz
+          [ -z "$old" ] || [ "$ACCEPT" != true ] || old="$old accept"
           python3 -I data/check.py patches.json.gz $old
       - name: Let the program use it
         timeout-minutes: 10

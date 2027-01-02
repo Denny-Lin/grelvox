@@ -1,13 +1,14 @@
 """Looks at new patch data before everybody gets it. Ends with 1 if something is wrong with it.
 
-  python3 -I data/check.py NEW.json.gz [OLD.json.gz]
+  python3 -I data/check.py NEW.json.gz [OLD.json.gz [accept]]
 
 It has to be of today and to hold all releases. Compared with the file before, neither a package nor a whole release
 may lose or change much, because a server that gives half an answer must not make holes look closed. A usual day takes
 away up to three repairs in all releases together, and changes none. If the file before is older, more is allowed,
 up to seven times as much for most things, so that most of what a distribution really did is taken after some days. A server that stands
 still must not bring back an older state either: then the newest versions of the packages go back, and after three days
-only one package for each release may do that together with its repairs. What is still refused needs "accept" by hand.
+only one package for each release may do that together with its repairs. What is still refused needs "accept" by hand:
+then the faults that come from the comparison are only shown. Those of the file alone always stop it.
 """
 
 import datetime
@@ -23,6 +24,12 @@ import systems  # noqa: E402
 from order import older  # noqa: E402
 
 SYSTEMS = systems.load()
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "released.json")) as released_json:
+    RELEASED = json.load(released_json)  # {system: {source: version at the release, or None}}
+if SYSTEMS.keys() - RELEASED.keys():
+    sys.exit("WRONG: data/released.json lacks " + ", ".join(sorted(SYSTEMS.keys() - RELEASED.keys())))
+# servers that had repairs in each release so far
+SERVERS = ("apache2", "bind9", "dovecot", "exim4", "nginx", "openssh", "openssl", "samba", "squid")
 # how many of the repairs have at least a word of Ubuntu, and a score
 RATED = {"Ubuntu": (0.5, 0.5), "Debian": (0, 0.5)}
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
@@ -91,8 +98,8 @@ def day_of_file(new, today):
 
 
 def days_of_entries(new, old, today):
-    """Whether the data of a family stands still"""
-    for name in ("Ubuntu", "Debian"):
+    """Whether the data of a family stands still. It may when all its releases have ended."""
+    for name in sorted({its.family for its in SYSTEMS.values() if its.until >= today.isoformat()}):
         last, before = last_entry(new, name), last_entry(old, name)
         if last > (today + datetime.timedelta(days=1)).isoformat():
             yield "the last entry from %s is of %r, which is still to come" % (name, last)
@@ -157,9 +164,16 @@ def withdrawn(system, now, before, days):
 
 
 def size(system, now):
+    """What can be told without a file before"""
     repairs = sum(len(about["fixed"]) for about in now.values())
     if repairs < SYSTEMS[system].repairs:
         yield "%s: only %d repairs" % (system, repairs)
+    released = {source for source, version in RELEASED[system].items() if version}
+    if len(released & now.keys()) < len(released) / 2:  # the others have no known hole
+        yield "%s: only %d of %d packages" % (system, len(released & now.keys()), len(released))
+    empty = [source for source in SERVERS if not now.get(source, {}).get("fixed")]
+    if empty:
+        yield "%s: no repairs of %s" % (system, ", ".join(empty))
     for part in NEEDED:
         if not any(about.get(part) for about in now.values()):
             yield "%s: no %s at all" % (system, part)
@@ -228,7 +242,8 @@ def one_release(system, new, old, today):
 def severities(new, old, days):
     severity, before = new.get("severity", {}), old.get("severity", {})
     for system, its in SYSTEMS.items():
-        cves = {cve for about in new.get(system, {}).values() for cve in about["fixed"]}
+        # holes of the kernel get their score only after months, and they are most of all
+        cves = {cve for source, about in new.get(system, {}).items() if source != "linux" for cve in about["fixed"]}
         for i, name in enumerate(("word", "score")):
             if sum(severity.get(cve, (None, None))[i] is not None for cve in cves) < RATED[its.family][i] * len(cves):
                 yield "%s: too few CVEs have a %s for their severity" % (system, name)
@@ -323,9 +338,15 @@ def changes(new, old):
 
 def main():
     new, old = (json.load(gzip.open(path)) if path else {} for path in (sys.argv[1:] + [""])[:2])
-    found = list(faults(new, old, datetime.datetime.now(datetime.timezone.utc).date()))
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    found, accepted = list(faults(new, old, today)), []
+    if sys.argv[3:] == ["accept"]:
+        alone = list(faults(new, {}, today))
+        found, accepted = alone, [fault for fault in found if fault not in alone]
     for change in list(changes(new, old))[:40]:
         print(change)
+    for fault in accepted[:40]:
+        print("ACCEPTED:", fault)
     for fault in found[:40]:
         print("WRONG:", fault)
     print(
