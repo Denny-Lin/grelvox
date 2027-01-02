@@ -7,7 +7,9 @@ import copy
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 import result
 
@@ -39,7 +41,7 @@ def no_findings(where, **fields):
 
 def two_holes(**fields):
     """The example with one more hole, which has these fields"""
-    other = {"cve": "CVE-1", "id": "192.0.2.10/22/tcp/openssh/CVE-1", "link": UBUNTU + "/CVE-1"}
+    other = {"cve": "CVE-2024-1111", "id": "192.0.2.10/22/tcp/openssh/CVE-2024-1111", "link": UBUNTU + "/CVE-2024-1111"}
     return double("findings", **other, **fields)
 
 
@@ -79,9 +81,9 @@ LINKS = {  # whether it may stand there
     UBUNTU + "/%2": False,
     UBUNTU + "/<CVE-2024-6387>": False,
     UBUNTU + "/CVE 1": False,
-    UBUNTU + "/CVE-1\n": False,
+    UBUNTU + "/CVE-2024-1111\n": False,
 }
-OPENSSL = {"id": "192.0.2.10/0/-/openssl/CVE-1", "cve": "CVE-1", "link": UBUNTU + "/CVE-1"}
+OPENSSL = {"id": "192.0.2.10/0/-/openssl/CVE-2024-1111", "cve": "CVE-2024-1111", "link": UBUNTU + "/CVE-2024-1111"}
 NO_PORT = {"source_package": "openssl", "port": None}
 MAIL = {"port": 143, "source_package": "dovecot"}
 SERVICE = EXAMPLE["hosts"][0]["services"][0]
@@ -132,15 +134,42 @@ BAD = {  # what it has to be refused for
     "a word of no score": ("None is not high", change("findings", cvss=None, severity_from="CVSS")),
     "a score without its word": ("without its word", change("findings", severity=None, severity_from=None)),
     "the word of Ubuntu for Debian": ("the word of Ubuntu", on_debian(severity_from="Ubuntu")),
-    "the page of Ubuntu for Debian": ("another system", on_debian(link=UBUNTU + "/CVE-2024-6387")),
-    "the page of another hole": ("not about this CVE", change("findings", link=UBUNTU + "/CVE-2024-6388")),
+    "the page of Ubuntu for Debian": ("not the page", on_debian(link=UBUNTU + "/CVE-2024-6387")),
+    **{
+        "the page %s" % page: ("not the page", change("findings", link=UBUNTU + page))
+        for page in (
+            "/CVE-2024-6388",
+            "/CVE-2024-6388?ref=/CVE-2024-6387",
+            "/CVE-2024-6388#/CVE-2024-6387",
+            "/CVE-2024-6387?ref=doc",
+            "/CVE-2024-6387#notes",
+            "/notices/CVE-2024-6387",
+        )
+    },
     "half a list of attacks": ("is there, and is not there", two_holes(exploited=None)),
     "missing on an unknown system": (
         "the system of its computer is not known",
         change("hosts", change("services", judged=False), **NO_SYSTEM),
     ),
-    "updates for an unknown system": ("the days", no_findings("hosts", system=None, updated_after=None)),
+    "updates for an unknown system": (
+        "only one of the system",
+        no_findings("hosts", system=None, updated_after=None, updated_before=None),
+    ),
+    "a system without an end": ("only one of the system", change("hosts", free_updates_until=None)),
     "updated, but unknown": ("the days", no_findings("hosts", system=None, free_updates_until=None)),
+    **{
+        "the system %r" % name: (reason, change("hosts", system=name))
+        for name, reason in {
+            "": "system is empty",
+            "   ": "system is empty",
+            "\t": "system is empty",
+            "\u3000": "system is empty",
+            "Ubuntu": "there is no system 'Ubuntu'",
+            "Ubuntu 22.04 ": "there is no system",
+            "Windows 11": "there is no system",
+        }.items()
+    },
+    "a hole without a name": ("is not the name of a CVE", change("findings", cve="TEST-01")),
     "judged on an unknown system": ("a service is judged", no_findings("hosts", **NO_SYSTEM)),
     "inferred from nothing": (
         "nobody knows when",
@@ -183,6 +212,37 @@ BAD = {  # what it has to be refused for
 }
 
 
+FILES = {
+    "good": json.dumps(EXAMPLE),
+    "bad": json.dumps({**EXAMPLE, "format": 88}),
+    "blank": json.dumps(change("hosts", system="   ")),
+    "odd": json.dumps(change("hosts", system="\ud800")),
+    "half": json.dumps(EXAMPLE)[:-9],
+    "twice": json.dumps(EXAMPLE)[:-1] + ', "level": 1}',
+    "latin": b"\xff",
+    "deep": "[" * 100000,
+    "absent": None,
+}
+
+
+def several_files():
+    """What is not right if several files are looked at together: each bad one has to be named, in each order"""
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in FILES.items():
+            if text is not None:
+                with open(os.path.join(folder, name), "wb") as file:
+                    file.write(text if isinstance(text, bytes) else text.encode())
+        for names in (list(FILES), list(FILES)[::-1]):
+            done = subprocess.run(
+                [sys.executable, os.path.join(HERE, "result.py"), *names], cwd=folder, capture_output=True, text=True
+            )
+            named = {line.split()[1] for line in done.stdout.splitlines() if line.startswith("WRONG ")}
+            if named != FILES.keys() - {"good"} or done.returncode != 1 or done.stderr:
+                yield "names %s, ends with %d %s" % (sorted(named), done.returncode, done.stderr[-200:])
+            if not done.stdout.splitlines()[-1].startswith("%d results, " % len(FILES)):
+                yield "says at the end: " + done.stdout.splitlines()[-1]
+
+
 def results():
     """Each case with what is wrong about it, or None"""
     for name, case in GOOD.items():
@@ -192,6 +252,7 @@ def results():
         yield name, None if any(reason in fault for fault in found) else "%s, but not: %s" % (found, reason)
     for link, good in LINKS.items():
         yield "the link %r" % link, None if result.is_link(link) == good else "it has to be %s" % good
+    yield "several files", "; ".join(several_files()) or None
     for word in unknown_words(result.SCHEMA):
         yield "the schema", "nobody looks at: %s" % word
 

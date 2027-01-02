@@ -63,7 +63,8 @@ def without(table, name):
 
 def main():
     broken = {"raw.json": FILES["web"]["raw.json"][:-3]}
-    double = {"hosts": "192.0.2.1 u24-now\n" + FILES["web"]["hosts"]}
+    web, twice = FILES["web"]["hosts"], ("192.0.2.1 u24-now\n", "192.0.2.3 u22-now\n")
+    lists = [text for one in twice for text in (one + web, web + one)]
     cases = {
         # name: (jobs, files, what is named)
         "a complete run": (GOOD, FILES, []),
@@ -71,11 +72,15 @@ def main():
         "there is no patch data": (without(GOOD, "patches"), FILES, ["patches: the job ended with nothing"]),
         "another job failed": ({**GOOD, "limits (u22-now)": "failure"}, FILES, []),
         "a group that is not here any more": ({**GOOD, "scan (old)": "failure"}, FILES, []),
-        "two computers with one address": (
-            GOOD,
-            {**FILES, "web": {**FILES["web"], **double}},
-            ["web: its answers cannot be read: broken"],
-        ),
+        **{
+            "an address or a name two times, %d"
+            % n: (
+                GOOD,
+                {**FILES, "web": {**FILES["web"], "hosts": text}},
+                ["web: its answers cannot be read: broken"],
+            )
+            for n, text in enumerate(lists)
+        },
         "a group failed": ({**GOOD, "scan (more)": "failure"}, FILES, ["more: its job ended with failure"]),
         "a group was cancelled": ({**GOOD, "scan (web)": "cancelled"}, FILES, ["web: its job ended with cancelled"]),
         "a group is not through": ({**GOOD, "scan (web)": ""}, FILES, ["web: its job ended with nothing"]),

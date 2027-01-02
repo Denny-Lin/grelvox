@@ -69,8 +69,9 @@ If a computer cannot be built any more, for example because its old image is gon
 was the last computer of a group, take the group out of `role:` in `lab.yml` and `program.yml` too. Until then "Program" uses an
 older run if one of the last ten is complete. Without any, it still builds the program and runs the tests that need no answers.
 
-`tests/truth.py` says how much must be found. It names the computer or the port where that is not so. If new programs say less than
-the old ones did, and nothing can be done about it, its port belongs into `SILENT` there.
+`tests/truth.py` says how much must be found, and that all servers in `lab/servers` must listen. It names the computer or the
+port where that is not so. If new programs say less than the old ones did, and nothing can be done about it, its port belongs into
+`SILENT` there.
 
 The other releases stay as they are: each has its own file, and the tests compare the answers of all of them.
 
@@ -83,7 +84,8 @@ still want it.
 ## Another program to judge
 
 1. Add its source package to `data/sources.txt`, and to one of the lists in `lab/patches.py` (`DATED`, `SHOWN`, `BUILT`,
-   `TIMED`), so that the patch data has all its versions. Install it on the computers of the lab (`lab/host/`).
+   `TIMED`), so that the patch data has all its versions. Install it on the computers of the lab (`lab/host/`), and write
+   into `lab/servers` where it must listen. Without that line nobody hears of it if it never starts.
 2. Add the question to the file of its kind in `src/ask/`, and a rule to `src/rules.c` that reads the version from the answer.
    `lab/ask.py` and `lab/see.py` do the same in Python: the tests compare both, so that a mistake in one of them shows.
 3. Only ask what an old server survives and what the usual guards do not count. Anything that looks like a login belongs to

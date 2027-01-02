@@ -148,6 +148,7 @@ EXAMPLES = [  # port, question, program, the version that the rule finds (None: 
         "26.1",
         b":a 002 b :Your host is a, running version ngircd-26.1 (x86_64/pc/linux-gnu)\r\n",
     ),
+    (3310, "version", "clamav", None, b"COMMAND UNAVAILABLE\0"),
     (10050, "version", "zabbix", "5.0.17", b"ZBXD\x01\x06\0\0\0\0\0\0\x005.0.17"),
     (11211, "version", "memcached", "1.6.14", b"VERSION 1.6.14\r\n"),
     (11300, "stats", "beanstalkd", "1.12", b'OK 900\r\n---\npid: 80\nversion: "1.12"\n'),
