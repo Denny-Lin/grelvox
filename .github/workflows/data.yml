@@ -25,7 +25,7 @@ concurrency:
 jobs:
   make:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 70
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -35,7 +35,8 @@ jobs:
         timeout-minutes: 35  # a usual day takes 6; a step that ends this way fails, while a whole job would be cancelled
         run: |
           set -o pipefail
-          sed 's/.*/- & -/' data/sources.txt | python3 -I lab/patches.py patches.json | tail -3
+          sed 's/.*/- & -/' data/sources.txt | python3 -I lab/patches.py patches.json > log || { tail -5 log; exit 1; }
+          grep -v 'versions in the changelog' log
           gzip -9n patches.json && ls -l patches.json.gz
       - name: Compare it with the day before
         timeout-minutes: 5
@@ -71,7 +72,7 @@ jobs:
           head -5 result.txt; grep CVE-2024-6387 result.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: patches
+          name: patches-${{ github.run_attempt }}  # a second try must not find the file of the first one
           path: |
             patches.json.gz
             data/NOTES.md
@@ -83,7 +84,7 @@ jobs:
     needs: make
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     continue-on-error: true
     permissions:
       contents: write
@@ -99,7 +100,7 @@ jobs:
         run: bash data/publish.sh repair
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: patches
+          name: patches-${{ github.run_attempt }}
           path: new
       - name: Put the new file in its place
         timeout-minutes: 15
@@ -109,3 +110,7 @@ jobs:
         run: |
           curl -fsSL --retry 5 --retry-all-errors -o got.json.gz "https://github.com/$GH_REPO/releases/download/data/patches.json.gz"
           cmp new/patches.json.gz got.json.gz && echo "It is there"
+      - name: Never leave it half done
+        if: always()
+        timeout-minutes: 5
+        run: bash data/publish.sh repair

@@ -9,7 +9,7 @@ Standard input has the package lists of the lab (folder truth); only their sourc
                      "made": {version: when it was made}, "times": {version: when people could get it},
                      "secure": {version: when it came as a security update, None if never; others count from "times"},
                      "pro": {CVE: version that only Ubuntu Pro gets}}},
- "about": {"date": the day of the download, "from": whose data it is}}
+ "about": {"date": the day of the download, "newest": the day of the last entry from Ubuntu, "from": whose data it is}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
@@ -282,7 +282,8 @@ def main():
                     about["open"].append(cve)
     print("Ubuntu CVE data, newest entry", newest)
     notices = load(USN, lambda data: many(json.loads(bz2.decompress(data))))
-    print("Ubuntu notices", len(notices), "newest", max(n["timestamp"] for n in notices.values()))
+    last = datetime.datetime.fromtimestamp(max(n["timestamp"] for n in notices.values()), datetime.timezone.utc).strftime("%Y-%m-%d")
+    print("Ubuntu notices", len(notices), "newest", last)
     for notice in sorted(notices.values(), key=lambda n: n["timestamp"], reverse=True):  # the oldest fix wins
         for system in ("jammy", "noble"):
             for source, about in notice["releases"].get(system, {}).get("sources", {}).items():
@@ -334,7 +335,7 @@ def main():
                 print(system, source, len(found), "versions in the changelog")
     out["postgres lines"] = postgres_lines()
     print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
-    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
+    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "newest": min(newest[:10], last),
                     "from": "data of Canonical Ltd. (Ubuntu, CC BY-SA 4.0) and of the Debian security team, see data/NOTES.md in github.com/Denny-Lin/grelvox"}
     with open(sys.argv[1], "w") as file:
         json.dump(out, file, default=sorted)

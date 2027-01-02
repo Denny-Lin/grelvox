@@ -9,7 +9,11 @@ away up to three repairs in all four releases together, and changes none.
 import datetime
 import gzip
 import json
+import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+from order import older  # noqa: E402
 
 LEAST = {"jammy": 11500, "noble": 12200, "bookworm": 21900, "trixie": 26300}  # repairs: nine of ten that there were in January 2027
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
@@ -26,10 +30,10 @@ def entries(about, part):
 
 def compare(name, now, before, real=()):
     """What is wrong with one list, seen from the one before: (fault or None, how many it lost, how many are different).
-    A repair that now has another version is fine for a package if that version is a real one."""
+    A repair that now has another version is fine for a package if that version is a real one, and not an older one."""
     lost = len(before.keys() - now.keys())
     other = [k for k in before if k in now and now[k] != before[k]]
-    odd = sum(now[k] not in real for k in other)
+    odd = sum(now[k] not in real or older(now[k], before[k]) for k in other)
     fault = None
     if lost > max(2, len(before) // 20) or (len(before) > 1 and not now):
         fault = "%s: %d of %d are gone" % (name, lost, len(before))
@@ -47,6 +51,9 @@ def faults(new, old, today):
     date = new.get("about", {}).get("date", "")
     if not (today - datetime.timedelta(days=1)).isoformat() <= date <= today.isoformat():
         yield "it is of %r, not of today" % date
+    newest = new.get("about", {}).get("newest", "")
+    if newest < (today - datetime.timedelta(days=14)).isoformat():  # Ubuntu repairs something nearly every working day
+        yield "the last entry from Ubuntu is of %r" % newest
     for system, least in LEAST.items():
         now, before = new.get(system, {}), old.get(system, {})
         repairs = sum(len(about["fixed"]) for about in now.values())
@@ -73,8 +80,8 @@ def faults(new, old, today):
     if not lines:
         yield "no lines of PostgreSQL"
     for major, was in before.items():
-        if lines.get(major) != was and len(lines.get(major, ())) <= len(was):
-            yield "PostgreSQL %s: other lines than before" % major
+        if any(version not in lines.get(major, {}).get(line, ()) for line, versions in was.items() for version in versions):
+            yield "PostgreSQL %s: a version is gone from its line" % major
 
 
 def main():

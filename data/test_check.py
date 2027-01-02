@@ -66,6 +66,19 @@ def replaced(data):
     about["fixed"] = {cve: last + ".1" if version == last else version for cve, version in about["fixed"].items()}
 
 
+def older_repair(data):
+    """Every repair of a package names the first update that there was, so nearly all computers seem to have them."""
+    about = data["jammy"]["apache2"]
+    about["fixed"] = dict.fromkeys(about["fixed"], "2.4.52-1ubuntu4.1")
+
+
+def minor(data):
+    """PostgreSQL brings new versions, which mostly stand on a line that was there before."""
+    for lines in data["postgres lines"].values():
+        lines[list(lines)[-1]] = [*lines[list(lines)[-1]], 99]
+    data["postgres lines"]["17"]["9999"] = [100]
+
+
 def day(data):
     """What a usual day brings"""
     linux = data["trixie"]["linux"]["fixed"]
@@ -75,7 +88,7 @@ def day(data):
     data["bookworm"]["samba"]["versions"] = [*data["bookworm"]["samba"]["versions"], "2:4.17.12+dfsg-0+deb12u9"]
 
 
-GOOD = {"nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced}
+GOOD = {"nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor}
 BROKEN = {
     "the newest repairs of every package gone": each("fixed", newest), "five repairs of every package 0:0": each("fixed", few_zero),
     "packages with one repair lose it": each("fixed", lambda fixed: {} if len(fixed) == 1 else fixed),
@@ -87,6 +100,8 @@ BROKEN = {
     **{"no " + part: empty(part) for part in check.PARTS},
     "no nginx": lambda data: data["jammy"].pop("nginx"), "no trixie": lambda data: data.pop("trixie"),
     "no lines of PostgreSQL": lambda data: data.pop("postgres lines"), "less lines of PostgreSQL": lambda data: data["postgres lines"].update({"14": {}}),
+    "an invented line of PostgreSQL": lambda data: data["postgres lines"].update({"17": {"1": [0], "2": [1], "3": [2], "4": [3]}}),
+    "repairs of apache2 in an old version": older_repair, "nothing new from Ubuntu": lambda data: data["about"].update(newest="2026-06-01"),
     "no date": lambda data: data.pop("about"), "an old date": lambda data: data["about"].update(date="2026-01-01"), "nothing": lambda data: data.clear(),
 }
 
