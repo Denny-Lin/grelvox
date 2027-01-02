@@ -30,8 +30,7 @@ edit /etc/exim4/update-exim4.conf.conf "s/^dc_eximconfig_configtype=.*/dc_eximco
 update-exim4.conf 2> /dev/null
 rabbitmq-plugins enable --offline rabbitmq_management > /tmp/out 2>&1 || echo "no web pages of rabbitmq: $(tail -1 /tmp/out)" >> /lab/skipped
 if [ "${1:-no}" = yes ]; then  # Tomcat without its version
-    for t in 10 11; do [ ! -d /etc/tomcat$t ] || edit /etc/tomcat$t/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'
-    edit /etc/tomcat9/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'
+    for t in 9 10 11; do [ ! -d /etc/tomcat$t ] || edit /etc/tomcat$t/server.xml 's#</Host>#<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" /></Host>#'; done
 fi
 edit /etc/nats-server.conf 's/127.0.0.1/0.0.0.0/'
 printf 'ETCD_LISTEN_CLIENT_URLS="http://0.0.0.0:2379"\nETCD_ADVERTISE_CLIENT_URLS="http://127.0.0.1:2379"\n' >> /etc/default/etcd

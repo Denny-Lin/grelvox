@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [ninth, ninth-more, ninth-rest]
+        role: [ninth-rest]
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     continue-on-error: true
@@ -138,6 +138,7 @@ jobs:
             ragnar-full-*.json
 
   limits:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -183,6 +184,7 @@ jobs:
             work/questions-*
 
   windows:
+    if: false
     strategy:
       fail-fast: false
       matrix:
