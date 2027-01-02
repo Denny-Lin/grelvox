@@ -127,12 +127,20 @@ static void check_files(const struct request *r, struct pool *pool)
 			die("%s is a list that was read, so nothing is written there", r->lists[i]);
 }
 
+static bool is_dash(const char *path)
+{
+	return path && !strcmp(path, "-");
+}
+
 static void check_request(struct request *r, struct pool *pool)
 {
 	if (r->again && r->dry)
 		die("--recheck asks nobody, so there is nothing to show with --dry-run");
+	/* "-" is the screen for -o and the input for the lists, so it must not be a file here */
+	if (is_dash(r->save) || is_dash(r->again) || is_dash(r->data))
+		die("--save, --recheck and --data need a file. One that is called \"-\" is ./-");
 	check_files(r, pool);
-	if ((r->save && !strcmp(r->save, "-")) || is_stdout(r->save))
+	if (is_stdout(r->save))
 		die("--save needs a file");
 	if (is_stdout(r->json))
 		r->json = "-";

@@ -790,11 +790,18 @@ def update(new, old=None):
 
 def try_files(*options, keep, usual=False, links=()):
     """(number at the end, what it says, whether the file "keep" is as before) if the files of a request are the same one.
-    There are patches.gz (with "usual" also where it is if nobody names it), answers.json and list. Nobody is asked."""
+    There are patches.gz (with "usual" also where it is if nobody names it), list, and answers.json and "-" with saved answers.
+    Nobody is asked."""
     with tempfile.TemporaryDirectory() as folder:
         place = os.path.join(folder, "grelvox")
         os.mkdir(place)
-        files = {"answers.json": b"[]", "list": b"192.0.2.1\n", "patches.gz": PACKED, "grelvox/patches.json.gz": PACKED}
+        files = {
+            "answers.json": b"[]",
+            "-": b"[]",
+            "list": b"192.0.2.1\n",
+            "patches.gz": PACKED,
+            "grelvox/patches.json.gz": PACKED,
+        }
         for name, content in files.items():
             if usual or not name.startswith("grelvox/"):
                 with open(os.path.join(folder, name), "wb") as file:
@@ -876,7 +883,19 @@ same_files = {
         *NEW_DATA, "first.gz", *AGAIN, "-o", "./first.gz", keep="answers.json"
     ),
 }
-other_files = try_files(*NEW_DATA, "patches.gz", *AGAIN, "-o", "result.json", keep="answers.json")
+# "-" is the screen or the input for some options, and for the others it was a file
+dashes = [
+    try_files(*NEW_DATA, data, "--recheck", again, keep="-")
+    for data, again in (("-", "-"), ("./-", "-"), ("-", "./-"), ("-", "answers.json"))
+] + [
+    try_files("--data", "patches.gz", "--recheck", "-", "-o", "./-", keep="-"),
+    try_files("--data", "patches.gz", *AGAIN, "--save", "-", keep="-"),
+    try_files(*NEW_DATA, "-", keep="-"),
+]
+other_files = [
+    try_files(*NEW_DATA, "patches.gz", *AGAIN, "-o", "result.json", keep="answers.json"),
+    try_files("--data", "patches.gz", "--recheck", "./-", "-o", "-", keep="-"),
+]
 
 
 def lacks(system):
@@ -1350,7 +1369,8 @@ tests = {
         for name, (code, said, is_kept) in same_files.items()
         if code != 2 or not is_kept or "different files" not in said and "is a list that was read" not in said
     ],
-    "other files are fine": other_files[0] == 0 and other_files[2],
+    "a file is not called -": all(code == 2 and is_kept and "is ./-" in said for code, said, is_kept in dashes),
+    "other files are fine": all(code == 0 and is_kept for code, _, is_kept in other_files),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {
         f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"
