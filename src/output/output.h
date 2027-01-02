@@ -2,7 +2,7 @@
 #ifndef OUTPUT_H
 #define OUTPUT_H
 
-#include "../rules.h"
+#include "../systems.h"
 
 enum word { W_CERTAIN, W_LIKELY, W_INFERRED, W_MAYBE, W_FIXED, WORDS_N };
 

@@ -4,6 +4,7 @@
  *   tests/dump PATCHES RAW.json...
  *   tests/dump */
 #include "../src/output/output.h"
+#include "../src/rules.h"
 
 #include <stdlib.h>
 #include <string.h>
