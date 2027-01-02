@@ -47,9 +47,16 @@ def found(certainty, cves, host=IP, service=SSH, fixed=False):
     return [{**one, "cve": cve, "probably_fixed": fixed} for cve in cves]
 
 
-def host(ip=IP, because=None, answered=True, mixed=False, ports=(22,)):
-    about = {"host": ip, "finished": not because, "not_finished_because": because}
-    return {**about, "answered": answered, "mixed": mixed, "open_ports": list(ports), "services": []}
+def host(ip=IP, because=None, answered=True, mixed=False, ports=(22,), told=(), system="Debian 12"):
+    """A computer of a result. "told": [(source package, the version that the program says)]"""
+    about = {"host": ip, "finished": not because, "not_finished_because": because, "system": system}
+    services = [{"port": 22, "source_package": source, "version": version} for source, version in told]
+    return {**about, "answered": answered, "mixed": mixed, "open_ports": list(ports), "services": services}
+
+
+def tells(*told, **more):
+    """A good result that says these versions. Installed is openssh 2-1"""
+    return {**GOOD, "hosts": [host(told=told, **more)]}
 
 
 def result(*findings, hosts=None, complete=True):
@@ -181,6 +188,21 @@ CASES = {
         {},
         ["usual ports: too many wrong inferred ones"],
     ),
+    "versions that fit": (
+        tells(("openssh", "2"), ("openssh", "2-1"), ("openssh", "0:2-1"), ("openssh", None)),
+        GOOD,
+        {},
+        [],
+    ),
+    "another version": (tells(("openssh", "2-2")), GOOD, {}, ["usual ports: a version that is not installed"]),
+    "only a part of the number": (
+        GOOD,
+        tells(("openssh", "1")),
+        {},
+        ["all ports of the lab: a version that is not installed"],
+    ),
+    "a program that is not there": (tells(("vsftpd", "2")), GOOD, {}, ["usual ports: a version that is not installed"]),
+    "versions of a system that is not known": (tells(("sshd", "9"), system=None), GOOD, {}, []),
     "one of a hundred inferred ones is wrong": half_inferred(MISSING[:99] + REPAIRED[:1]),
     "one of 99 inferred ones is wrong": half_inferred(
         MISSING[:98] + REPAIRED[:1], "usual ports: too many wrong inferred ones"
@@ -486,11 +508,26 @@ SUMMARY = (
 IMPORTANT = (21, 22, 25, 53, 80, 110, 139, 143, 443, 445, 873, 3306, 5432, 6379, 8080)
 
 
+# (what a server says, what is installed, whether that fits)
+VERSIONS = [
+    ("9.2p1", "1:9.2p1-2+deb12u3", True),
+    ("9.2p1-2+deb12u3", "1:9.2p1-2+deb12u3", True),
+    ("9.2p1-2", "1:9.2p1-2+deb12u3", False),
+    ("14.1", "14.15-0ubuntu0.22.04.1", False),
+    ("14.10", "14.15-0ubuntu0.22.04.1", False),
+    ("11.8.10-0+deb13u1", "1:11.8.10+ds-0+deb13u1", True),
+]
+
+
 def main():
     tries = {name: ([("work", usual, lab, other)], wanted) for name, (usual, lab, other, wanted) in CASES.items()}
     tries.update(FOLDERS)
     tries.update(TOGETHER)
     wrong = 0
+    for told, package, fits in VERSIONS:
+        if truth.is_version_of(told, package) != fits:
+            wrong += 1
+            print("WRONG", told, "and", package)
     for name, (works, wanted, *level) in tries.items():
         end, said, sums = judge(*works, **({"level": level[0]} if level else {}))
         right = end == bool(wanted) and len(said) == len(wanted) and all(b in a for a, b in zip(said, wanted))

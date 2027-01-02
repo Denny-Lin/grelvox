@@ -92,7 +92,8 @@ RULES = [
     ({5672}, rb"version[^\d]{1,8}([\d.]+)", "rabbitmq-server"),
     ({5060, 5070}, rb"Asterisk PBX ([\w.+~-]+)", "asterisk"),
     ({5060, 5070}, rb"kamailio \(([\d.]+)", "kamailio"),
-    ({6379}, rb"redis_version:([\d.]+)", "redis"),
+    # Valkey first names the version of Redis that it replaces
+    ({6379}, rb"redis_version:([\d.]+)(?![\d.]|\r\nserver_name:valkey)", "redis"),
     ({6379}, rb"valkey_version:([\d.]+)", "valkey"),
     ({6600}, rb"OK MPD ([\d.]+)", "?mpd protocol"),
     ({6667}, rb"ngircd-([\d.]+)", "ngircd"),
@@ -674,7 +675,10 @@ class Computer:
             if source.startswith("postgresql-"):
                 same = self.patches.get("postgres lines", {}).get(source[11:], {}).get(line.group(1).decode())
                 if same:
-                    self.out[self.ip, answer["port"], source] = dict(cautious(self.judge(source, *same)), how="line")
+                    said = dict(cautious(self.judge(source, *same)), how="line")
+                    if len(same) > 1:
+                        said["version"] = ""  # nobody knows which of them it is
+                    self.out[self.ip, answer["port"], source] = said
 
     def has_family(self, port, source):
         return any(p == port and family(s) == family(source) for _, p, s in self.out)

@@ -224,6 +224,8 @@ def marks(patches):
         "resolute": b"SSH-2.0-OpenSSH_10.2p1 Ubuntu-2ubuntu3\r\n",
     }
 
+    shared = patches["postgres lines"]["15"]  # {line of the code: the versions of PostgreSQL 15 that have it}
+
     def group(system, source, port, question, *parts, more=(), closed=None):
         raw = [
             {"ip": "a", "port": p, "kind": "tcp", "question": q, "answers": [base64.b64encode(t).decode() for t in ts]}
@@ -574,6 +576,12 @@ def marks(patches):
     )  # noqa: E731
     framed = b"X-Frame-Options: SAMEORIGIN\r\nContent-Security-Policy: frame-ancestors 'self'\r\n"
 
+    def postgres(line):
+        """What is told for a PostgreSQL 15 of Debian 12 that refuses in this line of its code"""
+        error = b"E\0\0\0\x9dSFATAL\0VFATAL\0C0A000\0Mx\0Fpostmaster.c\0L%s\0RProcessStartupPacket\0\0" % line.encode()
+        raw = [(22, "banner", ssh["bookworm"]), (5432, "startup", error)]
+        return ask(patches, *raw)["a", 5432, "postgresql-15"]["version"]
+
     def clamd(system):
         return group(system, "clamav", 3310, "version", b"COMMAND UNAVAILABLE\0")
 
@@ -839,6 +847,21 @@ def marks(patches):
             for system in ("trixie", "bookworm")
         ]
         == [True, False],
+        "a line of its code that only one PostgreSQL has": {
+            postgres(line) for line, versions in shared.items() if len(versions) == 1
+        }
+        == {versions[0] for versions in shared.values() if len(versions) == 1},
+        "a line that more than one has names none": {
+            postgres(line) for line, versions in shared.items() if len(versions) > 1
+        }
+        == {""},
+        "Valkey names a Redis too, but is none": {
+            source
+            for _, _, source in ask(
+                patches, (6379, "info", b"redis_version:7.2.4\r\nserver_name:valkey\r\nvalkey_version:8.1.1\r\n")
+            )
+        }
+        == {"valkey"},
         "ClamAV that hides its version is a new one": [
             {v.split("+")[0] >= "1.5" for v in hidden["group"]} if (hidden := clamd(system)) else None
             for system in ("jammy", "noble", "resolute", "bookworm")

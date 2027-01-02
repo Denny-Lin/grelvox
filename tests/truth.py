@@ -89,6 +89,24 @@ def count_findings(patches, work, label, findings, truth):
     return count, said
 
 
+def is_version_of(told, package):
+    """Whether a server can have said this: 9.2p1 and 9.2p1-2+deb12u3 fit to 1:9.2p1-2+deb12u3, but 9.2p1-2 does not"""
+    told, package = score.see.plain(told), score.see.plain(package)
+    number, _, update = told.rpartition("-") if "-" in told else (told, "", "")
+    # some packages have their own sign behind the number: 11.8.10+ds-0+deb13u1
+    return bool(re.match(re.escape(number) + r"(?!\d)", package)) and package.endswith(update)
+
+
+def wrong_versions(work, services):
+    """Each version that is told and not installed, in words. "services": [(host, service)]"""
+    packages = {host: score.installed(work, host) for host in {host for host, _ in services}}
+    for host, one in services:
+        source, version = one["source_package"], one["version"]
+        package = packages[host].get(source)
+        if version and (not package or not is_version_of(version, package)):
+            yield "%s %s %s: told %s, installed %s" % (host, one["port"], source, version, package)
+
+
 def count_places(said, truth, silent):
     """How many repairs are missing, found, and sure in all, at each computer, at each port, and at each port of each release,
     without the ports that are silent: {("missing", "found" or "sure", place): number}"""
@@ -168,6 +186,11 @@ def compare(patches, work, level, label, truth):
     end = read(here, "code" + which).strip()
     findings = [{**one, "host": names[one["host"]]} for one in result["findings"]]
     count, said = count_findings(patches, work, label, findings, truth)
+    # a system that we do not know has other names for its packages
+    told = [(names[h["host"]], one) for h in result["hosts"] if h["system"] for one in h["services"]]
+    for fault in wrong_versions(work, told):
+        print("WRONG", label, fault)
+        count["wrong version"] += 1
     print(os.path.basename(work), label, dict(count))
     return (
         count + count_computers(work, label, result, raw, end, names),
@@ -186,6 +209,7 @@ def faults(count):
         "silent or not finished": count["silent or not finished"],
         "the number at the end does not fit": count["wrong end"],
         "called mixed": count["called mixed"],
+        "a version that is not installed": count["wrong version"],
     }
     return [name for name, there in checks.items() if there]
 

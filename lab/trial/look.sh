@@ -1,10 +1,5 @@
-echo "##### $(hostname) $(. /etc/os-release; echo $PRETTY_NAME)"
-systemctl --failed --no-legend --no-pager
-if command -v xrdp > /dev/null; then
-    dpkg-query -W nut-server systemd; grep -rls 'daemon-reload' /usr/libexec/nut* /usr/lib/nut /lib/nut /usr/sbin/nut* /usr/lib/systemd/system/nut* | sort -u
-    systemctl is-enabled nut-driver-enumerator.service nut-driver-enumerator.path; systemctl is-active xrdp nut-server
-    echo "--- a normal start"; systemctl stop xrdp; systemctl start --no-block xrdp; sleep 9; systemctl is-active xrdp
-    echo "--- settings loaded again in the middle"; systemctl stop xrdp; systemctl start --no-block xrdp; sleep 0.7; systemctl daemon-reload; sleep 9; systemctl is-active xrdp
-    echo "--- NUT does it itself"; systemctl unmask nut-driver-enumerator.service; systemctl stop xrdp; systemctl reset-failed; systemctl start --no-block xrdp; sleep 0.7; systemctl start nut-driver-enumerator.service; sleep 9; systemctl is-active xrdp
-    journalctl -q --no-pager -o short-monotonic | grep -i 'reload\|enumerator' | tail -12
-fi
+echo "##### $(hostname) $(. /etc/os-release; echo $PRETTY_NAME) $(uname -r)"
+systemctl --failed --no-legend --no-pager; dpkg-query -W 'mariadb-server*' liburing2 2>/dev/null
+journalctl -q --no-pager -o cat -u mariadb | tail -40; tail -40 /var/log/mysql/error.log; ls -la /var/lib/mysql | head; cat /etc/mysql/mariadb.conf.d/99-lab.cnf
+echo "--- again"; systemctl reset-failed; systemctl restart mariadb; sleep 4; systemctl is-active mariadb
+echo "--- without the new way to read files"; printf '[mysqld]\ninnodb_use_native_aio = 0\n' > /etc/mysql/mariadb.conf.d/99-try.cnf; systemctl reset-failed; systemctl restart mariadb; sleep 4; systemctl is-active mariadb; ss -ltn | grep 3306
