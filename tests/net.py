@@ -463,6 +463,8 @@ try:  # a server that refuses at its first port is not asked at the second. Only
     serve(993, silent)
     udp_silent(161)
 except OSError:
+    if "CI" in os.environ:  # on GitHub we are root
+        raise
     print("not tested: two ports of one server, SNMP")
 
 with concurrent.futures.ThreadPoolExecutor() as pool:

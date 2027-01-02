@@ -94,8 +94,9 @@ jobs:
           old=; [ ! -f old.json.gz ] || [ "$ACCEPT" = true ] || old=old.json.gz
           # It writes the answers even if its own tests fail. Those are about the program, and must not stop the data.
           gunzip -k patches.json.gz; python3 lab/test_see.py patches.json tests/cases.json > /dev/null || true
-          if [ "$(head -c3 tests/cases.json)" != '[{"' ]; then
-            echo "::warning title=Only one answer was tried::lab/test_see.py made none"; cp answer.json tests/cases.json
+          n=$(python3 -I -c 'import json; print(len(json.load(open("tests/cases.json"))))' || echo 0)
+          if [ "$n" -lt 500 ]; then
+            echo "::warning title=Few answers were tried::lab/test_see.py made only $n"; [ "$n" != 0 ] || cp answer.json tests/cases.json
           fi
           python3 -I data/older.py first/grelvox tests/cases.json patches.json.gz $old
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

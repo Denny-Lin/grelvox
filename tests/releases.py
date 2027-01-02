@@ -135,7 +135,8 @@ def right_days(its, folder="/usr/share/distro-info"):
     """Whether Ubuntu and Debian tell the same days, as far as the computer knows them"""
     path = os.path.join(folder, its.family.lower() + ".csv")
     if not os.path.exists(path):
-        return True
+        print("not tested: the days of %s %s, because distro-info is not here" % (its.family, its.number))
+        return "CI" not in os.environ  # on GitHub it must be there
     with open(path) as file:
         rows = [row for row in csv.DictReader(file) if row["series"] == its.code]
     last = "eol" if its.family == "Ubuntu" else "eol-lts"

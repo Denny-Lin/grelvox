@@ -29,7 +29,10 @@ ASK="./grelvox -q --data $data -p $(cat lab/ports),$(cat lab/ports-udp) 172.30.0
 quiet=$(sed '/after made-up/,$d' work/guards-others) loud=$(sed -n '/after made-up/,$p' work/guards-others)
 grep -q 'Attack\|Block\|,172\.30\.0\.1,' <<< "$quiet" && wrong "CrowdSec or sshguard noticed us"
 grep -q 'Blocking "172\.30\.0\.1' <<< "$loud" || wrong "sshguard does not work here, so its silence tells nothing"
-case $image in d1*) grep -q ',172\.30\.0\.1,' <<< "$loud" || wrong "CrowdSec does not work here, so its silence tells nothing";; esac
+grep -q ',172\.30\.0\.1,' <<< "$loud" || case $image in
+    d1*) wrong "CrowdSec does not work here, so its silence tells nothing" ;;
+    *) echo "   CrowdSec does not work on this computer, so only sshguard tells something here" ;;
+esac
 
 # The firewall writes down each port that it dropped. 15 of them are enough for a block by CrowdSec.
 docker run -d --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --name "$image-wall" --network lab --ip 172.30.0.103 "lab-$image" > /dev/null
