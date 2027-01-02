@@ -539,9 +539,9 @@ def try_older(now, before, ends=(0, 0)):
         return subprocess.run([sys.executable, "-I", script, program, *files], capture_output=True).returncode
 
 
-def try_check(change, *accept, is_first=False, is_old=False):
+def try_check(change, *accept, is_first=False, is_old=False, before=None):
     """How data/check.py ends, and what it says, if the file of today has a change. "is_first": there is none of yesterday.
-    "is_old": that one has the change too"""
+    "is_old": that one has the change too. "before": that one has this change"""
     days = [datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=i) for i in (0, 1)]
     with tempfile.TemporaryDirectory() as folder:
         paths = [os.path.join(folder, name) for name in ("new.json.gz", "old.json.gz")]
@@ -550,6 +550,8 @@ def try_check(change, *accept, is_first=False, is_old=False):
             data["about"] = dict.fromkeys(data["about"], day_of_file.isoformat())
             if is_old or day_of_file == days[0]:
                 change(data)
+            elif before:
+                before(data)
             with gzip.open(path, "wt", compresslevel=1) as file:
                 json.dump(data, file)
         done = subprocess.run(
@@ -558,6 +560,34 @@ def try_check(change, *accept, is_first=False, is_old=False):
             text=True,
         )
     return done.returncode, done.stdout
+
+
+def with_repairs(number):
+    """Samba of Ubuntu 22.04 has only so many repairs"""
+
+    def change(data):
+        samba = data["jammy"]["samba"]
+        samba["fixed"] = dict(list(samba["fixed"].items())[:number])
+
+    return change
+
+
+def count_wrong_accepts():
+    """What "accept" lets through, and what it does not, as docs/maintenance.md says"""
+    wrong = 0
+    no_lines = lambda data: data["postgres lines"].update({"14": {}})  # noqa: E731
+    for name, change, before, alone, accepted in (
+        ("a server loses its only repair", with_repairs(0), with_repairs(1), 0, 0),
+        ("a server loses both repairs", with_repairs(0), with_repairs(2), 1, 0),
+        ("a server loses all three", with_repairs(0), with_repairs(3), 1, 1),
+        ("a PostgreSQL loses all its lines", no_lines, None, 1, 0),
+        ("a new PostgreSQL has no line", new_postgres, None, 1, 1),
+    ):
+        ends = [try_check(change, *accept, before=before)[0] for accept in ((), ("accept",))]
+        right = ends == [alone, accepted]
+        wrong += not right
+        print("ok   " if right else "WRONG", "alone and with accept:", name, "" if right else ends)
+    return wrong
 
 
 def count_wrong_rules(today):
@@ -808,7 +838,7 @@ def main():
         right = not [fault for fault in found if not is_first or fault.startswith("resolute")]
         missed += not right
         print("ok   " if right else "WRONG", name)
-    missed += count_wrong_rules(today)
+    missed += count_wrong_rules(today) + count_wrong_accepts()
     data, later = fresh(), today.replace(year=2099)
     data["about"] = {"date": later.isoformat(), "newest": "", "debian": ""}
     if list(check.faults(data, data, later)):

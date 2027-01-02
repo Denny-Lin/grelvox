@@ -30,6 +30,10 @@ packages must always be there. Only a release of Ubuntu that is younger than two
 all the same, change the rule: `SERVERS` or `unrepaired()` in `data/check.py`, or `REPAIRS` and `REPAIRED` in the file of the
 release. Until then everybody keeps the last good file.
 
+Everything else is only a comparison with the file of the day before, and "accept" leaves it out, also the one that the first
+program makes. So a server may then lose one or two repairs that were all it had, and a PostgreSQL all its lines. The program
+says less about them after that, and nothing wrong.
+
 Never delete the release "data". When the updates of a Debian release have ended, nobody else has its part of the patch data.
 If the release is lost all the same, each computer with grelvox still has the last file that it got: make the release "data"
 again and put that file there as `patches.json.gz`.
