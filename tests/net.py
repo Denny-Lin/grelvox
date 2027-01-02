@@ -23,6 +23,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+import result  # noqa: E402
 import systems  # noqa: E402
 
 HERE = (sys.argv + ["127.0.0.1"])[3]
@@ -305,14 +306,14 @@ def start(*options):
 def run(*options):
     """The result of one run with everything that it wrote"""
     with tempfile.TemporaryDirectory() as folder:
-        result, raw = os.path.join(folder, "r.json"), os.path.join(folder, "raw.json")
+        path, raw = os.path.join(folder, "r.json"), os.path.join(folder, "raw.json")
         began = time.time()
         process = start(
             "--data",
             os.path.abspath(sys.argv[2]),
             "-q",
             "-o",
-            result,
+            path,
             *([] if "--recheck" in options else ["--save", raw]),
             *options,
         )
@@ -327,7 +328,7 @@ def run(*options):
             "errors": errors.decode(),
             "seconds": took,
             "kept": kept,
-            "json": json.load(open(result)) if os.path.exists(result) else None,
+            "json": json.load(open(path)) if os.path.exists(path) else None,
             "raw": json.load(open(kept)) if os.path.exists(kept) else [],
         }
 
@@ -1155,30 +1156,6 @@ def excluded(*options):
     return b"no target is left" in out[1]
 
 
-def fits(value, schema):
-    """Whether the value is as docs/output.schema.json says, with exactly the fields that stand there"""
-    kinds = {
-        "string": [str],
-        "integer": [int],
-        "number": [int, float],
-        "boolean": [bool],
-        "null": [type(None)],
-        "object": [dict],
-        "array": [list],
-    }
-    wanted = schema.get("type", [])
-    if value not in schema.get("enum", [value]) or value != schema.get("const", value):
-        return False
-    if wanted and not any(type(value) in kinds[k] for k in ([wanted] if isinstance(wanted, str) else wanted)):
-        return False
-    if isinstance(value, dict):
-        return set(value) == set(schema["properties"]) == set(schema["required"]) and all(
-            fits(v, schema["properties"][k]) for k, v in value.items()
-        )
-    return not isinstance(value, list) or all(fits(v, schema["items"]) for v in value)
-
-
-SCHEMA = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "output.schema.json")))
 again = run("--recheck", done["once"]["kept"])
 plain = subprocess.run(
     [sys.argv[1], "-q", "--data", sys.argv[2], "-o", "-", "--recheck", good["kept"]],
@@ -1508,7 +1485,9 @@ tests = {
         ]
     )
     and OPEN[2222]["visits"] == visits,
-    "the JSON is as described": all(fits(one["json"], SCHEMA) for one in [*done.values(), again]),
+    "the JSON is as described, and its fields fit together": not [
+        fault for one in [*done.values(), again] for fault in result.faults(one["json"])
+    ],
     "nothing but JSON": plain.returncode == 0
     and json.loads(screen)["findings"] == json.loads(plain.stdout)["findings"]
     and json.loads(plain.stdout)["hosts"][0]["host"] == HERE,

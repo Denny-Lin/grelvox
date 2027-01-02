@@ -31,7 +31,18 @@
           "cvss": {"type": ["number", "null"], "minimum": 0, "maximum": 10},
           "exploited": {"type": ["boolean", "null"]},
           "link": {"type": "string", "format": "uri"}
-        }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"probably_fixed": {"const": true}}},
+            "then": {"properties": {"certainty": {"const": "maybe"}}}
+          },
+          {
+            "if": {"properties": {"port": {"const": null}}},
+            "then": {"properties": {"protocol": {"const": null}}},
+            "else": {"properties": {"protocol": {"enum": ["tcp", "udp"]}}}
+          }
+        ]
       }
     },
     "hosts": {

@@ -133,6 +133,7 @@ jobs:
             done
             python3 tests/truth.py data/patches.json level$level work || bad=1
             python3 tests/borders.py work $to/raw-lab.json || bad=1
+            python3 tests/result.py $to/result.json $to/result-lab.json || bad=1
             python3 tests/same.py tests/dump data/patches.json $to/raw.json $to/raw-lab.json || { echo "WRONG: differs from the lab on level $level"; bad=1; }
           done
           cat work/level1/text.txt; exit $bad

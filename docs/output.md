@@ -28,7 +28,7 @@ A small example:
 |---|---|
 | `format` | Number of this format. It grows when a field changes its meaning or goes away. New fields can come without that. |
 | `program` | Name and version of the program |
-| `started` | When it began, in UTC |
+| `started` | When it began, in UTC. With `--recheck` that is when the answers were judged again. When they came stands in the file with the answers, as `time` of each |
 | `data_date` | Day of the patch data. Repairs that came later are not in it. `null` if the data does not say it |
 | `level` | The level of the questions; `null` for `--recheck` |
 | `findings` | One entry for each repair that is missing or may be missing |
@@ -39,7 +39,7 @@ A small example:
 
 | Field | Meaning |
 |---|---|
-| `id` | The same in each run, for comparisons: host, port, protocol, source package and CVE |
+| `id` | The same in each run, for comparisons: host, port, protocol, source package and CVE. Without a port, `0/-` stands there |
 | `host`, `port`, `protocol` | Where. `port` and `protocol` are `null` if several services together show it, for example the library OpenSSL |
 | `source_package` | Name of the source package in Ubuntu or Debian. One source makes several packages: `openssh` makes `openssh-server`. |
 | `version` | What the service says about its version, `null` if it says nothing. This is often not the whole version of the package. It comes from the network, so treat it as untrusted text. |
