@@ -95,14 +95,15 @@ def faults(new, old, today):
         lost = sum(cve not in known.get(source, ()) for source, cve in was)
         if lost > len(was) / 2:
             yield "%s: %d of %d holes that had no repair are not named any more" % (system, lost, len(was))
+        for source, about in sorted(now.items()):
+            late = [version for part in ("made", "times", "secure") for version, when in entries(about, part).items() if when and when > soon]
+            if late:
+                yield "%s %s: the day of version %s is still to come" % (system, source, late[0])
         withdrawn = []
         for source in sorted(before.keys() & now.keys()):
             gone = set(before[source].get("past", ())) - set(now[source].get("past", ()))
             lost = sorted(cve for cve, version in before[source]["fixed"].items() if cve not in now[source]["fixed"] and version in gone)
             withdrawn += [(system, source, lost[0], before[source]["fixed"][lost[0]])] if lost else []
-            late = [version for part in ("times", "secure") for version, when in entries(now[source], part).items() if when and when > soon]
-            if late:
-                yield "%s %s: the day of version %s is still to come" % (system, source, late[0])
         if len(withdrawn) > (0 if days <= 3 else 1):
             yield "%s %s: the repair of %s is gone, and its version %s as well" % withdrawn[0]
         repairs = sum(len(about["fixed"]) for about in now.values())
@@ -111,7 +112,10 @@ def faults(new, old, today):
         for part in NEEDED:
             if not any(about.get(part) for about in now.values()):
                 yield "%s: no %s at all" % (system, part)
-        yield from ("%s %s: is gone" % (system, source) for source in before if source not in now and (before[source]["fixed"] or before[source].get("past")))
+        gone = sorted((len(before[source]["fixed"]), source) for source in before if source not in now and (before[source]["fixed"] or before[source].get("past")))
+        if days > 3 and gone and gone[0][0] <= 1:  # its only CVE can have been taken back
+            del gone[0]
+        yield from ("%s %s: is gone" % (system, source) for _, source in gone)
         for part in PARTS:
             all_lost = few_lost = all_other = all_back = 0
             for source in before.keys() & now.keys():

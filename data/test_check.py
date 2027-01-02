@@ -9,6 +9,7 @@ import gzip
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
@@ -101,6 +102,22 @@ def before(number, repairs=2, **days):
                     about[part] = [version for version in about[part] if version != last]
                 for cve in [cve for cve, version in about["fixed"].items() if version == last][:repairs]:
                     del about["fixed"][cve]
+    return change
+
+
+def no_package(repairs, number=1):
+    """Some packages with so many repairs are gone in one release."""
+    def change(data):
+        for source in [source for source, about in sorted(data["jammy"].items()) if len(about["fixed"]) == repairs][:number]:
+            del data["jammy"][source]
+    return change
+
+
+def to_come(part, days):
+    """One version will come after so many days."""
+    def change(data):
+        about = data["jammy"]["openssh"]
+        about[part] = {**about[part], about["past"][0]: int(time.time()) + days * 86400}
     return change
 
 
@@ -340,6 +357,8 @@ def main():
                                      ("the same in one day", 1, rated(lambda i, word, score: ["negligible", score] if i % 12 == 0 else [word, score]), False),
                                      ("thirty new attacks in two days", 2, lambda data: attacked(data, 30), True), ("thirty in one day", 1, lambda data: attacked(data, 30), False),
                                      ("seventy versions less in three days", 3, one_each("versions", 70, least=3), True), ("seventy in two days", 2, one_each("versions", 70, least=3), False),
+                                     ("a package whose only hole was taken back four days ago", 4, no_package(1), True), ("three days ago", 3, no_package(1), False), ("two such packages", 30, no_package(1, 2), False),
+                                     ("a package with more repairs gone", 30, no_package(2), False), ("twenty-eight repairs less after a week", 7, some_lost(28), True), ("after six days", 6, some_lost(28), False),
                                      ("a version withdrawn for three days", 3, before(1, repairs=1), False), ("a file before without a day", None, lambda data: None, True),
                                      ("seven repairs went back in two days", 2, one_each("fixed", 9, first_of, least=3), True), ("a hundred and ten repairs with other versions in two days", 2, one_each("fixed", 110, last_of, least=1), True),
                                      ("a hundred and ten in one day", 1, one_each("fixed", 110, last_of, least=1), False)):
@@ -349,6 +368,13 @@ def main():
         found = list(check.faults(data, old, today))
         missed += bool(found) == fine
         print("ok   " if bool(found) != fine else "WRONG", name, "-", found[0] if found else "no fault")
+    for part in ("made", "times", "secure"):
+        for days, fine in ((1, True), (4, False)):
+            data = copy.deepcopy(good)
+            to_come(part, days)(data)
+            right = all(any("still to come" in fault for fault in check.faults(data, old, today)) != fine for old in (good, {}))
+            missed += not right
+            print("ok   " if right else "WRONG", "%s of a version %d days ahead, also in a first file" % (part, days))
     data, old = copy.deepcopy(good), copy.deepcopy(good)
     young(old)
     young(data, "6.8.0-999.999")

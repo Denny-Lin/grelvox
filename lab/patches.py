@@ -413,7 +413,7 @@ def changelog(data):
 
 
 def dates(system, source, versions):
-    """{date as a number: version} from the public changelog"""
+    """{date as a number: version} from the public changelog, and all versions that it names, also those with a wrong date"""
     newest = sorted(versions, key=functools.cmp_to_key(lambda a, b: -1 if older(a, b) else 1), reverse=True)
     for version in newest[:6]:
         bare, where = version.split(":", 1)[-1], "%s/%s/%s_%s" % (source[0], source, source, version.split(":", 1)[-1])
@@ -431,8 +431,8 @@ def dates(system, source, versions):
                         when = int(email.utils.parsedate_to_datetime(date).timestamp())
                         if is_past(when):
                             out.setdefault(when, name)
-                return out
-    return {}
+                return out, {name for name, _ in found}
+    return {}, set()
 
 
 def day(words):
@@ -509,7 +509,8 @@ def came(system, source, made, debian, before=None):
         if found is None and version in before.get("times", {}) and version in before.get("secure", {}):
             times[version], secure[version] = before["times"][version], before["secure"][version]
             continue
-        parts = {part: when for part, when in (found or {}).get(version, {}).items() if is_past(when)}
+        # Nobody can get a version some days before it was made: then the year is a typing error.
+        parts = {part: when for part, when in (found or {}).get(version, {}).items() if is_past(when) and when >= (date or 0) - 3 * see.DAY}
         if not parts and date is None:
             continue
         # Some take a package of Debian before its point release, from the part with proposed updates.
@@ -653,17 +654,18 @@ def main():
             if sources[source]["versions"]:
                 before = earlier.get(system, {}).get(source, {})
                 try:
-                    found, problem = dates(system, source, sources[source]["versions"]), "no site has the one of %s %s" % (system, source)
+                    (found, names), problem = dates(system, source, sources[source]["versions"]), "no site has the one of %s %s" % (system, source)
                 except Down as down:
                     if not before.get("made"):
                         raise
-                    found, problem = {}, down
+                    found, names, problem = {}, set(), down
                 if not found and before.get("made"):
                     instead("the earlier file for changelogs", problem)
                     found = {date: version for version, date in before["made"].items()}
+                    names = set(before["past"])
                 # A changelog also names versions of older and of test releases. Those were never in this one.
                 mine = sources[source]["versions"]
-                mine = mine | {v for v in found.values() if system in CODES["Debian"] and "deb" + see.SYSTEMS[system].number in v}
+                mine = mine | {v for v in names | set(found.values()) if system in CODES["Debian"] and "deb" + see.SYSTEMS[system].number in v}
                 found = {date: v for date, v in found.items() if v in mine}
                 sources[source]["past"] = sorted(mine)
                 made = {v: date for date, v in found.items()}

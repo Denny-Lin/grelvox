@@ -147,7 +147,10 @@ class World:
                          for n in reversed(self.numbers)).encode()
 
     def packed(self, system, source):
-        out, data = io.BytesIO(), self.log(system, source)
+        return self.tar(self.log(system, source))
+
+    def tar(self, data):
+        out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w:xz") as archive:
             member = tarfile.TarInfo("debian/changelog")
             member.size = len(data)
@@ -309,6 +312,10 @@ def main():
         """The last update of Debian with a typing error in its year"""
         return TODAY.strftime("[%d %b %Y] D-7-7 another\n").encode() + re.sub(rb"\[(\d\d \w{3}) \d{4}\] (D[SL]A-2-1)", rb"[\1 2072] \2", page)
 
+    def year_before(url, page):
+        """The same update a year too early"""
+        return TODAY.strftime("[%d %b %Y] D-7-7 another\n").encode() + re.sub(rb"(\d{4})(\] D[SL]A-2-1)", lambda found: b"%d%s" % (int(found[1]) - 1, found[2]), page)
+
     def old_google(url, page):
         """A collection of Debian that got nothing new for two weeks"""
         return page if "Debian" not in url else WORLD.archive("zip", "", [{**entry, "published": WORLD.iso(shift=-14)} if entry["id"].startswith("DEBIAN-CVE-") else entry for entry in WORLD.google()])
@@ -316,6 +323,15 @@ def main():
     def wrong_log(url, page):
         """The same in the changelogs"""
         return page and re.sub(rb"(  \w{3}, \d\d \w{3}) \d{4} ", rb"\1 2072 ", page, count=1)
+
+    def without_hole(url, page):
+        """An update that repairs no hole stands only in the changelog, here with a typing error in its year"""
+        if not page or not url.endswith(".tar.xz"):
+            return page
+        with tarfile.open(fileobj=io.BytesIO(page)) as archive:
+            log = archive.extractfile("debian/changelog").read()
+        first = re.match(rb"\S+ \(.*?\n -- [^\n]*\n", log, re.S)[0]
+        return WORLD.tar(re.sub(rb"\(.*?\)", b"(1.0-1+deb12u1.1)", re.sub(rb" \d{4} ", b" 2072 ", first), count=1) + b"\n" + log)
 
     def still_to_come(data):
         days = [when for system in NAMES for about in data[system].values() for part in ("made", "times", "secure") for when in about.get(part, {}).values()]
@@ -362,6 +378,9 @@ def main():
         "Google's collection of Debian stands still": make(good, out=[sites["tracker"], sites["oval"]], broken={GOOGLE: old_google})[0] is patches.Down and make(good, out=[sites["tracker"], sites["oval"]])[0] is not patches.Down,
         "one severity that was taken back": make({**good, "severity": {"CVE-2024-1": ["high", 9.9], "CVE-2024-2": ["low", 1.0], "CVE-2000-7": ["low", 1.0]}}, taken_back=1)[0]["severity"] == good["severity"],
         "a typing error in the year of an update": not still_to_come(make(good, broken={"salsa.debian.org": wrong_year})[0]) and not still_to_come(make(good, broken={"changelogs.ubuntu.com": wrong_log})[0]) and not still_to_come(good),
+        "no version is lost with a wrong day": ["1.0-1+deb12u1.1" in about.get(part, ()) for about in [make(broken=dict.fromkeys(["deb.debian.org", "security.debian.org"], without_hole))[0]["bookworm"]["redis"]] for part in ("past", "versions", "made", "times")] == [True, False, False, False],
+        "an update that is older than its changelog": make(broken={"salsa.debian.org": year_before})[0]["bookworm"]["squid"]["times"][d[2]] == seconds[2] - day + len("squid") and good["bookworm"]["squid"]["times"][d[2]] == seconds[2] - seconds[2] % day,
+        "how many severities may be taken back": patches.TAKEN_BACK == 50,
         "without that error": same(broken={"salsa.debian.org": lambda url, page: page}), "an archive that is two days late": make(good, broken={CANONICAL[0]: two_days_late})[0]["about"]["newest"] == WORLD.iso(2, shift=-2)[:10] and not said("an archive", broken={CANONICAL[0]: two_days_late}),
         "the log tells what was used instead": said("an archive of Ubuntu without the last notices because", broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], behind))
         and said("the earlier file for 3 severities because", broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], unrated)) and not said(""),
