@@ -72,7 +72,7 @@ A small example:
 | `mixed` | `true`: a part of it belongs to another release, for example a service in a container. Which services do is not known, so much is only `maybe`, or nothing is judged if `system` is `null`. `false`: nothing shows such a part; if `system` is `null`, it proves nothing. |
 | `finished` | `false`: a service said nothing, stopped answering, turned us away, answered 503 although it had answered before, broke off or sent too much, or ports were left out (`not_finished_because` tells which). **This does not mean that the computer is safe.** `null`: kept answers from a file that does not say it |
 | `not_finished_because` | The reason, for people |
-| `silent_ports` | How many ports with TCP gave no answer at all, as behind a firewall that drops. What is there stays unknown. A few of them alone do not set `finished` to `false`. |
+| `silent_ports` | How many ports with TCP gave no answer at all, as behind a firewall that drops. What is there stays unknown. They alone set `finished` to `false` only if grelvox stopped because of them (`untried_ports` is not 0), which `--level 2` never does. |
 | `silent_udp_ports` | The same for questions with UDP. Closed ports often say nothing there. |
 | `untried_ports` | How many ports were left out after too many silent ones |
 | `open_ports` | The open ports with TCP |

@@ -1,0 +1,58 @@
+# Keeping grelvox up to date
+
+The program rarely has to change. What changes each day is the patch data, and GitHub makes that by itself. Nothing has to
+run on your own computer.
+
+## What runs by itself
+
+| When | Workflow | What it does |
+|---|---|---|
+| each day | [Patch data](../.github/workflows/data.yml) | makes the file for `grelvox --update`, compares it with the one of the day before, lets this program and the first published one use it, and puts it in its place. If something is wrong, the old file stays |
+| each Monday | the same | also leaves some sites out and looks whether the others give the same |
+| on the 1st of a month | [Lab](../.github/workflows/lab.yml), [Program](../.github/workflows/program.yml) | builds all test computers, asks them everything, and counts what is found and what is wrong |
+| on the 3rd of a month | [README](../.github/workflows/readme.yml) | installs the program by following the README |
+
+No failure sends a mail, and a run is shown as successful even if a job in it failed. So once a month:
+
+1. Open the last run of each workflow. Red marks at a job, yellow notes and lines with `WRONG` need a look.
+2. A yellow note "Another site was used" that is there for weeks: one source is gone. Put another one in its place in
+   `lab/patches.py`.
+3. If nobody changes anything for 60 days, GitHub stops the daily runs, and writes a mail before. Then press "Enable workflow"
+   on the page of the workflow. People who use the program see it too: it says when its patch data is older than 7 days.
+
+If the daily check refuses a file that is right, start "Patch data" by hand with "accept". Read first what it refuses:
+the lines with `WRONG`, `gone` and `back`.
+
+## A new release of Ubuntu or Debian
+
+Wait until it is out, and best until it had some security updates.
+
+1. Copy the file of the nearest release in `src/systems/`, change each line, and add it to `src/systems/list.h`. That file
+   says what each line means, and which few places outside of the folder name a release. Without a `BORDER` a rule is not
+   used for this release, so they can come later.
+2. Add packages with a new name, such as `php8.5`, to `data/sources.txt`.
+3. Add computers with it to `lab/hosts.sh`: one as it came out, one of today, and some of random days between.
+4. Push it to a branch. "Versions at the release" makes the new `data/released.json`; copy it from there. "Lab" shows how
+   the computers answer, "Program" what the program makes of it.
+5. Look at `WRONG` in both, and write the `BORDER` lines: the last package with the old answer, and the first one with the
+   new answer. `tests/releases.py` looks for mistakes.
+
+The other releases stay as they are: each has its own file, and the tests compare the answers of all of them.
+
+## A release that gets no free updates any more
+
+Nothing has to be done. From the day in `UPDATES_UNTIL` on, the program says so. Never take its data out of the patch data:
+programs that people installed long ago still want it.
+
+## Another program to judge
+
+1. Add its source package to `data/sources.txt`, and install it on the computers of the lab (`lab/host/`).
+2. Add the question to the file of its kind in `src/ask/`, and a rule to `src/rules.c` that reads the version from the answer.
+   `lab/ask.py` and `lab/see.py` do the same in Python: the tests compare both, so that a mistake in one of them shows.
+3. Only ask what an old server survives and what the usual guards do not count. Anything that looks like a login belongs to
+   `--level 2`. Never send a password.
+
+## The form of the patch data
+
+Programs that are installed somewhere get the same file as new ones. So only add to it, and never change what is there.
+If that cannot be avoided, give the new file another name and keep making the old one.

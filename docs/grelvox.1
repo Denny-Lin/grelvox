@@ -45,7 +45,7 @@ The same, from a file.
 .TP
 .BI \-\-level " 1|2"
 .B 1
-(default) only asks what the usual settings of fail2ban and CrowdSec do not count, and stops at a computer after 14 ports without an answer, TCP and UDP together. This counts for each computer alone: a guard that watches a whole network can see more.
+(default) only asks what the usual settings of fail2ban, CrowdSec and sshguard do not count, and stops at a computer after 14 ports without an answer, TCP and UDP together. This counts for each computer alone: a guard that watches a whole network can see more.
 A firewall that refuses and writes that down sees every port.
 .B 2
 also asks what a service can write down as a failed attempt and what can end in a block. It sees more, for example PHP, and which repairs rsync has.
