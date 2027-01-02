@@ -4,6 +4,7 @@
 """
 import copy
 import datetime
+import functools
 import gzip
 import json
 import os
@@ -88,7 +89,7 @@ def few_everywhere(data):
         del about["fixed"][max(about["fixed"])]
 
 
-def before(number, **days):
+def before(number, repairs=2, **days):
     """The state of some days ago: the newest version of some packages and its repairs are gone."""
     def change(data):
         data["about"].update(days)
@@ -98,9 +99,43 @@ def before(number, **days):
                 last = check.newest(about["past"])
                 for part in ("past", "versions"):
                     about[part] = [version for version in about[part] if version != last]
-                for cve in [cve for cve, version in about["fixed"].items() if version == last][:2]:
+                for cve in [cve for cve, version in about["fixed"].items() if version == last][:repairs]:
                     del about["fixed"][cve]
     return change
+
+
+def kernel(data):
+    """A new kernel repairs most of its open holes at once."""
+    about = data["noble"]["linux"]
+    about["versions"] = [*about["versions"], "6.8.0-999.999"]
+    about["fixed"] = {**about["fixed"], **dict.fromkeys(about["open"], "6.8.0-999.999")}
+    about["open"] = []
+
+
+def other_kernel(data):
+    """Another kernel comes in the place of the last one."""
+    about = data["noble"]["linux"]
+    last = max(about["fixed"].values(), key=list(about["fixed"].values()).count)
+    about["versions"] = [*about["versions"], last + ".1"]
+    about["fixed"] = {cve: last + ".1" if version == last else version for cve, version in about["fixed"].items()}
+
+
+def two_each(data):
+    """Some packages lose the newest repairs, but the versions are still there."""
+    for source in ("apache2", "bind9", "openssh", "nginx", "openssl"):
+        about = data["jammy"][source]
+        about["versions"] = [*about["versions"], *about["fixed"].values()]
+        for cve in sorted(about["fixed"])[-2:]:
+            if cve != "CVE-2024-6387":
+                del about["fixed"][cve]
+
+
+def back(data):
+    for source, number in (("openssh", 5), ("apache2", 5)):
+        about = data["jammy"][source]
+        first = min(about["past"], key=functools.cmp_to_key(lambda a, b: -1 if check.older(a, b) else 1))
+        for cve in [cve for cve in sorted(about["fixed"])[::-1] if cve != "CVE-2024-6387" and about["fixed"][cve] != first][:number]:
+            about["fixed"][cve] = first
 
 
 def ago(data, key, days):
@@ -129,7 +164,7 @@ def day(data):
     data["bookworm"]["samba"]["versions"] = [*data["bookworm"]["samba"]["versions"], "2:4.17.12+dfsg-0+deb12u9"]
 
 
-GOOD = {"one version withdrawn": before(1), "another site that is a day behind": lambda data: data["about"].update({key: ago(data, key, 1) for key in ("newest", "debian")}),
+GOOD = {"one version withdrawn": before(1, repairs=0), "a kernel that repairs much": kernel, "another kernel in its place": other_kernel, "another site that is a day behind": lambda data: data["about"].update({key: ago(data, key, 1) for key in ("newest", "debian")}),
         "nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor}
 BROKEN = {
     "the newest repairs of every package gone": each("fixed", newest), "five repairs of every package 0:0": each("fixed", few_zero),
@@ -146,6 +181,8 @@ BROKEN = {
     "repairs of apache2 in an old version": older_repair, "a few repairs in old versions": some_older, "nothing new from Ubuntu": lambda data: data["about"].update(newest="2026-06-01"),
     "nothing new from Debian": lambda data: data["about"].update(debian="2026-06-01"), "Ubuntu of a week ago": lambda data: data["about"].update(newest=ago(data, "newest", 7)),
     "Debian of a week ago": lambda data: data["about"].update(debian=ago(data, "debian", 7)), "the state of some days ago": before(5),
+    "a day that will come from Debian": lambda data: data["about"].update(debian=ago(data, "debian", -40)), "a version and its repairs gone": before(1),
+    "two repairs less in some packages": two_each, "some repairs went back": back,
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "no severity": lambda data: data.pop("severity"), "no list of attacks": lambda data: data.pop("exploited"), "a short list of attacks": lambda data: data.update(exploited=["CVE-2023-44487"]),
     "no words of Ubuntu": lambda data: data.update(severity={**{cve: [None, score] for cve, (_, score) in data["severity"].items()}, "CVE-2024-6387": ["high", 8.1]}),
@@ -178,6 +215,11 @@ def main():
         right = any(words in fault for fault in check.faults(data, {}, today))
         missed += not right
         print("ok   " if right else "WRONG", "the first file:", name)
+    wrong = copy.deepcopy(good)
+    wrong["about"]["debian"] = ago(good, "debian", -40)
+    right = not list(check.faults(good, wrong, today))
+    missed += not right
+    print("ok   " if right else "WRONG", "after a file with a day that will come")
     data = copy.deepcopy(good)
     data["jammy"]["lua5.4"]["pro"] = {}  # a short list that is empty now
     if not any("lua5.4" in fault for fault in check.faults(data, good, today)):

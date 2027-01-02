@@ -102,9 +102,11 @@ class World:
     def tracker(self):
         def one(system, number):
             now = {system: version(system, 3), system + "-security": version(system, self.numbers[-1])}
-            return {"repositories": now, **({"status": "open"} if number is None else {"status": "resolved", "fixed_version": version(system, number) if number else "0"})}
-        return json.dumps({source: {**{cve: {"releases": {system: one(system, number) for system in DEBIAN}} for cve, number in self.debian().items()},
-                                    "TEMP-1": {"releases": {"bookworm": one("bookworm", None)}}} for source in SOURCES + ["other"]}).encode()
+            return {"repositories": now, **({"status": "undetermined"} if number is None and system == "trixie" else {"status": "open"} if number is None else {"status": "resolved", "fixed_version": version(system, number) if number else "0"})}
+        out = patches.Page(json.dumps({source: {**{cve: {"releases": {system: one(system, number) for system in DEBIAN}} for cve, number in self.debian().items()},
+                                                "TEMP-1": {"releases": {"bookworm": one("bookworm", None)}}} for source in SOURCES + ["other"]}).encode())
+        out.made = self.iso()
+        return out
 
     def oval(self, system):
         blocks = "".join('<definition id="%d"><reference source="CVE" ref_id="%s"/>\n<criterion comment="all architecture"/>%s</definition>\n' % (n, cve, "".join(
@@ -112,17 +114,17 @@ class World:
         return bz2.compress(("<oval:timestamp>%s</oval:timestamp>%s</oval_definitions>" % (self.now.isoformat(), blocks)).encode())
 
     def google(self, late=0):
-        def affected(number):
+        def affected(number, advisory=False):
             return [{"package": {"ecosystem": "Debian:" + NAMES[system], "name": source}, "ranges": [{"events": [{"introduced": "0"}] + ([{"fixed": version(system, number)}] if number else [])}]}
-                    for system in DEBIAN for source in SOURCES + ["other"]]
+                    for system in DEBIAN for source in SOURCES + ["other"] if advisory is False or source != "redis"]
         out = [{"id": "DEBIAN-" + cve, "published": self.iso(shift=-3), "modified": self.iso(shift=late), "affected": affected(number)} for cve, number in self.repairs.items()]
-        return out + [{"id": name, "published": self.iso(number), "modified": self.iso(shift=late), "affected": affected(number)} for name, number in self.advisories("DSA") + self.advisories("DLA")]
+        return out + [{"id": name, "published": self.iso(number), "modified": self.iso(shift=late), "affected": affected(number, True)} for name, number in self.advisories("DSA") + self.advisories("DLA")]
 
     def advisories(self, kind):
         return [(kind + "-1-1", 1)] + ([(kind + "-2-1", 2)] if 2 in self.numbers else [])
 
     def salsa(self, kind):
-        rows = ["[%s] %s app and others\n%s" % (self.days[number].strftime("%d %b %Y"), name, "".join("\t[%s] - %s %s\n" % (system, source, version(system, number)) for system in DEBIAN for source in SOURCES))
+        rows = ["[%s] %s app and others\n%s" % (self.days[number].strftime("%d %b %Y"), name, "".join("\t[%s] - %s %s\n" % (system, source, version(system, number)) for system in DEBIAN for source in SOURCES if source != "redis"))
                 for name, number in reversed(self.advisories(kind))]
         return "".join(rows + ["[%s] %s-0 old\n" % ("02 Jul 2002" if kind == "DSA" else "02 Jun 2014", kind)]).encode()
 
@@ -162,7 +164,7 @@ class World:
         if "known_exploited" in path:
             return json.dumps({"dateReleased": self.iso(shift=-10), "vulnerabilities": [{"cveID": cve} for cve in (["CVE-2024-2", "CVE-2024-3"] if 2 in self.numbers else []) + ["CVE-2000-1"]]}).encode()
         if path.endswith("/ChangeLog"):
-            return ("Mon, 01 Sep 2025 - Debian %s.9 released\n======\n\n%s (%s) %s; urgency=medium\n\nSat, 10 Jun 2023 - %s\n" % (NAMES[system], "squid", version(system, 1), system, patches.OLDEST[system])).encode()
+            return ("Mon, 01 Sep 2025 - Debian %s.9 released\n======\n\n%s (%s) %s; urgency=medium\n\nSat, 10 Jun 2023 - %s\n" % (NAMES[system], "redis", version(system, 1), system, patches.OLDEST[system])).encode()
         if path.endswith("/Sources.xz"):
             first = host == "snapshot.debian.org" or system in UBUNTU
             return lzma.compress("".join("Package: %s\nBinary: x\nVersion: %s\n\n" % (source, version(system, 0 if first else self.numbers[-1] if "security" in path else 3)) for source in SOURCES
@@ -179,7 +181,7 @@ class World:
             return self.packed(system, source) if system else None
         if host == "api.launchpad.net":
             entries = [{"pocket": pocket, "source_package_version": version(system, n), "date_published": self.iso(n or 1, shift)} for n in self.numbers
-                       for pocket, shift in ((("Release", -3000),) if not n else (("Security", 0), ("Security", 2), ("Updates", 1), ("Proposed", -9)))]
+                       for pocket, shift in ((("Release", -3000),) if not n else (("Updates", 1),) if "source_name=squid" in query else (("Security", 0), ("Security", 2), ("Updates", 1), ("Proposed", -9)))]
             first = "ws.start" not in query
             return json.dumps({"entries": entries[:2] if first else entries[2:], "total_size": len(entries), **({"next_collection_link": url + "&ws.start=2"} if first else {})}).encode()
         if "REL_" in path:
@@ -261,6 +263,9 @@ def main():
     u = [version("jammy", n) for n in range(3)]
     d = [version("bookworm", n) for n in range(3)]
     squid, shop = good["bookworm"]["squid"], good["jammy"]["openssh"]
+    redis, point = good["bookworm"]["redis"]["made"], int(datetime.datetime(2025, 9, 1, tzinfo=datetime.timezone.utc).timestamp())
+    made = [int(datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc).timestamp()) + 5, *(seconds[n] - day + 5 for n in (1, 2))]
+    week, later = World(10), World(-20)
     sites = {name: ("://" in site and urllib.parse.urlsplit(site).hostname) for name, site in (("usn", patches.USN), ("oval", patches.OVAL), ("tracker", patches.DEBIAN))}
     checks = {
         "what Ubuntu repaired": app["fixed"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2]} and app["open"] == ["CVE-2024-3", "CVE-2024-4"],
@@ -269,7 +274,11 @@ def main():
         "no version from before the release": sorted(app["versions"]) == sorted([*u, u[1] + "+esm1"]),
         "what Debian repaired": good["bookworm"]["app"]["fixed"] == {"CVE-2024-1": d[1], "CVE-2024-2": d[2]} and good["bookworm"]["app"]["open"] == ["CVE-2024-3"] and sorted(good["bookworm"]["app"]["versions"]) == [*d, version("bookworm", 3)],
         "only the packages that are wanted": all(sorted(good[system]) == sorted(SOURCES) for system in NAMES),
-        "the days of Debian": squid["times"] == {d[0]: patches.OUT["bookworm"], d[1]: int(datetime.datetime(2025, 9, 1, tzinfo=datetime.timezone.utc).timestamp()), d[2]: seconds[2] - seconds[2] % day},
+        "the days of Debian": squid["times"] == {d[0]: patches.OUT["bookworm"], d[1]: seconds[1] - seconds[1] % day, d[2]: seconds[2] - seconds[2] % day} and squid["secure"] == {d[0]: None, **{d[n]: squid["times"][d[n]] for n in (1, 2)}},
+        "the days of a point release": good["bookworm"]["redis"]["secure"] == {d[0]: None, d[1]: point, d[2]: None} and good["bookworm"]["redis"]["times"] == {d[0]: patches.OUT["bookworm"], d[1]: min(point, redis[d[1]]), d[2]: redis[d[2]]},
+        "an ordinary update of Ubuntu": good["jammy"]["squid"]["secure"] == dict.fromkeys(u) and good["jammy"]["squid"]["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1] + day, u[2]: seconds[2] + day},
+        "what the changelog says": redis == {d[0]: made[0], d[1]: made[1], d[2]: made[2]} and sorted(good["bookworm"]["redis"]["past"]) == [*d, version("bookworm", 3)] and sorted(good["bookworm"]["redis"]["built"].values()) == d
+        and good["jammy"]["apache2"]["dates"] == {str(seconds[n] - day + 7): u[n] for n in (1, 2)} | {str(made[0] + 2): u[0]},
         "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]} and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
         "the lines of PostgreSQL": good["postgres lines"] == {str(major): {"2": ["%d.0" % major, "%d.1" % major], "3": ["%d.2" % major]} for major in (14, 15, 16, 17)},
         "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1]} and good["exploited"] == ["CVE-2024-2"],
@@ -290,6 +299,11 @@ def main():
         "Canonical stands still": old(CANONICAL[0]), "Canonical and GitHub stand still": old(CANONICAL[0], "codeload.github.com"),
         "all of Ubuntu's sites stand still": make(good, broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], lambda url, page: PAST.page(url)))[0] is patches.Down,
         "the notices stand still": old(sites["usn"]), "Debian's OVAL stands still": old(sites["oval"], out=[sites["tracker"]]), "the advisories stand still": old("salsa.debian.org"),
+        "the tracker stands still": old(sites["tracker"]) and same(broken={sites["tracker"]: lambda url, page: week.page(url)}) and same(broken={sites["tracker"]: lambda url, page: bytes(page)}),
+        "Debian's OVAL is ten days old": same(out=[sites["tracker"]], broken={sites["oval"]: lambda url, page: week.page(url)}),
+        "a day that will come in the advisories": same(broken={"salsa.debian.org": lambda url, page: page.replace(b"[" + WORLD.days[2].strftime("%d %b %Y").encode(), b"[" + (TODAY + datetime.timedelta(days=300)).strftime("%d %b %Y").encode())}),
+        "a tracker of a day that will come": same(broken={sites["tracker"]: lambda url, page: later.page(url)}),
+        "without PostgreSQL": same(out=["raw.githubusercontent.com", "cdn.jsdelivr.net"]), "without PostgreSQL and no earlier file": make(out=["raw.githubusercontent.com", "cdn.jsdelivr.net"])[0] is patches.Down,
         "all lists of Debian stand still": make(good, out=[sites["tracker"]], broken=dict.fromkeys([sites["oval"], GOOGLE], lambda url, page: PAST.page(url)))[0] is patches.Down,
         "all advisories stand still": make(broken=dict.fromkeys(["salsa.debian.org", GOOGLE], lambda url, page: PAST.page(url)))[0] is patches.Down,
         "pages with an excuse": all(same(broken={site: lambda url, page: b"<html>Sorry</html>"}) for site in (*CANONICAL, sites["tracker"], "salsa.debian.org", "deb.debian.org", "security.debian.org", "raw.githubusercontent.com")),

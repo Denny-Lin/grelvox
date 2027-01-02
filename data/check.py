@@ -45,7 +45,7 @@ def compare(name, now, before, real=()):
         fault = "%s: %d of %d are different" % (name, odd, len(before))
     elif len(now) - len(before) > max(100, len(before) // 2):
         fault = "%s: %d, and only %d before" % (name, len(now), len(before))
-    elif back > 5:
+    elif back > 2:
         fault = "%s: %d of %d went back to an older version" % (name, back, len(before))
     return fault, lost, len(other), back
 
@@ -64,6 +64,9 @@ def faults(new, old, today):
     earlier = {}
     for name, key in (("Ubuntu", "newest"), ("Debian", "debian")):
         last, before = new.get("about", {}).get(key, ""), old.get("about", {}).get(key, "")
+        before = before if before <= today.isoformat() else ""  # a wrong day must not stop all files that come later
+        if last > (today + datetime.timedelta(days=1)).isoformat():
+            yield "the last entry from %s is of %r, which is still to come" % (name, last)
         if last < (today - datetime.timedelta(days=30)).isoformat():  # around New Year up to 20 days without news are usual
             yield "the last entry from %s is of %r" % (name, last)
         elif before and last < (datetime.date.fromisoformat(before) - datetime.timedelta(days=3)).isoformat():  # sites can differ by some days
@@ -77,9 +80,16 @@ def faults(new, old, today):
         zero = [cve for about in now.values() for cve, version in about["fixed"].items() if version.split(":", 1)[-1] in ("", "0")]
         if zero:
             yield "%s: %s is repaired by nothing" % (system, zero[0])
-        unfixed, was = (sum(len(about.get("open") or ()) for about in sources.values()) for sources in (now, before))
-        if unfixed < was / 2:
-            yield "%s: only %d holes without a repair, and %d before" % (system, unfixed, was)
+        was = [(source, cve) for source, about in before.items() for cve in about.get("open") or ()]
+        known = {source: {*(about.get("open") or ()), *about["fixed"], *(about.get("pro") or ())} for source, about in now.items()}
+        lost = sum(cve not in known.get(source, ()) for source, cve in was)
+        if lost > len(was) / 2:
+            yield "%s: %d of %d holes that had no repair are not named any more" % (system, lost, len(was))
+        for source in before.keys() & now.keys():
+            gone = set(before[source].get("past", ())) - set(now[source].get("past", ()))
+            lost = sorted(cve for cve, version in before[source]["fixed"].items() if cve not in now[source]["fixed"] and version in gone)
+            if lost:
+                yield "%s %s: the repair of %s is gone, and its version %s as well" % (system, source, lost[0], before[source]["fixed"][lost[0]])
         repairs = sum(len(about["fixed"]) for about in now.values())
         if repairs < least:
             yield "%s: only %d repairs" % (system, repairs)
@@ -96,11 +106,11 @@ def faults(new, old, today):
                     yield fault
                 all_lost += lost
                 few_lost += lost if part == "fixed" and source != "linux" else 0
-                all_other += other
+                all_other += other if source != "linux" else 0  # one version of it repairs hundreds
                 all_back += back
-            if all_lost > 30 or few_lost > 10:
+            if all_lost > 30 or few_lost > 4:
                 yield "%s %s: %d are gone in all packages together" % (system, part, all_lost)
-            if all_back > 10:
+            if all_back > 5:
                 yield "%s %s: %d went back to an older version in all packages together" % (system, part, all_back)
             if all_other > 100:
                 yield "%s %s: %d are different in all packages together" % (system, part, all_other)
@@ -126,9 +136,23 @@ def faults(new, old, today):
             yield "PostgreSQL %s: a version is gone from its line" % major
 
 
+def changes(new, old):
+    """Each repair that is gone or went back, so that the log tells also what is no fault"""
+    for system in LEAST:
+        for source, about in sorted(old.get(system, {}).items()):
+            now = new.get(system, {}).get(source, {}).get("fixed", {})
+            for cve, version in sorted(about["fixed"].items()):
+                if cve not in now:
+                    yield "gone: %s %s %s %s" % (system, source, cve, version)
+                elif older(now[cve], version):
+                    yield "back: %s %s %s %s, before %s" % (system, source, cve, now[cve], version)
+
+
 def main():
     new, old = (json.load(gzip.open(path)) if path else {} for path in (sys.argv[1:] + [""])[:2])
     found = list(faults(new, old, datetime.datetime.now(datetime.timezone.utc).date()))
+    for change in list(changes(new, old))[:40]:
+        print(change)
     for fault in found[:40]:
         print("WRONG:", fault)
     print(len(found), "faults.", {system: "%d packages, %d repairs" % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values())) for system in LEAST})

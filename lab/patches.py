@@ -78,6 +78,11 @@ class Down(SystemExit):
     """No site gave the file."""
 
 
+class Page(bytes):
+    """What a site gave. "made": the day on which it was made, if the site says so"""
+    made = ""
+
+
 def fetch(url, seconds):
     """What is at this address, if all of it comes in this time"""
     if urllib.parse.urlsplit(url).hostname in os.environ.get("WITHOUT", "").split():
@@ -90,7 +95,10 @@ def fetch(url, seconds):
                 raise OSError("too slow")
         if page.length:
             raise OSError("broken off")
-    return b"".join(parts)
+        out = Page(b"".join(parts))
+        with contextlib.suppress(TypeError, ValueError):
+            out.made = email.utils.parsedate_to_datetime(page.headers["Last-Modified"]).isoformat()
+    return out
 
 
 def instead(what, problem):
@@ -195,6 +203,8 @@ def fresh(day_, days=None):
         day_ = datetime.datetime.fromtimestamp(day_, datetime.timezone.utc).isoformat()
     if day_[:10] < (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days or STALE)).isoformat()[:10]:
         raise ValueError("nothing new since %s" % day_)
+    if day_[:10] > (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()[:10]:
+        raise ValueError("a day that will come: %s" % day_)  # it would hide that the list stands still
     return day_[:10]
 
 
@@ -270,8 +280,8 @@ def ubuntu(data, wanted):
             notice["timestamp"] = datetime.datetime.fromisoformat(entry["published"].replace("Z", "+00:00")).timestamp()
             out.notices[entry["id"][4:]] = notice
     many(range(seen), "entries")
-    fresh(last)  # Google changes "modified" also when it only reads the same entry again
-    out.newest = fresh(newest)
+    # Google changes "modified" also when it only reads the same entry again.
+    out.newest = min(fresh(newest), fresh(last))
     return out
 
 
@@ -331,10 +341,16 @@ def google_advisories(data, kind):
                      for entry in many(list(entries(data, kind + "-")), "advisories"))
 
 
+def tracked(data):
+    """The list of the tracker, if it was made in these days. Nothing in it says how old it is, only the site does."""
+    fresh(data.made, 3)
+    return many(json.loads(data))
+
+
 def debian():
     """{source: {CVE: entry of the tracker}}"""
     try:
-        return load(DEBIAN, lambda data: many(json.loads(data)), needed=True, seconds=600)
+        return load(DEBIAN, tracked, needed=True, seconds=600)
     except Down as problem:
         instead("www.debian.org", problem)
     try:
@@ -538,6 +554,8 @@ def main():
         if pro:
             if fix:
                 out[system][source]["pro"][cve] = fix
+            else:  # when the free updates of a release end, its open holes are only named here
+                out[system][source]["open"].append(cve)
             continue
         about = out[system][source]
         about["versions"].update(versions)
@@ -580,6 +598,9 @@ def main():
                     mine["versions"].add(fix)
                 else:
                     mine["open"].append(cve)
+    for sources in out.values():
+        for about in sources.values():
+            about["open"] = set(about["open"]) - about["fixed"].keys()
     first = {system: released(system, wanted) for system in RELEASED}
     debian_last = ""
     for system, sources in out.items():
@@ -620,7 +641,14 @@ def main():
                 if source in DATED:
                     sources[source]["dates"] = found
                 print(system, source, len(found), "versions in the changelog")
-    out["postgres lines"] = lines = postgres_lines()
+    try:
+        lines = postgres_lines()
+    except Down as problem:
+        if not earlier.get("postgres lines"):
+            raise
+        instead("the earlier file for PostgreSQL", problem)
+        lines = {int(major): {} for major in earlier["postgres lines"]}
+    out["postgres lines"] = lines
     for major, known in earlier.get("postgres lines", {}).items():  # a version never changes, but a site can lack it
         for line, versions in known.items():
             mine = lines[int(major)]
