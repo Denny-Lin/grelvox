@@ -1,13 +1,10 @@
 echo "##### $(hostname) $(. /etc/os-release; echo $PRETTY_NAME)"
-if command -v munin-node > /dev/null; then
-    dpkg-query -W munin-node libnet-server-perl libnet-cidr-perl 2>&1
-    grep -v '^#' /etc/munin/munin-node.conf | grep .; ls -la /var/log/munin; tail -5 /var/log/munin/munin-node.log
-    grep -i exec /usr/lib/systemd/system/munin-node.service
-    echo "--- by hand"; timeout 8 munin-node --foreground --debug 2>&1 | tail -15; echo "ended with ${PIPESTATUS[0]}"
-    echo "--- only IPv4"; sed -i 's/^host \*/host 0.0.0.0/' /etc/munin/munin-node.conf; systemctl reset-failed munin-node; systemctl restart munin-node; sleep 3; systemctl is-active munin-node
-fi
+systemctl --failed --no-legend --no-pager
 if command -v xrdp > /dev/null; then
-    dpkg-query -W xrdp; journalctl -q --no-pager -o short-monotonic -u xrdp-sesman -u xrdp | tail -25
-    tail -8 /var/log/xrdp-sesman.log /var/log/xrdp.log; ls -la /run/xrdp /etc/xrdp | head -30
-    echo "--- again"; systemctl reset-failed; systemctl restart xrdp-sesman xrdp; sleep 3; systemctl is-active xrdp-sesman xrdp; ss -ltnp | grep 33
+    dpkg-query -W nut-server systemd; grep -rls 'daemon-reload' /usr/libexec/nut* /usr/lib/nut /lib/nut /usr/sbin/nut* /usr/lib/systemd/system/nut* | sort -u
+    systemctl is-enabled nut-driver-enumerator.service nut-driver-enumerator.path; systemctl is-active xrdp nut-server
+    echo "--- a normal start"; systemctl stop xrdp; systemctl start --no-block xrdp; sleep 9; systemctl is-active xrdp
+    echo "--- settings loaded again in the middle"; systemctl stop xrdp; systemctl start --no-block xrdp; sleep 0.7; systemctl daemon-reload; sleep 9; systemctl is-active xrdp
+    echo "--- NUT does it itself"; systemctl unmask nut-driver-enumerator.service; systemctl stop xrdp; systemctl reset-failed; systemctl start --no-block xrdp; sleep 0.7; systemctl start nut-driver-enumerator.service; sleep 9; systemctl is-active xrdp
+    journalctl -q --no-pager -o short-monotonic | grep -i 'reload\|enumerator' | tail -12
 fi
