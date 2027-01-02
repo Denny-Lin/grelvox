@@ -74,9 +74,10 @@ def main():
         others = [other.mark for name, other in see.SYSTEMS.items() if name != code]
         checks.update({code + ": " + what: fine for what, fine in {
             "the days": re.fullmatch(r"(\d{4}-\d\d-\d\d ){2}", "%s %s " % (its.released, its.until)) is not None and its.released < its.until,
-            "the sign of newer packages": only(code, re.escape(its.backport), "~bpo" + end), "the packages of SSH": only(code, its.ssh + see.CHANGED, "1-1~bpo" + end),
+            "the sign of newer packages": only(code, re.escape(its.backport), "~bpo" + end), "the packages of SSH": only(code, its.ssh + see.CHANGED, "1-1~bpo" + end, *(["1-1ubuntu0.%(number)s.1"] if its.family == "Ubuntu" else ["1-1+deb%(number)su1", "1-1~deb%(number)su1"])),
+            "the end of its packages of SSH": its.family == "Ubuntu" or only(code, its.ssh_end + see.CHANGED, "+deb%(number)su1"),
             "the mark of other packages": only(code, "(?i:" + its.mark + ")", "-1~%(code)s", "-1~deb%(number)su1" if its.family == "Debian" else "-1~%(number)s.1"),
-            "its name is known as one": re.search(see.MARK, "-1~" + code) is not None, "the greeting": its.family in its.greeting,
+            "its name is known as one": re.search(see.MARK, "-1~" + code) is not None, "the greeting": its.family in its.greeting, "it stands behind the older ones of its family": [other for other in see.SYSTEMS.values() if other.family == its.family and other.released > its.released] == [other for other in list(see.SYSTEMS.values())[list(see.SYSTEMS).index(code) + 1:] if other.family == its.family],
             "each border goes up": all(older(*border) for border in its.borders.values()),
             "no border of another system": not any(re.search(mark, version) for mark in others for border in its.borders.values() for version in border),
             "the manual names it": re.search(r"\b%s\b.*\b%s\b" % (its.family, re.escape(its.number)), manual) is not None}.items()})

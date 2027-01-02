@@ -410,6 +410,8 @@ bool update_data(const char *url, const char *path)
 	for (int i = 0; i < SYSTEMS; i++) {
 		size_t fixes = 0;
 
+		if (!data.n_sources[i] && !access(path, F_OK))
+			die("%s: it has nothing about %s, so the old data stays", url, systems[i].name);
 		for (size_t k = 0; k < data.n_sources[i]; k++)
 			fixes += data.sources[i][k].n_fixes;
 		if (data.n_sources[i] && fixes < 1000) /* each release has several thousand */

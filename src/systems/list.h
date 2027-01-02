@@ -1,9 +1,14 @@
 /* All systems that are supported. What belongs to one of them alone stands in its own file, and nothing else names it.
  *
  * To add one: copy the file of the system that is nearest to it, change each line, and add the copy here, beside its
- * family and behind the older ones. Leave out a BORDER where the rule tells nothing about this system. Then only the
- * manual is left (docs/grelvox.1), and data/sources.txt for packages with a new name such as php8.5. The compiler reads
+ * family and behind the older ones. Leave out a BORDER where the rule tells nothing about this system. The compiler reads
  * these files (see rules.c) and the scripts too (see lab/systems.py). tests/releases.py looks for mistakes.
+ *
+ * What is left outside of this folder:
+ *   docs/grelvox.1, README.md   name the system
+ *   data/sources.txt            packages with a new name, such as php8.5
+ *   tests/net.py                SHOWN: how its SSH server greets
+ *   lab/hosts.sh, lab/host/     computers with it, and both lists of them in .github/workflows (lab.yml, program.yml)
  *
  * NAME           the family, the number and the code name
  * RELEASED       the day of the release

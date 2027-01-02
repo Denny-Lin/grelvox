@@ -4,7 +4,7 @@
 
 It has to be of today and to hold all releases. Compared with the file before, neither a package nor a whole release
 may lose or change much, because a server that gives half an answer must not make holes look closed. A usual day takes
-away up to three repairs in all four releases together, and changes none. If the file before is older, more is allowed,
+away up to three repairs in all releases together, and changes none. If the file before is older, more is allowed,
 up to seven times as much, so that most of what a distribution really did is taken after some days. A server that stands
 still must not bring back an older state either: then the newest versions of the packages go back, and after three days
 only one package for each release may do that together with its repairs. What is still refused needs "accept" by hand.

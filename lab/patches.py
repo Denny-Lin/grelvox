@@ -509,8 +509,9 @@ def came(system, source, made, debian, before=None):
         if found is None and version in before.get("times", {}) and version in before.get("secure", {}):
             times[version], secure[version] = before["times"][version], before["secure"][version]
             continue
-        # Nobody can get a version some days before it was made: then the year is a typing error.
-        parts = {part: when for part, when in (found or {}).get(version, {}).items() if is_past(when) and when >= (date or 0) - 3 * see.DAY}
+        parts = {part: when for part, when in (found or {}).get(version, {}).items() if is_past(when)}
+        if debian is not None:  # People write these days. Nobody can get a version some days before it was made.
+            parts = {part: when for part, when in parts.items() if when >= (date or 0) - 3 * see.DAY}
         if not parts and date is None:
             continue
         # Some take a package of Debian before its point release, from the part with proposed updates.

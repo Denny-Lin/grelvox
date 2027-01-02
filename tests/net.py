@@ -482,6 +482,27 @@ for left_out in (None, *SHOWN, "all of them"):
     lacking[left_out] = run("--data", os.path.join(FOLDER, "less.json"), "--recheck", os.path.join(FOLDER, "each.json"))
 
 
+def update(new, old=None):
+    """(number at the end, what it says, whether the file is now the new one or still the old one) of --update"""
+    here, there = os.path.join(FOLDER, "here.json"), os.path.join(FOLDER, "there.json")
+    for path, data in ((here, old), (there, new)):
+        if os.path.exists(path):
+            os.remove(path)
+        if data is not None:
+            with open(path, "wb") as file:
+                file.write(data)
+    done = subprocess.run([os.path.abspath(sys.argv[1]), "--update", "--data", here], env={**os.environ, "GRELVOX_DATA_URL": "file://" + there}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=100)
+    now = open(here, "rb").read() if os.path.exists(here) else None
+    return done.returncode, done.stderr.decode(), {new: "new", old: "old"}.get(now) if not os.path.exists(here + ".part") else "a part is left"
+
+
+whole_data = json.load(open(sys.argv[2]))
+WHOLE, LESS = (json.dumps({name: one for name, one in whole_data.items() if name != left_out}).encode() for left_out in (None, "noble"))
+EMPTY = json.dumps({**whole_data, "noble": {name: {**one, "fixed": {}} for name, one in whole_data["noble"].items()}}).encode()
+updated = {"the first": update(WHOLE), "the next": update(WHOLE + b"\n", WHOLE), "without a release": update(LESS, WHOLE), "the first without a release": update(LESS), "without repairs": update(EMPTY, WHOLE),
+           "another page": update(b"<html>", WHOLE), "broken off": update(WHOLE[:-5000], WHOLE), "over a broken one": update(WHOLE, b"{"), "nothing": update(None, WHOLE)}
+
+
 def lacks(system):
     """Without the data of one release nothing changes for the others, and its computers are not called up to date."""
     whole, less = ({h["host"]: h for h in lacking[name]["json"]["hosts"]} for name in (None, system))
@@ -616,6 +637,9 @@ tests = {
     "a long page does not hide the next question": host(done["large"])["finished"] and OPEN[6081]["visits"] > 2 and any(a["question"] == "no host" and len(a["answers"]) > 1 for a in done["large"]["raw"]),
     "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "is none of Ubuntu" not in two["text"],
+    "new patch data takes the place of the old": [updated[name][::2] for name in ("the first", "the next", "the first without a release", "over a broken one")] == [(0, "new")] * 4,
+    "bad patch data does not": all(updated[name][0] in (2, 3) and updated[name][2] == "old" for name in ("without a release", "without repairs", "another page", "broken off", "nothing")) and "nothing about Ubuntu 24.04, so the old data stays" in updated["without a release"][1],
+    "each family has its own link": {f["host"]: f["link"].split("CVE-")[0] for f in lacking[None]["json"]["findings"]} == {"192.0.2.%d" % i: "https://ubuntu.com/security/" if b"Ubuntu" in x else "https://security-tracker.debian.org/tracker/" for i, x in enumerate(SHOWN.values(), 1)},
     "data without one release": all(map(lacks, SHOWN)) and not lacking[None]["errors"], "data without any release": lacking["all of them"]["code"] == 2 and "no data about any system" in lacking["all of them"]["errors"],
     "an older release with a part of a known one": host(torn)["system"] is None and host(torn)["mixed"] and "different systems" in torn["text"],
     "a package made for an older release tells that release": host(moved)["system"] == "Debian 12" and not host(moved)["mixed"] and "there is no data for" in moved["text"] and "Not judged: " in moved["text"],

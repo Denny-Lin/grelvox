@@ -32,7 +32,7 @@ tests/replay: tests/replay.o $(filter-out src/net.o,$(OBJECTS))
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
 
 check: grelvox tests/dump tests/questions tests/replay
-	for script in lab/*.sh lab/host/*.sh; do bash -n $$script || exit 1; done
+	for script in .github/*.sh data/*.sh lab/*.sh lab/host/*.sh tests/*.sh; do bash -n $$script || exit 1; done
 	python3 tests/releases.py tests/dump
 	python3 tests/questions.py tests/questions
 	tests/replay

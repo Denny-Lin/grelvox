@@ -333,6 +333,14 @@ def main():
         first = re.match(rb"\S+ \(.*?\n -- [^\n]*\n", log, re.S)[0]
         return WORLD.tar(re.sub(rb"\(.*?\)", b"(1.0-1+deb12u1.1)", re.sub(rb" \d{4} ", b" 2072 ", first), count=1) + b"\n" + log)
 
+    def came_late(system, debian):
+        """What counts if the changelog has another year than the archive: the machine of Ubuntu is right, and for Debian nobody knows"""
+        given, patches.ubuntu_days = patches.ubuntu_days, lambda *_: {"1-1": {"Security": seconds[1]}}
+        try:
+            return patches.came(system, "app", {"1-1": seconds[1] + 300 * day}, debian)
+        finally:
+            patches.ubuntu_days = given
+
     def still_to_come(data):
         days = [when for system in NAMES for about in data[system].values() for part in ("made", "times", "secure") for when in about.get(part, {}).values()]
         days += [int(when) for system in NAMES for about in data[system].values() for when in about.get("dates", {})]
@@ -380,6 +388,7 @@ def main():
         "a typing error in the year of an update": not still_to_come(make(good, broken={"salsa.debian.org": wrong_year})[0]) and not still_to_come(make(good, broken={"changelogs.ubuntu.com": wrong_log})[0]) and not still_to_come(good),
         "no version is lost with a wrong day": ["1.0-1+deb12u1.1" in about.get(part, ()) for about in [make(broken=dict.fromkeys(["deb.debian.org", "security.debian.org"], without_hole))[0]["bookworm"]["redis"]] for part in ("past", "versions", "made", "times")] == [True, False, False, False],
         "an update that is older than its changelog": make(broken={"salsa.debian.org": year_before})[0]["bookworm"]["squid"]["times"][d[2]] == seconds[2] - day + len("squid") and good["bookworm"]["squid"]["times"][d[2]] == seconds[2] - seconds[2] % day,
+        "a changelog of Ubuntu with a day that is a year too late": came_late("jammy", None) == ({"1-1": seconds[1]}, {"1-1": seconds[1]}) and came_late("bookworm", {"app": {"1-1": {"Security": seconds[1]}}}) == ({"1-1": seconds[1] + 300 * day}, {"1-1": None}),
         "how many severities may be taken back": patches.TAKEN_BACK == 50,
         "without that error": same(broken={"salsa.debian.org": lambda url, page: page}), "an archive that is two days late": make(good, broken={CANONICAL[0]: two_days_late})[0]["about"]["newest"] == WORLD.iso(2, shift=-2)[:10] and not said("an archive", broken={CANONICAL[0]: two_days_late}),
         "the log tells what was used instead": said("an archive of Ubuntu without the last notices because", broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], behind))
