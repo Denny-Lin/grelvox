@@ -268,7 +268,7 @@ def day(data):
 
 GOOD = {"another rating of a known hole": lambda data: data["severity"].update({"CVE-2024-6387": ["critical", 9.1]}), "many kernels of Ubuntu Pro": pro_kernel, "open holes that Ubuntu Pro repairs": paid,
         "a hundred other ratings": rated(lambda i, word, score: [word, 1.1] if i < 100 else [word, score]), "three repairs less": some_lost(3), "ten repairs of the kernel less": lambda data: [data["bookworm"]["linux"]["fixed"].pop(cve) for cve in sorted(data["bookworm"]["linux"]["fixed"])[:10]],
-        "one version withdrawn": before(1, repairs=0), "a kernel that repairs much": kernel, "another kernel in its place": other_kernel, "another site that is a day behind": lambda data: data["about"].update({key: ago(data, key, 1) for key in ("newest", "debian")}),
+        "one version withdrawn": before(1, repairs=0), "five repairs of a package went back": some_back(5, "apache2"), "ten in some packages": some_back(5, "apache2", "bind9"), "a kernel that repairs much": kernel, "another kernel in its place": other_kernel, "another site that is a day behind": lambda data: data["about"].update({key: ago(data, key, 1) for key in ("newest", "debian")}),
         "nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor}
 BROKEN = {
     "the newest repairs of every package gone": each("fixed", newest), "five repairs of every package 0:0": each("fixed", few_zero),
@@ -286,11 +286,11 @@ BROKEN = {
     "nothing new from Debian": lambda data: data["about"].update(debian="2026-06-01"), "Ubuntu of a week ago": lambda data: data["about"].update(newest=ago(data, "newest", 7)),
     "Debian of a week ago": lambda data: data["about"].update(debian=ago(data, "debian", 7)), "the state of some days ago": before(5),
     "a day that will come from Debian": lambda data: data["about"].update(debian=ago(data, "debian", -40)), "a version and its repairs gone": before(1),
-    "two repairs less in some packages": two_each, "four repairs of a package went back": some_back(4, "apache2"), "two repairs in some packages went back": some_back(2, "apache2", "bind9", "openssh", "nginx"),
+    "two repairs less in some packages": two_each, "six repairs of a package went back": some_back(6, "apache2"), "three repairs in some packages went back": some_back(3, "apache2", "bind9", "openssh", "nginx"),
     "the newest versions of three packages gone": before(3, repairs=0), "one version and a day less": lambda data: before(1, repairs=0, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "the same in Debian": lambda data: new_postgres(data, "trixie", "postgresql-17", "17.99-0+deb13u1"),
-    "a version of next year": lambda data: data["bookworm"]["samba"]["times"].update({max(data["bookworm"]["samba"]["times"]): 1893456000}), "a tenth of the severities gone": rated(lambda i, word, score: [None, None] if i % 10 == 0 else [word, score]), "five repairs less": some_lost(5), "one version less in forty packages": one_each("versions", 40, least=3), "seven repairs went back": one_each("fixed", 9, first_of, least=3), "all holes critical": rated(lambda i, word, score: ["critical", score]),
+    "a version of next year": lambda data: data["bookworm"]["samba"]["times"].update({max(data["bookworm"]["samba"]["times"]): 1893456000}), "a tenth of the severities gone": rated(lambda i, word, score: [None, None] if i % 10 == 0 else [word, score]), "five repairs less": some_lost(5), "one version less in forty packages": one_each("versions", 40, least=3), "a repair in many packages went back": one_each("fixed", 28, first_of, least=3), "all holes critical": rated(lambda i, word, score: ["critical", score]),
     "all scores the same": rated(lambda i, word, score: [word, 5.1]), "every hole used in attacks": lambda data: data.update(exploited=sorted({*data["exploited"], *data["severity"]})),
     "no severity": lambda data: data.pop("severity"), "no list of attacks": lambda data: data.pop("exploited"), "a short list of attacks": lambda data: data.update(exploited=["CVE-2023-44487"]),
     "no words of Ubuntu": lambda data: data.update(severity={**{cve: [None, score] for cve, (_, score) in data["severity"].items()}, "CVE-2024-6387": ["high", 8.1]}),
@@ -331,7 +331,8 @@ def main():
     for name, days, change, fine in (("twelve repairs less after five days", 5, some_lost(12), True), ("twelve after two", 2, some_lost(12), False), ("a version withdrawn for four days", 4, before(1, repairs=1), True),
                                      ("two versions withdrawn for a month", 30, before(2, repairs=1), False), ("the state of some days ago after a month", 30, before(5), False), ("three packages went back after four days", 4, before(3, repairs=0), True),
                                      ("four packages went back after a month", 30, before(4, repairs=0), False), ("three packages went back after three days", 3, before(3, repairs=0), False),
-                                     ("four repairs of a package went back after two days", 2, some_back(4, "apache2"), True), ("fifteen after a month", 30, some_back(15, "apache2"), False),
+                                     ("eight repairs of a package went back after four days", 4, some_back(8, "apache2"), True), ("after three days", 3, some_back(8, "apache2"), False),
+                                     ("fifteen repairs went back in three days", 3, some_back(5, "apache2", "bind9", "nginx"), True), ("in two days", 2, some_back(5, "apache2", "bind9", "nginx"), False), ("fifteen after a month", 30, some_back(15, "apache2"), False),
                                      ("an update withdrawn with nine repairs for a week", 7, withdrawn, True), ("for two days", 2, withdrawn, False), ("eight other times in two days", 2, other_times, True), ("in one day", 1, other_times, False),
                                      ("other repairs of a package in two days", 2, other_repairs, True), ("other repairs in one day", 1, other_repairs, False),
                                      ("a program that is new for the data", 1, first_repairs, False), ("the same after two days", 2, first_repairs, True), ("much more after a month", 30, lambda data: first_repairs(data, 800), False),

@@ -26,6 +26,7 @@ NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
 PARTS = (*NEEDED, "pro", "dates", "built")  # the program does not read the others
 KNOWN = {("jammy", "openssh", "CVE-2024-6387"): "1:8.9p1-3ubuntu0.10", ("noble", "openssh", "CVE-2024-6387"): "1:9.6p1-3ubuntu13.3",
          ("bookworm", "openssh", "CVE-2024-6387"): "1:9.2p1-2+deb12u3"}  # repairs that will never change
+BACK = 5  # so many repairs of a package may name an older version: the sites of Debian differ so much
 
 
 def entries(about, part):
@@ -48,7 +49,7 @@ def compare(name, now, before, real, days):
         fault = "%s: %d of %d are different" % (name, odd, len(before))
     elif " linux " not in name and len(now) - len(before) > max(100, len(before) // 2) * days:  # one version of it repairs hundreds
         fault = "%s: %d, and only %d before" % (name, len(now), len(before))
-    elif back > 2 * days:
+    elif back > max(BACK, 2 * days):
         fault = "%s: %d of %d went back to an older version" % (name, back, len(before))
     elif real and " linux " not in name and len(other) > max(20, len(before) // 2) * days:
         fault = "%s: %d of %d have another version" % (name, len(other), len(before))
@@ -124,7 +125,7 @@ def faults(new, old, today):
                 all_back += back
             if all_lost > 30 * days or few_lost > 4 * days:
                 yield "%s %s: %d are gone in all packages together" % (system, part, all_lost)
-            if all_back > 5 * days:
+            if all_back > max(2 * BACK, 5 * days):
                 yield "%s %s: %d went back to an older version in all packages together" % (system, part, all_back)
             if all_other > 100 * days:
                 yield "%s %s: %d are different in all packages together" % (system, part, all_other)
