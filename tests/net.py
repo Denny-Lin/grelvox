@@ -469,8 +469,9 @@ OTHER = [b"10.0p2 Debian-7~bpo12+1", b"9.2p1 Debian-2~bpo11+1", b"9.6p1 Ubuntu-3
 beside = [b"8.4.16-1~deb13u1", b"8.2.7-1~deb12u1", b"8.3.6-0ubuntu0.24.04.1"]
 with open(os.path.join(FOLDER, "strange.json"), "w") as file:
     json.dump([dict(a, ip="192.0.2.%d" % i) for i, (x, y) in enumerate(zip(OTHER, beside), 1) for a in (kept(2222, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/" + y + b"\r\n\r\n", "http /"))], file)
-AGAIN = [(b"9.6p1 Ubuntu-3ubuntu13.5", x) for x in (b"9.6p1 Ubuntu-3ubuntu13.5~jammy1", b"9.6p1 Ubuntu-3ubuntu13.5+22.04.1", b"9.9p1 Ubuntu-1ubuntu0.24.04.1~22.04.1", b"9.6p1 Ubuntu-3ubuntu135")] \
-    + [(b"10.0p2 Debian-7+deb13u1", b"10.0p2 Debian-7+deb13u1~deb12u1"), (b"9.2p1 Debian-2+deb12u3", b"9.2p1 Debian-2+deb12u3~deb11u1")]  # a package built again for another release
+AGAIN = [(x, x + y) for x, more in ((b"9.6p1 Ubuntu-3ubuntu13.5", b"~jammy1 +22.04.1 0~22.04.1ubuntu1 ~ubuntu22.04.1 focal1 ~Focal1 _20.04 ~el8 ~u20.04.1 ~deb11 ~debian11 ~hirsute1 +debian11~1"),
+                                    (b"10.0p2 Debian-7+deb13u1", b"~deb12u1 ~bpo12+1 ~bookworm1"), (b"9.2p1 Debian-2+deb12u3", b"~deb11u1 ~debian11 kali1 ubuntu1")) for y in more.split()] \
+    + [(b"9.6p1 Ubuntu-3ubuntu13.5", b"9.9p1 Ubuntu-1ubuntu0.24.04.1~22.04.1"), (b"9.6p1 Ubuntu-3ubuntu13.5", b"9.6p1 Ubuntu-3ubuntu135"), (b"8.9p1 Ubuntu-3ubuntu0.10", b"8.9p1 Ubuntu-3ubuntu0.20.04.1"), (b"9.2p1 Debian-2+deb12u3", b"9.2p1 Debian-2kali1")]  # a package built again for another release
 with open(os.path.join(FOLDER, "again.json"), "w") as file:
     json.dump([dict(a, ip="192.0.2.%d" % i) for i, (x, y) in enumerate(AGAIN, 1) for a in (kept(22, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), kept(2222, b"SSH-2.0-OpenSSH_" + y + b"\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /"))], file)
 rebuilt = run("--recheck", os.path.join(FOLDER, "again.json"))
