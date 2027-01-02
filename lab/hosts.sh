@@ -279,6 +279,10 @@ while read -r ip name; do
     docker cp -q "$name:/lab/skipped" "../work/skipped-$name" 2> /dev/null || true
     # RabbitMQ needs minutes to start. A list from before that lacks its ports, and nobody would miss what is not found there.
     docker exec "$name" timeout 300 systemctl is-system-running --wait > /dev/null 2>&1 || true
+    # It ends in the same way if it waited in vain, if a service failed, or on old systems, which do not know --wait.
+    case $(docker exec "$name" systemctl is-system-running 2> /dev/null) in running | degraded) ;; *)
+        echo "$name" >> ../work/not-built; echo "NOT BUILT: $name did not finish its start" ;;
+    esac
     # A part of the list is as bad as none: tests/truth.py takes from it what should be found.
     if ! sudo nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$name")" -n ss -Hltnup > "../work/listening-$name" || [ ! -s "../work/listening-$name" ]; then
         rm -f "../work/listening-$name"; echo "$name" >> ../work/not-built; echo "NOT BUILT: the open ports of $name are not known"

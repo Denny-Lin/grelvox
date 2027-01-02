@@ -16,7 +16,8 @@ SOME, ALL = LINE % 22, LINE % 22 + "\n" + LINE % 80
 DOCKER = """#!/bin/bash
 case $* in
     *State.Pid*) echo 1 ;;
-    *is-system-running*) touch "$STATE/started" ;;
+    *"timeout 300 systemctl is-system-running --wait"*) touch "$STATE/started"; exit 1 ;;  # as if a service had failed
+    *is-system-running*) echo %s; exit 1 ;;
     cp*packages*) %s ;;
     cp*) exit 1 ;;
 esac
@@ -29,14 +30,14 @@ SUDO = """#!/bin/bash
 COPY = 'echo "openssh-server openssh 1:9.2p1-2" > "${@: -1}"'
 
 
-def start(ports, copy=COPY):
+def start(ports, copy=COPY, state="degraded"):
     """(the list of open ports or None, the computers that are not good, how hosts.sh ends)"""
     with tempfile.TemporaryDirectory() as folder:
         shutil.copytree(LAB, os.path.join(folder, "lab"))
         programs, work = os.path.join(folder, "programs"), os.path.join(folder, "work")
         os.mkdir(programs)
         made_up = {
-            "docker": DOCKER % copy,
+            "docker": DOCKER % (state, copy),
             "sudo": SUDO % (SOME, ports),
             "sleep": "#!/bin/sh\n",
             "timeout": "#!/bin/sh\nexit 1\n",
@@ -62,7 +63,10 @@ def read(*path):
 
 BAD = (None, NAME, 0)
 CASES = {
-    "all is good": (start('echo "%s"' % ALL), (ALL, None, 0)),
+    "one service failed": (start('echo "%s"' % ALL), (ALL, None, 0)),
+    "all is good": (start('echo "%s"' % ALL, state="running"), (ALL, None, 0)),
+    "it starts for ever": (start('echo "%s"' % ALL, state="starting"), (ALL, NAME, 0)),
+    "nobody knows whether it has started": (start('echo "%s"' % ALL, state="")[1], NAME),
     "the list cannot be read": (start("exit 1"), BAD),
     "the list is empty": (start(":"), BAD),
     "the list breaks off after a line": (start('echo "%s"; exit 1' % SOME), BAD),
