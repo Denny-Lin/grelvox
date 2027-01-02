@@ -14,7 +14,7 @@ SYSTEM(
 	BORDER(DOVECOT_NOOP, "1:2.3.21+dfsg1-2ubuntu6.1", "1:2.3.21+dfsg1-2ubuntu6.3")
 	BORDER(DOVECOT_DEEP, "1:2.3.21+dfsg1-2ubuntu6.4", "1:2.3.21+dfsg1-2ubuntu6.5")
 	BORDER(BIND_CLASS, "1:9.18.39-0ubuntu0.24.04.3", "1:9.18.39-0ubuntu0.24.04.5")
-	BORDER(BIND_ANY, "1:9.18.28-0ubuntu0.24.04.1", "1:9.18.30-0ubuntu0.24.04.2")
+	BORDER(BIND_ANY, "1:9.18.30-0ubuntu0.24.04.1", "1:9.18.30-0ubuntu0.24.04.2")
 	BORDER(BIND_LABELS, "1:9.18.39-0ubuntu0.24.04.5", "1:9.18.39-0ubuntu0.24.04.7")
 	BORDER(BIND_CHAIN, "1:9.18.39-0ubuntu0.24.04.8", "1:9.18.39-0ubuntu0.24.04.9")
 	BORDER(UNBOUND_PADDING_1_19, "1.19.2-1ubuntu3.7", "1.19.2-1ubuntu3.8")
