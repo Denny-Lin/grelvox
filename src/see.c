@@ -1352,7 +1352,7 @@ static int which_release(struct state *s, struct votes *votes)
 
 /* How the packages of a release end, after the part that all of them have, and how newer ones for the same release look.
  * Everything else counts as made for another release: there is no end of ways to write that down. */
-#define CHANGED "(?:\\+b\\d+)?(?:[.+~](?i:fips|esm|local|ppa)\\d?(?:\\.\\d+)*)*\\z"
+#define CHANGED "(?:\\+b\\d+)?(?:[.+~](?i:(?:fips|esm)\\d*|(?:local|ppa)\\d?)(?:\\.\\d+)*)*\\z"
 #define OF_UBUNTU(number) {"\\A(?!.*(?:1[4-9]|2\\d)\\.(?:04|10)(?!\\d))(?:\\.\\d+)*" CHANGED, "\\A[^-]+-\\d+(?:ubuntu\\d+(?:\\.\\d+)?\\." number "|(?:ubuntu[\\d.]+)?~bpo" number ")(?:\\.\\d+)*" CHANGED}
 #define OF_DEBIAN(number) {"\\A(?:\\.\\d+)?(?:\\+deb" number "u\\d+)?" CHANGED, "\\A[^-]+-\\d+(?:\\.\\d+)*(?:[+~]deb" number "u\\d+|(?:\\+deb\\d+u\\d+)?~bpo" number "\\+\\d+)" CHANGED}
 static const char *const own_ssh[SYSTEMS][2] = {OF_UBUNTU("22\\.04"), OF_UBUNTU("24\\.04"), OF_DEBIAN("12"), OF_DEBIAN("13")};
@@ -1421,9 +1421,9 @@ static bool confirm(struct state *s, const struct votes *votes)
 
 /* What in a version names a release. Who builds a package again for another release adds its name at the end, so the last
  * one counts. */
-#define MARK "(?i:(?:deb(?:ian)?|bpo)\\d+|(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\\d)\\.?(?:04|10)(?!\\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~]?(?:el|fc)\\d+(?![a-z]))"
+#define MARK "(?i:(?<![a-z0-9])(?:deb(?:ian)?|bpo)\\d+|(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\\d)\\.?(?:04|10)(?!\\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~](?:el|fc)\\d+(?![a-z]))"
 #define LAST(mark) "(?i:" mark ")(?!.*" MARK ")"
-static const char *const own_marks[SYSTEMS] = {LAST("(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)22\\.?04(?!\\d)|(?<![a-z])jammy"), LAST("(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)24\\.?04(?!\\d)|(?<![a-z])noble"), LAST("(?:deb(?:ian)?|bpo)12(?!\\d)|(?<![a-z])bookworm"), LAST("(?:deb(?:ian)?|bpo)13(?!\\d)|(?<![a-z])trixie")};
+static const char *const own_marks[SYSTEMS] = {LAST("(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)22\\.?04(?!\\d)|(?<![a-z])jammy"), LAST("(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)24\\.?04(?!\\d)|(?<![a-z])noble"), LAST("(?<![a-z0-9])(?:deb(?:ian)?|bpo)12(?!\\d)|(?<![a-z])bookworm"), LAST("(?<![a-z0-9])(?:deb(?:ian)?|bpo)13(?!\\d)|(?<![a-z])trixie")};
 
 /* Whether a package other than OpenSSH was made for another release. One that is not known can also come from the project
  * itself: only a name tells, or "ubuntu" in a version that this release never had. */
@@ -1431,11 +1431,12 @@ static bool is_foreign(struct state *s, const char *source, const char *version)
 {
 	const char *end = strchr(version, '-');
 	const struct source *about = source_of(s->data, s->v.system, source);
+	const char *begin = stem(s->pool, replace(s->pool, "(?i)(?:[.+~](?:fips|esm|local|ppa)\\d*(?:\\.\\d+)*)+$", version, ""));
 
 	if (has(MARK, bytes(end)))
 		return !has(own_marks[s->v.system], bytes(end));
 	for (size_t v = 0; about && v < about->n_versions; v++)
-		if (same_words(stem(s->pool, about->versions[v].name), stem(s->pool, version)))
+		if (same_words(stem(s->pool, about->versions[v].name), begin))
 			return false;
 	return (about || starts_with(source, "php")) && has("ubuntu\\d", bytes(end)); /* a package that never had a repair is not in the data */
 }

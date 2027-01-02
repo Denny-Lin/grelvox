@@ -679,7 +679,7 @@ def stem(version):
 
 # How the packages of a release end, after the part that all of them have, and how newer ones for the same release look.
 # Everything else counts as made for another release: there is no end of ways to write that down.
-CHANGED = r"(?:\+b\d+)?(?:[.+~](?i:fips|esm|local|ppa)\d?(?:\.\d+)*)*\Z"
+CHANGED = r"(?:\+b\d+)?(?:[.+~](?i:(?:fips|esm)\d*|(?:local|ppa)\d?)(?:\.\d+)*)*\Z"
 OWN_SSH = {s: (r"\A(?!.*(?:1[4-9]|2\d)\.(?:04|10)(?!\d))(?:\.\d+)*" + CHANGED, r"\A[^-]+-\d+(?:ubuntu\d+(?:\.\d+)?\.%s|(?:ubuntu[\d.]+)?~bpo%s)(?:\.\d+)*" % (n, n) + CHANGED) for s, n in (("jammy", r"22\.04"), ("noble", r"24\.04"))}
 OWN_SSH.update({s: (r"\A(?:\.\d+)?(?:\+deb%su\d+)?" % n + CHANGED, r"\A[^-]+-\d+(?:\.\d+)*(?:[+~]deb%su\d+|(?:\+deb\d+u\d+)?~bpo%s\+\d+)" % (n, n) + CHANGED) for s, n in (("bookworm", "12"), ("trixie", "13"))})
 
@@ -691,8 +691,8 @@ def is_own_ssh(patches, system, version):
 
 
 # What in a version names a release. Who builds a package again for another release adds its name at the end, so the last one counts.
-MARK = r"(?i:(?:deb(?:ian)?|bpo)\d+|(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\d)\.?(?:04|10)(?!\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~]?(?:el|fc)\d+(?![a-z]))"
-OWN_MARKS = {"jammy": r"(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)22\.?04(?!\d)|(?<![a-z])jammy", "noble": r"(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)24\.?04(?!\d)|(?<![a-z])noble", "bookworm": r"(?:deb(?:ian)?|bpo)12(?!\d)|(?<![a-z])bookworm", "trixie": r"(?:deb(?:ian)?|bpo)13(?!\d)|(?<![a-z])trixie"}
+MARK = r"(?i:(?<![a-z0-9])(?:deb(?:ian)?|bpo)\d+|(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\d)\.?(?:04|10)(?!\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~](?:el|fc)\d+(?![a-z]))"
+OWN_MARKS = {"jammy": r"(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)22\.?04(?!\d)|(?<![a-z])jammy", "noble": r"(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)24\.?04(?!\d)|(?<![a-z])noble", "bookworm": r"(?<![a-z0-9])(?:deb(?:ian)?|bpo)12(?!\d)|(?<![a-z])bookworm", "trixie": r"(?<![a-z0-9])(?:deb(?:ian)?|bpo)13(?!\d)|(?<![a-z])trixie"}
 
 
 def is_foreign(patches, system, source, version):
@@ -702,7 +702,7 @@ def is_foreign(patches, system, source, version):
     if re.search(MARK, end):
         return not re.search("(?i:" + OWN_MARKS[system] + ")(?!.*" + MARK + ")", end)
     about = patches.get(system, {}).get(source, {})  # a package that never had a repair is not in the data
-    return bool(re.search(r"ubuntu\d", end)) and stem(version) not in {stem(v) for v in about.get("versions", [])} and bool(about or source.startswith("php"))
+    return bool(re.search(r"ubuntu\d", end)) and stem(re.sub(r"(?i)(?:[.+~](?:fips|esm|local|ppa)\d*(?:\.\d+)*)+$", "", version)) not in {stem(v) for v in about.get("versions", [])} and bool(about or source.startswith("php"))
 
 
 def dated(patches, text):

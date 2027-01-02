@@ -431,8 +431,9 @@ NAMES = [(8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.57 (Debian)\r\n\r\n", "h
          (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.2.7-1+deb12u1~bpo22.04.1\r\n\r\n", "http /")]
 FOREIGN = len(NAMES) - 4
 # Ubuntu 22.04 with PHP of somebody: first made for another release, then for this one or nobody knows
-PHP = [b"7.4.3-4ubuntu2.18", b"8.1.2-1ubuntu2.14~focal1", b"8.2.7-1+0~20230710.52+debian11~1.gbp", b"8.1.2-1ubuntu2.14~24.04.1", b"8.2.7-1~deb12", b"8.2.7-1~Bullseye",
-       b"8.1.2-1ubuntu2.99", b"8.2.10-2+ubuntu22.04.1+deb.sury.org+1", b"8.1.2-1ubuntu2.14~jammy1", b"8.2.7-1", b"8.2.7-1+local1", b"8.2.7-1~ubu2204"]
+PHP = [b"7.4.3-4ubuntu2.18", b"8.1.2-1ubuntu2.14~focal1", b"8.2.7-1+0~20230710.52+debian11~1.gbp", b"8.1.2-1ubuntu2.14~24.04.1", b"8.2.7-1~deb12", b"8.2.7-1~Bullseye", b"8.1.2-1ubuntu0.22.04.1~focal1",
+       b"8.1.2-1ubuntu2.99", b"8.2.10-2+ubuntu22.04.1+deb.sury.org+1", b"8.1.2-1ubuntu2.14~jammy1", b"8.2.7-1", b"8.2.7-1+local1", b"8.2.7-1~ubu2204", b"8.1.2-1ubuntu0.20.04.1~22.04.1",
+       b"8.2.20-1+0~20240606.49+ubuntu22.04.1~1.gbpa1fc12", b"8.2.20-1+0~20240606.49+ubuntu22.04.1~1.gbp1deb12", b"8.1.2-1ubuntu2.99+esm1", b"8.1.2-1ubuntu2.14+local1"]
 with open(os.path.join(FOLDER, "php.json"), "w") as file:
     json.dump([dict(a, ip="192.0.2.%d" % i) for i, x in enumerate(PHP, 1) for a in (kept(22, ssh + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\nX-Powered-By: PHP/" + x + b"\r\n\r\n", "http /"))], file)
 made_for = run("--recheck", os.path.join(FOLDER, "php.json"))
@@ -575,7 +576,7 @@ tests = {
     "an SSH server made for another release": [h["mixed"] for h in strange["json"]["hosts"]] == [True] * 3,
     "an SSH server built again for another release": all(h["system"] and h["mixed"] for h in rebuilt["json"]["hosts"]) and len(rebuilt["json"]["hosts"]) == len(AGAIN)
                                                     and not any(f["certainty"] in ("likely", "inferred") and f["source_package"] == "squid" for f in rebuilt["json"]["findings"]),
-    "a program made for another release": [h["mixed"] for h in sorted(made_for["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3]))] == [True] * 6 + [False] * 6,
+    "a program made for another release": [h["mixed"] for h in sorted(made_for["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3]))] == [True] * 7 + [False] * 11,
     "how many open ports are not known": "7019 and more" not in listed[20] and "7019\n" in listed[20] and "7019 and more (-v)\n" in listed[21] and "7020" not in listed[21],
     "a computer where all is probably fixed": fixed["json"]["findings"] and all(f["probably_fixed"] for f in fixed["json"]["findings"]) and "No missing update found" in fixed["text"] and "probably fixed, if" in fixed["text"],
     "services that could not be judged are counted": "1 service could not be judged (-v lists them)" in counted["text"],

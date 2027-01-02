@@ -4,7 +4,7 @@
 
 LEVEL is the folder below each WORK with the results. Ends with 1 if an update counts as certainly or likely missing
 that is not missing, if more than one of a hundred inferred ones is wrong, if it finds less than half of what is missing,
-or if a computer is silent or not finished.
+or if a computer is silent, not finished or called mixed.
 """
 import base64
 import collections
