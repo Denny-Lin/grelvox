@@ -42,7 +42,7 @@ printf 'ETCD_LISTEN_CLIENT_URLS="http://0.0.0.0:2379"\nETCD_ADVERTISE_CLIENT_URL
 edit /etc/kamailio/kamailio.cfg 's/^#\?listen=.*//'
 [ -f /etc/kamailio/kamailio.cfg ] && sed -i '0,/^####### Global/s//listen=udp:0.0.0.0:5070\nlisten=tcp:0.0.0.0:5070\n&/' /etc/kamailio/kamailio.cfg
 edit /etc/default/kamailio 's/^#\?RUN_KAMAILIO=.*/RUN_KAMAILIO=yes/'
-# Newer packages name the service of inetd in a way that systemd cannot follow.
+# The service that newer packages bring for inetd cannot be enabled while the computer is made. So all have one of ours.
 ln -sf /dev/null /etc/systemd/system/inetd.service; ln -sf /dev/null /etc/systemd/system/openbsd-inetd.service
 unit inetd "/usr/sbin/inetd -i"
 printf '#:LABEL: internal\ntelnet stream tcp nowait root /usr/sbin/telnetd telnetd\n' >> /etc/inetd.conf

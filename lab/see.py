@@ -133,7 +133,7 @@ HINTS = [
     ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"),
     ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
     # the owner can switch the question off since 1.5, and the packages of Ubuntu do
-    ({3310}, rb"^COMMAND UNAVAILABLE", "clamav", "1.5", None),
+    ({3310}, rb"^\nCOMMAND UNAVAILABLE\0", "clamav", "1.5", None),
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"),
     # this one takes TLS and then ends the conversation in the way of 0.10
     (

@@ -129,7 +129,9 @@ def read_names(work):
     """{address: name} of the computers"""
     with open(os.path.join(work, "hosts")) as file:
         lines = [line.split() for line in file]
-    for what, names in zip(("an address", "a name"), zip(*lines)):  # one of them would be lost, and nobody would hear of it
+    for what, names in zip(
+        ("an address", "a name"), zip(*lines)
+    ):  # one of them would be lost, and nobody would hear of it
         if len(set(names)) < len(names):
             sys.exit("WRONG: %s stands two times in %s/hosts" % (what, work))
     return dict(lines)

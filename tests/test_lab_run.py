@@ -73,7 +73,8 @@ def main():
         "another job failed": ({**GOOD, "limits (u22-now)": "failure"}, FILES, []),
         "a group that is not here any more": ({**GOOD, "scan (old)": "failure"}, FILES, []),
         **{
-            "an address or a name two times, %d" % n: (
+            "an address or a name two times, %d"
+            % n: (
                 GOOD,
                 {**FILES, "web": {**FILES["web"], "hosts": text}},
                 ["web: its answers cannot be read: broken"],

@@ -109,7 +109,7 @@ const struct hint hints[] = {
 	{ { 873 }, "@RSYNCD: 31\\.0 \\w", "rsync", "3.2.7", "3.4" },
 	{ { 873 }, "@RSYNCD: 31\\.0\\s", "rsync", NULL, "3.2.7" },
 	/* The owner can switch the question off since 1.5, and the packages of Ubuntu do. */
-	{ { 3310 }, "^COMMAND UNAVAILABLE", "clamav", "1.5", NULL },
+	{ { 3310 }, "^\\nCOMMAND UNAVAILABLE\\0", "clamav", "1.5", NULL },
 	{ { 3389 },
 	  "\\x03\\0\\0\\x13\\x0e\\xd0\\0\\0\\x124\\0\\x02\\x01\\x08\\0\\0\\0\\0\\0",
 	  "xrdp",

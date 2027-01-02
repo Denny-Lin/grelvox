@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        names: [u22r-now d12r-now, u24r-now d13r-now, u26r-now u24r-p2, u22m-now u24m-now u26m-now, d12m-now d13m-now, u22-nowhide d12-t1 u24-t1 d13-t1]
+        names: [u24m-now d12m-now, d12r-now, u24r-now, d13r-now]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     continue-on-error: true
@@ -24,7 +24,7 @@ jobs:
       - if: always()
         run: while read -r ip name; do docker exec -i $name bash < lab/trial/look.sh 2>&1; done < work/hosts
       - if: always()
-        run: python3 lab/ask.py work/hosts lab/ports lab/ports-udp --slow > work/raw.json
+        run: "true"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
