@@ -173,10 +173,12 @@ def summary(count):
         return "nothing is missing"
     sure, all_of_them = count["certain"] + count["likely"], count["missing"]
     return "%d computers miss %d repairs. " % (count["computers"], all_of_them) + (
-        "sure %.1f %%, with inferred %.1f %%. Wrong: %d of %d certain or likely ones, %d of %d inferred ones"
+        "sure %.1f %%, with inferred %.1f %%, and %.1f %% are only maybe missing. "
+        "Wrong: %d of %d certain or likely ones, %d of %d inferred ones"
     ) % (
         100 * sure / all_of_them,
         100 * (sure + count["inferred"]) / all_of_them,
+        100 * count["maybe"] / all_of_them,
         count["wrong certain"] + count["wrong likely"],
         count["said certain"] + count["said likely"],
         count["wrong inferred"],

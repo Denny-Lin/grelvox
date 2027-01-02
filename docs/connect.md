@@ -13,6 +13,8 @@ program. Please tell us in an issue if something is wrong here.
 - **How sure it is.** Act without a person only on `certain` and `likely`. Show `inferred` to a person, or ask the computer
   itself (`dpkg -l`). `maybe` only means: look there.
 - **Probably repaired.** Leave out findings with `"probably_fixed": true`.
+- **What was left out.** Keep `result.json` beside what the converter writes, and say how many findings it left out and why. Else
+  it looks as if they were repaired.
 - **No value.** `port`, `protocol`, `version`, `severity`, `cvss` and `exploited` can be `null`. Leave the field out then. Do
   not write 0 or "false".
 - **No finding does not mean safe.** Look at `complete`, and for each entry of `hosts` at `answered`, `finished`, `system`
