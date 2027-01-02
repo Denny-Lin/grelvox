@@ -55,7 +55,9 @@ jobs:
           set -o pipefail
           python3 -I lab/test_patches.py
           old=; [ ! -f old.json.gz ] || old=old.json.gz
-          sed 's/.*/- & -/' data/sources.txt | python3 -I -u lab/patches.py patches.json $old | grep -v 'versions in the changelog'
+          sed 's/.*/- & -/' data/sources.txt | python3 -I -u lab/patches.py patches.json $old | grep -v 'versions in the changelog' | tee made.txt
+          # A site that is silent for weeks must be seen before the next one fails as well.
+          grep '^INSTEAD' made.txt | while read -r line; do echo "::warning title=Another site was used::$line"; echo "- $line" >> "$GITHUB_STEP_SUMMARY"; done || true
           gzip -9n patches.json && ls -l patches.json.gz
       - name: Compare it with the day before
         timeout-minutes: 5
@@ -93,7 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         sites:
-          - security-metadata.canonical.com usn.ubuntu.com security-tracker.debian.org salsa.debian.org
+          - security-metadata.canonical.com usn.ubuntu.com security-tracker.debian.org salsa.debian.org www.cisa.gov
           - security-metadata.canonical.com usn.ubuntu.com codeload.github.com security-tracker.debian.org www.debian.org
           - api.launchpad.net changelogs.ubuntu.com deb.debian.org security.debian.org raw.githubusercontent.com
           - api.launchpad.net salsa.debian.org osv-vulnerabilities.storage.googleapis.com ftp.debian.org cdn.jsdelivr.net

@@ -473,9 +473,13 @@ with open(os.path.join(FOLDER, "fixed.json"), "w") as file:
     json.dump([kept(22, ssh.split(b"Ubuntu")[0] + b"Ubuntu-3ubuntu0.13\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nServer: lighttpd/1.4.63\r\n\r\n", "http /")], file)
 fixed = run("--data", os.path.join(FOLDER, "small.json"), "--recheck", os.path.join(FOLDER, "fixed.json"))
 RATED = {"CVE-1": ["low", 9.8], "CVE-2": [None, 9.0], "CVE-3": ["high", None], "CVE-4": [None, 0], "CVE-5": [None, None], "CVE-6": ["medium", 3.9], "CVE-7": ["odd", 11], "CVE-8": 5, "CVE-9": ["critical"], "CVE-10": [7.5, "high"]}
+EDGES = {"CVE-12": [None, 7.0], "CVE-13": [None, 6.9], "CVE-14": [None, 4.0], "CVE-15": [None, 3.9]}
+FILL = {"CVE-1999-%d" % (i * 7919 % 1000): ["low", 1.0] for i in range(1000)}  # not in order
+RATINGS = {"severity": {**FILL, **EDGES, **RATED}, "exploited": [*FILL, "CVE-6", 3, "CVE-5"]}
 rated = {}
 for system, answer, repair in (("jammy", b"8.9p1 Ubuntu-3ubuntu0.1", "1:8.9p1-3ubuntu0.10"), ("bookworm", b"9.2p1 Debian-2+deb12u1", "1:9.2p1-2+deb12u3")):
-    for name, cves, more in (("all", [*RATED, "CVE-11"], {"severity": RATED, "exploited": ["CVE-5", "CVE-6", 3]}), ("one", ["CVE-3"], {"severity": RATED, "exploited": ["CVE-3"]}), ("mild", ["CVE-4", "CVE-6"], {"severity": RATED, "exploited": []}),
+    for name, cves, more in (("all", [*RATED, "CVE-11"], RATINGS), ("one", ["CVE-3"], {**RATINGS, "exploited": ["CVE-3"]}), ("mild", ["CVE-4", "CVE-6"], {**RATINGS, "exploited": []}),
+                             ("edges", [*EDGES], RATINGS), ("unrated", ["CVE-7", "CVE-8"], RATINGS), ("one unrated", ["CVE-7"], RATINGS),
                              ("none", ["CVE-1", "CVE-2"], {}), ("odd", ["CVE-1", "CVE-2"], {"severity": ["x"], "exploited": {"CVE-1": 1}})):
         data = {key: value for key, value in json.load(open(sys.argv[2])).items() if key not in ("severity", "exploited")}
         data[system]["openssh"] = dict(data[system]["openssh"], fixed=dict.fromkeys(cves, repair), pro={})
@@ -559,9 +563,10 @@ tests = {
     "how bad a hole is": words("jammy", "all")[0] == {**dict.fromkeys(["7", "8", "9", "10", "11"], (None, None, None, False)), "1": ("low", "Ubuntu", 9.8, False), "2": ("critical", "CVSS", 9, False), "3": ("high", "Ubuntu", None, False),
                                                       "4": ("negligible", "CVSS", 0, False), "5": (None, None, None, True), "6": ("medium", "Ubuntu", 3.9, True)},
     "how bad a hole is on Debian": {n: words("bookworm", "all")[0][n] for n in "136"} == {"1": ("critical", "CVSS", 9.8, False), "3": ("high", "Ubuntu", None, False), "6": ("low", "CVSS", 3.9, True)},
-    "data without severity": all(set(words(system, name)[0].values()) == {(None, None, None, None)} and "2 CVEs, update to" in words(system, name)[1][0] for system in ("jammy", "bookworm") for name in ("none", "odd")),
-    "what to repair first": [words(*which)[1][0].split("ubuntu0.1  ")[-1].split("deb12u1  ")[-1].split(", update to")[0] for which in (("jammy", "all"), ("bookworm", "all"), ("jammy", "one"), ("jammy", "mild"), ("bookworm", "mild"))]
-        == ["11 CVEs (1 critical, 1 high, 2 USED IN ATTACKS)", "11 CVEs (2 critical, 1 high, 2 USED IN ATTACKS)", "1 CVE (high, USED IN ATTACKS)", "2 CVEs (at most medium)", "2 CVEs (at most low)"],
+    "data without severity": all(set(words(system, name)[0].values()) == {(None, None, None, None)} and "2 CVEs, update to" in words(system, name)[1][0] and "rated" not in rated[system, name]["text"] and "fixed in" in words(system, name)[1][1] for system in ("jammy", "bookworm") for name in ("none", "odd")),
+    "what to repair first": [words(*which)[1][0].split("ubuntu0.1  ")[-1].split("deb12u1  ")[-1].split(", update to")[0] for which in (("jammy", "all"), ("bookworm", "all"), ("jammy", "one"), ("jammy", "mild"), ("bookworm", "mild"), ("bookworm", "edges"), ("jammy", "unrated"), ("jammy", "one unrated"))]
+        == ["11 CVEs (1 critical, 1 high, 6 not rated, 2 USED IN ATTACKS)", "11 CVEs (2 critical, 1 high, 6 not rated, 2 USED IN ATTACKS)", "1 CVE (high, USED IN ATTACKS)", "2 CVEs (at most medium)", "2 CVEs (at most low)", "4 CVEs (1 high)", "2 CVEs (not rated)", "1 CVE (not rated)"],
+    "where the words begin": {n: one[0] for n, one in words("bookworm", "edges")[0].items()} == {"12": "high", "13": "medium", "14": "medium", "15": "low"}, "an empty list of attacks": {one[3] for one in words("jammy", "mild")[0].values()} == {False},
     "the worst first": [line.split()[0][4:] for line in words("jammy", "all")[1][1:]] == ["6", "5", "2", "3", "1", "4", "11", "10", "9", "8", "7"] and [line.endswith("  USED IN ATTACKS") for line in words("jammy", "all")[1][1:]] == [True] * 2 + [False] * 9,
     "ends with 0": good["code"] == 0 and done["none"]["code"] == 0 and host(good)["finished"],
     "the exit code for findings": done["coded"]["code"] == 7,

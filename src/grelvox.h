@@ -91,12 +91,12 @@ extern const char *const system_code[SYSTEMS], *const system_name[SYSTEMS], *con
 struct fix {
 	const char *cve, *version;
 	const char *pro; /* the version that only Ubuntu Pro gets, or NULL */
-	int severity; /* 0 is the worst, see severity_word, or UNRATED */
+	int severity; /* 0 is the worst, see severity_word, or UNRATED, or NO_RATINGS */
 	double cvss; /* base score of CVSS 3, or -1 */
 	bool by_ubuntu, exploited; /* the severity is the word of Ubuntu; somebody uses it in attacks */
 };
 
-enum { SEVERITIES = 5, UNRATED = SEVERITIES };
+enum { SEVERITIES = 5, UNRATED = SEVERITIES, NO_RATINGS }; /* the last one: older data does not say it for any CVE */
 extern const char *const severity_word[SEVERITIES];
 
 struct day {

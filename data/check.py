@@ -4,14 +4,16 @@
 
 It has to be of today and to hold all four releases. Compared with the file before, neither a package nor a whole release
 may lose or change much, because a server that gives half an answer must not make holes look closed. A usual day takes
-away up to three repairs in all four releases together, and changes none. A server that stands still must not bring back
-an older state either: then the newest versions of the packages go back.
+away up to three repairs in all four releases together, and changes none; if the file before is older, more days are
+allowed more. A server that stands still must not bring back an older state either: then the newest versions of the
+packages go back. What is refused for three days comes from the distribution itself, and is taken.
 """
 import datetime
 import functools
 import gzip
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
@@ -43,10 +45,12 @@ def compare(name, now, before, real=()):
         fault = "%s: %d of %d are gone" % (name, lost, len(before))
     elif odd > max(5, len(before) // 10):
         fault = "%s: %d of %d are different" % (name, odd, len(before))
-    elif len(now) - len(before) > max(100, len(before) // 2):
+    elif " linux " not in name and len(now) - len(before) > max(100, len(before) // 2):  # one version of it repairs hundreds
         fault = "%s: %d, and only %d before" % (name, len(now), len(before))
     elif back > 2:
         fault = "%s: %d of %d went back to an older version" % (name, back, len(before))
+    elif real and " linux " not in name and len(other) > max(20, len(before) // 2):
+        fault = "%s: %d of %d have another version" % (name, len(other), len(before))
     return fault, lost, len(other), back
 
 
@@ -61,6 +65,9 @@ def faults(new, old, today):
     date = new.get("about", {}).get("date", "")
     if not (today - datetime.timedelta(days=1)).isoformat() <= date <= today.isoformat():
         yield "it is of %r, not of today" % date
+    days = 1  # between the two files
+    if old.get("about", {}).get("date", "") < date <= today.isoformat() and old.get("about"):
+        days = (datetime.date.fromisoformat(date) - datetime.date.fromisoformat(old["about"]["date"])).days
     earlier = {}
     for name, key in (("Ubuntu", "newest"), ("Debian", "debian")):
         last, before = new.get("about", {}).get(key, ""), old.get("about", {}).get(key, "")
@@ -75,7 +82,7 @@ def faults(new, old, today):
     for system, least in LEAST.items():
         now, before = new.get(system, {}), old.get(system, {})
         behind = [source for source in before.keys() & now.keys() if older(newest(now[source].get("past") or ()), newest(before[source].get("past") or ()))]
-        if len(behind) > (0 if earlier["Ubuntu" if system in ("jammy", "noble") else "Debian"] else 2):
+        if len(behind) > (0 if earlier["Ubuntu" if system in ("jammy", "noble") else "Debian"] else 2 * days):
             yield "%s: the newest version of %s is gone" % (system, ", ".join(sorted(behind)[:5]))
         zero = [cve for about in now.values() for cve, version in about["fixed"].items() if version.split(":", 1)[-1] in ("", "0")]
         if zero:
@@ -88,7 +95,7 @@ def faults(new, old, today):
         for source in before.keys() & now.keys():
             gone = set(before[source].get("past", ())) - set(now[source].get("past", ()))
             lost = sorted(cve for cve, version in before[source]["fixed"].items() if cve not in now[source]["fixed"] and version in gone)
-            if lost:
+            if lost and days <= 3:
                 yield "%s %s: the repair of %s is gone, and its version %s as well" % (system, source, lost[0], before[source]["fixed"][lost[0]])
         repairs = sum(len(about["fixed"]) for about in now.values())
         if repairs < least:
@@ -108,15 +115,16 @@ def faults(new, old, today):
                 few_lost += lost if part == "fixed" and source != "linux" else 0
                 all_other += other if source != "linux" else 0  # one version of it repairs hundreds
                 all_back += back
-            if all_lost > 30 or few_lost > 4:
+            if all_lost > 30 * days or few_lost > 4 * days:
                 yield "%s %s: %d are gone in all packages together" % (system, part, all_lost)
-            if all_back > 5:
+            if all_back > 5 * days:
                 yield "%s %s: %d went back to an older version in all packages together" % (system, part, all_back)
-            if all_other > 100:
+            if all_other > 100 * days:
                 yield "%s %s: %d are different in all packages together" % (system, part, all_other)
     severity, attacks = new.get("severity", {}), set(new.get("exploited", []))
-    if severity.get("CVE-2024-6387") != ["high", 8.1] or "CVE-2023-44487" not in attacks:
-        yield "the severity of CVE-2024-6387 is %r, and CVE-2023-44487 is %sin the list of attacks" % (severity.get("CVE-2024-6387"), "" if "CVE-2023-44487" in attacks else "not ")
+    word, score = severity.get("CVE-2024-6387", (None, None))
+    if word not in ("critical", "high") or not 7 <= (score or 0) <= 10 or "CVE-2023-44487" not in attacks:
+        yield "the severity of CVE-2024-6387 is %r, and CVE-2023-44487 is %sin the list of attacks" % ([word, score], "" if "CVE-2023-44487" in attacks else "not ")
     for system, least in RATED.items():
         cves = {cve for about in new.get(system, {}).values() for cve in about["fixed"]}
         for i, name in enumerate(("word", "score")):
@@ -126,11 +134,23 @@ def faults(new, old, today):
     gone = sum(any(was is not None and now is None for was, now in zip(before[cve], severity.get(cve, (None, None)))) for cve in before)
     if gone > 50 + len(before) // 50:
         yield "%d of %d severities are gone" % (gone, len(before))
+    other = sum(any(None not in pair and pair[0] != pair[1] for pair in zip(before[cve], severity.get(cve, (None, None)))) for cve in before)
+    if other > (50 + len(before) // 20) * days:
+        yield "%d of %d severities are different" % (other, len(before))
+    if old.get("exploited") and len(attacks - set(old["exploited"])) > 20 * days:
+        yield "%d are new in the list of attacks" % len(attacks - set(old["exploited"]))
     if len(set(old.get("exploited", [])) - attacks) > 3:
         yield "%d are gone from the list of attacks" % len(set(old["exploited"]) - attacks)
     lines, before = new.get("postgres lines", {}), old.get("postgres lines", {})
     if not lines:
         yield "no lines of PostgreSQL"
+    for system in LEAST:  # without the line of a new version the program takes it for an older one
+        for source, about in new.get(system, {}).items():
+            major = source[11:] if source.startswith("postgresql-") else ""
+            named = {str(version) for versions in lines.get(major, {}).values() for version in versions}
+            lacks = sorted({found[0] for found in (re.match(r"\d+\.\d+", version) for version in about.get("past") or ()) if found and major.isdigit()} - named)
+            if lacks:
+                yield "PostgreSQL %s: no line for version %s, which %s has" % (major, lacks[-1], system)
     for major, was in before.items():
         if any(version not in lines.get(major, {}).get(line, ()) for line, versions in was.items() for version in versions):
             yield "PostgreSQL %s: a version is gone from its line" % major

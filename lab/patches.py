@@ -197,15 +197,24 @@ def many(found, kind="list"):
     return found
 
 
-def fresh(day_, days=None):
-    """A list that stands still is as bad as none. "day_" is "2027-01-02..." or a number."""
-    if not isinstance(day_, str):
-        day_ = datetime.datetime.fromtimestamp(day_, datetime.timezone.utc).isoformat()
-    if day_[:10] < (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days or STALE)).isoformat()[:10]:
-        raise ValueError("nothing new since %s" % day_)
-    if day_[:10] > (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()[:10]:
-        raise ValueError("a day that will come: %s" % day_)  # it would hide that the list stands still
-    return day_[:10]
+def ago(days):
+    """The day that was so many days ago, as 2027-01-02"""
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).isoformat()[:10]
+
+
+def newest(days):
+    """The last of these days (numbers, or "2027-01-02...") without the ones that are still to come. One wrong day among
+    thousands must neither hide that a list stands still nor stop it."""
+    days = (day_ if isinstance(day_, str) else datetime.datetime.fromtimestamp(day_, datetime.timezone.utc).isoformat() for day_ in days)
+    return max((day_[:10] for day_ in days if day_[:10] <= ago(-1)), default="")
+
+
+def fresh(*days, limit=None):
+    """The last of these days. A list that stands still is as bad as none."""
+    last = newest(days)
+    if last < ago(limit or STALE):
+        raise ValueError("nothing new since %s" % (last or "a day that will come"))
+    return last
 
 
 def entries(data, *names):
@@ -249,8 +258,9 @@ def severity(entry):
     """[the word of Ubuntu or None, the score of CVSS 3 or None]. That of NVD comes first, as everybody knows it. Google's
     collection has some without a type. One that is odd counts as none: for that no repair may be missing."""
     word = number = None
-    for one in sorted(entry.get("severity") or [], key=lambda one: one.get("source") != "NVD"):
-        with contextlib.suppress(KeyError, ValueError, AttributeError):
+    given = entry.get("severity")
+    for one in sorted((one for one in given if isinstance(one, dict)) if isinstance(given, list) else [], key=lambda one: one.get("source") != "NVD"):
+        with contextlib.suppress(KeyError, ValueError, AttributeError, TypeError):
             if one["type"] == "Ubuntu" and one["score"] in WORDS:
                 word = word or one["score"]
             elif one["type"] == "CVSS_V3" and number is None:
@@ -258,10 +268,11 @@ def severity(entry):
     return [word, number]
 
 
-def ubuntu(data, wanted):
+def ubuntu(data, wanted, until=""):
     """What Ubuntu says about these packages: cves [(CVE, system, source, its versions, the repair or None, whether only Ubuntu
-    Pro has it)], notices like in the list of notices, the day of the newest entry, and how bad each CVE is"""
-    out, newest, last, seen = types.SimpleNamespace(cves=[], notices={}, severity={}), "", "", 0
+    Pro has it)], notices like in the list of notices, the day of the newest entry, and how bad each CVE is. "until": the
+    last day in the list of notices. If the last notice here is much older, the archive stands still."""
+    out, changed, noticed, seen = types.SimpleNamespace(cves=[], notices={}, severity={}), set(), set(), 0
     for entry in entries(data, "UBUNTU-CVE-", "USN-"):
         seen += 1
         notice = {"timestamp": 0, "cves": set(), "releases": {}}
@@ -277,30 +288,31 @@ def ubuntu(data, wanted):
                     mine[source] = {"version": fixed[-1]}
                 notice["cves"].update(c["id"] for c in one.get("database_specific", {}).get("cves_map", {}).get("cves", []))
         if entry["id"].startswith("UBUNTU-CVE-"):
-            newest = max(newest, entry.get("modified", ""))
+            changed.add(entry.get("modified", "")[:10])
             out.severity[entry["id"][7:]] = severity(entry)
             continue
-        last = max(last, entry["published"])
+        noticed.add(entry["published"][:10])
         if notice["releases"]:
             notice["timestamp"] = datetime.datetime.fromisoformat(entry["published"].replace("Z", "+00:00")).timestamp()
             out.notices[entry["id"][4:]] = notice
     many(range(seen), "entries")
     # Google changes "modified" also when it only reads the same entry again.
-    out.newest = min(fresh(newest), fresh(last))
+    out.newest = min(fresh(*changed), fresh(*noticed))
+    if until and newest(noticed) < (datetime.date.fromisoformat(until) - datetime.timedelta(days=3)).isoformat():
+        raise ValueError("it has no notice since %s, and there is one of %s" % (newest(noticed), until))
     return out
 
 
 def attacks(data):
-    """Which CVEs somebody uses in attacks, from the list of the American agency CISA"""
+    """The day of the list of the American agency CISA, and which CVEs somebody uses in attacks"""
     found = json.loads(data)
-    fresh(found["dateReleased"])
-    return [one["cveID"] for one in many(found["vulnerabilities"])]
+    return fresh(found["dateReleased"]), {one["cveID"] for one in many(found["vulnerabilities"])}
 
 
 def usn(data):
     """The list of notices, if it is not an old one"""
     found = many(json.loads(bz2.decompress(data)))
-    fresh(max(notice["timestamp"] for notice in found.values()))
+    fresh(*(notice["timestamp"] for notice in found.values()))
     return found
 
 
@@ -315,7 +327,7 @@ def oval(data, system, out):
         words = bz2.decompress(data).decode("utf-8", "replace")
     except (OSError, EOFError, ValueError) as error:
         raise ValueError("broken off, or another page: %s" % error)
-    fresh(re.search(r"<oval:timestamp>([^<]+)", whole(words, "</oval_definitions>"))[1], 3)  # when the file was made
+    fresh(re.search(r"<oval:timestamp>([^<]+)", whole(words, "</oval_definitions>"))[1], limit=3)  # when the file was made
     for block in many(words.split("<definition ")[1:], "definitions"):
         cve = re.search(r'ref_id="(CVE-[\d-]+)"', block)
         for source, version in re.findall(r'comment="(\S+) DPKG is earlier than ([^"]+)"', block) if cve else ():
@@ -325,15 +337,15 @@ def oval(data, system, out):
 
 def google(data):
     """The same from Google's collection"""
-    out, newest = collections.defaultdict(dict), ""
+    out, days = collections.defaultdict(dict), set()
     for entry in entries(data, "DEBIAN-CVE-"):
-        newest = max(newest, entry["published"])
+        days.add(entry["published"][:10])
         for one in entry.get("affected", []):
             system = {"Debian:12": "bookworm", "Debian:13": "trixie"}.get(one["package"]["ecosystem"])
             if system:
                 found = tracker(system, (fixes(one) or [None])[-1])
                 out[one["package"]["name"]].setdefault(entry["id"][7:], {"releases": {}})["releases"].update(found["releases"])
-    fresh(newest)
+    fresh(*days)
     return many(out)
 
 
@@ -348,7 +360,7 @@ def google_advisories(data, kind):
 
 def tracked(data):
     """The list of the tracker, if it was made in these days. Nothing in it says how old it is, only the site does."""
-    fresh(data.made, 3)
+    fresh(data.made, limit=3)
     return many(json.loads(data))
 
 
@@ -423,14 +435,14 @@ def day(words):
 
 def advisories(words, oldest=""):
     """The same list of security updates, if it has the oldest one and a new one"""
-    fresh(max(map(day, re.findall(r"^\[(\d\d \w{3} \d{4})\]", whole(words, oldest), re.M))))
+    fresh(*map(day, re.findall(r"^\[(\d\d \w{3} \d{4})\]", whole(words, oldest), re.M)))
     return words
 
 
 def debian_days(system):
     """{source: {version: {"Security" or "Point": when it came}}}, and the day of the last security update of Debian. A
     package can be made months before a point release."""
-    out, now, last = collections.defaultdict(dict), None, 0
+    out, now, days = collections.defaultdict(dict), None, set()
     lists = [("Point", ["%s/dists/%s/ChangeLog" % (site, system) for site in DEBIAN_SITES], OLDEST[system]),
              *(("Security", [(ADVISORIES % kind, lambda data, oldest=oldest: advisories(data.decode("utf-8", "replace"), oldest)),
                              (GOOGLE, lambda data, kind=kind: advisories(google_advisories(data, kind)))], oldest) for kind, oldest in (("DSA", "[02 Jul 2002]"), ("DLA", "[02 Jun 2014]")))]
@@ -440,12 +452,12 @@ def debian_days(system):
             found = re.match(r"(\S+) \((\S+)\) \S[^;]*; urgency|\s+\[%s\] - (\S+) (\d\S*)" % system, line)
             if date:
                 now = day(date.group(1) or date.group(2))
-                last = max(last, now)
+                days.add(now)
             elif found and now:
                 source, version = found.group(1) or found.group(3), found.group(2) or found.group(4)
                 parts = out[source].setdefault(version, {})
                 parts[part] = min(now, parts.get(part, now))
-    return out, fresh(last)
+    return out, fresh(*days)
 
 
 def launchpad(data):
@@ -554,7 +566,18 @@ def main():
     wanted = {line.split()[-2] for line in sys.stdin if len(line.split()) == 3}
     out = {c: collections.defaultdict(empty) for c in ("jammy", "noble", "bookworm", "trixie")}
     earlier = json.load((gzip.open if sys.argv[2].endswith(".gz") else open)(sys.argv[2])) if sys.argv[2:] else {}
-    found = load(OSV, lambda data: ubuntu(data, wanted), needed=True, seconds=600)
+    try:
+        notices = load(USN, usn, needed=True, seconds=600)
+        last = newest(one["timestamp"] for one in notices.values())
+    except Down as problem:
+        notices, last, silent = None, "", problem
+    try:
+        found = load(OSV, lambda data: ubuntu(data, wanted, last), needed=True, seconds=600)
+    except Down as problem:
+        if not last:
+            raise
+        found = load(OSV, lambda data: ubuntu(data, wanted), needed=True, seconds=600)
+        instead("an archive of Ubuntu without the last notices", problem)
     for cve, system, source, versions, fix, pro in found.cves:
         if pro:
             if fix:
@@ -568,14 +591,12 @@ def main():
             about["fixed"][cve] = fix
         else:
             about["open"].append(cve)
-    newest, found_severity = found.newest, found.severity
-    print("Ubuntu CVE data, newest entry", newest)
-    try:
-        notices = load(USN, usn, needed=True, seconds=600)
-    except Down as problem:
-        instead("the notices in the CVE data", problem)
+    ubuntu_last, severities = found.newest, found.severity
+    print("Ubuntu CVE data, newest entry", ubuntu_last)
+    if not last:
+        instead("the notices in the CVE data", silent)
         notices = many(found.notices)
-    last = fresh(max(n["timestamp"] for n in notices.values()))
+        last = fresh(*(one["timestamp"] for one in notices.values()))
     print("Ubuntu notices", len(notices), "newest", last)
     for notice in sorted(notices.values(), key=lambda n: n["timestamp"], reverse=True):  # the oldest fix wins
         for system in ("jammy", "noble"):
@@ -662,18 +683,26 @@ def main():
                 instead("the earlier file for PostgreSQL", "no site has " + " ".join(lost))
                 mine[int(line)] = sorted({*mine.get(int(line), []), *lost}, key=lambda v: int(v.split(".")[1]))
     repaired = {cve for system in first for about in out[system].values() for cve in (*about["fixed"], *about["pro"])}
-    out["severity"] = {cve: about for cve, about in found_severity.items() if cve in repaired and any(one is not None for one in about)}
+    severities = {cve: about for cve, about in severities.items() if cve in repaired}
+    known = {cve: about for cve, about in earlier.get("severity", {}).items() if cve in repaired}
+    gone = [cve for cve, about in known.items() if any(was is not None and now is None for was, now in zip(about, severities.get(cve, (None, None))))]
+    for cve in gone:  # without this, another form of them would stop the repairs too
+        severities[cve] = [was if now is None else now for was, now in zip(known[cve], severities.get(cve, (None, None)))]
+    if len(gone) > 50:
+        instead("the earlier file for %d severities" % len(gone), "they are gone")
+    out["severity"] = {cve: about for cve, about in severities.items() if any(one is not None for one in about)}
     try:
-        out["exploited"] = sorted(repaired & set(load(ATTACKS, attacks, needed=True, seconds=600)))
+        attacks_last, used = load(ATTACKS, attacks, needed=True, seconds=600)
     except Down as problem:
         instead("the earlier list of attacks", problem)
-        out["exploited"] = earlier.get("exploited", [])
+        attacks_last, used = earlier.get("about", {}).get("attacks", ""), set(earlier.get("exploited", []))
+    out["exploited"] = sorted(repaired & used)
     for system in first:
         cves = {cve for about in out[system].values() for cve in about["fixed"]}
         words, scores = (sum(out["severity"].get(cve, (None, None))[i] is not None for cve in cves) for i in (0, 1))
         print("%s: of %d CVEs %d have a word of Ubuntu, %d a score, %d are used in attacks" % (system, len(cves), words, scores, len(cves & set(out["exploited"]))))
     print("PostgreSQL lines", {m: len(x) for m, x in out["postgres lines"].items()})
-    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "newest": min(newest, last), "debian": debian_last,
+    out["about"] = {"date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "newest": min(ubuntu_last, last), "debian": debian_last, "attacks": attacks_last,
                     "from": "data of Canonical Ltd. (Ubuntu, CC BY-SA 4.0) and of the Debian security team, see data/NOTES.md in github.com/Denny-Lin/grelvox"}
     with open(sys.argv[1], "w") as file:
         json.dump(out, file, default=sorted)

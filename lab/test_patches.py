@@ -48,7 +48,10 @@ class World:
 
     cvss = {score: {"type": "CVSS_V3", "score": "CVSS:3.1/" + vector} for score, vector in ((8.1, "AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"), (6.1, "AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"))}
     severity = {"CVE-2024-1": [{**cvss[6.1], "source": "CNA"}, {**cvss[8.1], "source": "NVD"}, {"type": "Ubuntu", "score": "high", "source": "SELF"}], "CVE-2024-2": [{"source": "NVD"}, {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L", "source": "NVD"}, {"type": "CVSS_V4", "score": "CVSS:4.0/AV:N"}, cvss[6.1]],
-                "CVE-2024-3": [{"score": "CVSS:3.1/AV:N"}, {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N"}, {"type": "CVSS_V3"}, {"type": "Ubuntu", "score": "low"}], "CVE-2024-4": [{"type": "Ubuntu", "score": "untriaged"}], "CVE-2024-6": []}
+                "CVE-2024-3": [{"score": "CVSS:3.1/AV:N"}, {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N"}, {"type": "CVSS_V3"}, {"type": "Ubuntu", "score": "low"}], "CVE-2024-4": [{"type": "Ubuntu", "score": "untriaged"}, {"type": "CVSS_V2", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"}, {"type": "Ubuntu", "score": "medium"}], "CVE-2024-6": []}
+
+    # What one entry among thousands can have, for a package that nobody asks for
+    odd = [None, 5, "high", [None], [{"type": "CVSS_V3"}], [{"type": "CVSS_V3", "score": 9.8}], [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:X "}], [{"type": "Ubuntu", "score": ["high"]}]]
 
     def iso(self, number=None, shift=0):
         return ((self.days[number] if number else self.now) + datetime.timedelta(days=shift)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -83,6 +86,9 @@ class World:
             if cve in ("CVE-2024-1", "CVE-2024-6"):
                 rows = (rows if number else []) + [affected(system, source, [None], True) for system, source in places]
             yield {"id": "UBUNTU-" + cve, "published": self.iso(1), "modified": self.iso(shift=late), "affected": rows, "severity": self.severity[cve]}
+        for i, severity in enumerate(self.odd):
+            yield {"id": "UBUNTU-CVE-2024-9%d" % i, "published": self.iso(1), "modified": "2072-01-01T00:00:00Z", "affected": [], "severity": severity}
+        yield {"id": "USN-9-9", "published": "2072-01-01T00:00:00Z", "affected": []}
         for name, number, cves in self.notices():
             rows = [affected(system, source, [version(system, number)]) for system, source in places]
             if name == "1-1":  # also in the archive of Ubuntu Pro, with another version
@@ -95,7 +101,7 @@ class World:
         return [("1-1", 1, ["CVE-2024-1"]), ("4-1", 1, ["CVE-2024-4"])] + ([("2-1", 2, ["CVE-2024-2"])] if 2 in self.numbers else [])
 
     def usn(self):
-        return bz2.compress(json.dumps({name: {"timestamp": self.days[number].timestamp(), "cves": cves, "releases": {system: {"sources": {source: {
+        return bz2.compress(json.dumps({"9-9": {"timestamp": 3218832000, "cves": [], "releases": {}}} | {name: {"timestamp": self.days[number].timestamp(), "cves": cves, "releases": {system: {"sources": {source: {
             "version": version(system, number) + ("+esm1" if name == "4-1" else "")} for source in SOURCES + ["other"]}} for system in UBUNTU}} for name, number, cves in self.notices()}).encode())
 
     def debian(self):
@@ -127,7 +133,7 @@ class World:
         return [(kind + "-1-1", 1)] + ([(kind + "-2-1", 2)] if 2 in self.numbers else [])
 
     def salsa(self, kind):
-        rows = ["[%s] %s app and others\n%s" % (self.days[number].strftime("%d %b %Y"), name, "".join("\t[%s] - %s %s\n" % (system, source, version(system, number)) for system in DEBIAN for source in SOURCES if source != "redis"))
+        rows = ["[01 Jan 2072] %s-9-9 wrong\n" % kind] + ["[%s] %s app and others\n%s" % (self.days[number].strftime("%d %b %Y"), name, "".join("\t[%s] - %s %s\n" % (system, source, version(system, number)) for system in DEBIAN for source in SOURCES if source != "redis"))
                 for name, number in reversed(self.advisories(kind))]
         return "".join(rows + ["[%s] %s-0 old\n" % ("02 Jul 2002" if kind == "DSA" else "02 Jun 2014", kind)]).encode()
 
@@ -239,6 +245,11 @@ def make(earlier=None, out=(), broken=None, least=None):
                 setattr(patches, name, value)
 
 
+SCORES = {"1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H": 9.8, "1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H": 10.0, "0/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N": 5.4, "1/AV:N/AC:L/PR:H/UI:R/S:C/C:L/I:L/A:N": 4.8, "1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H": 7.8,
+          "1/AV:L/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H": 6.7, "1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H": 6.8, "1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H": 7.5, "1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H": 9.9, "1/AV:N/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:H": 9.1,
+          "1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N": 0, "1/AV:N/AC:L/PR:N/UI:N/S:C/C:N/I:N/A:N": 0, "1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H": 7.5, "1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N": 6.1, "1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N": 1.8}
+
+
 def sorted_(data):
     """Without the order of lists, which means nothing"""
     return {k: sorted_(v) for k, v in data.items()} if isinstance(data, dict) else sorted(data, key=str) if isinstance(data, list) else data
@@ -270,6 +281,20 @@ def main():
     made = [int(datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc).timestamp()) + 5, *(seconds[n] - day + 5 for n in (1, 2))]
     week, later = World(10), World(-20)
     sites = {name: ("://" in site and urllib.parse.urlsplit(site).hostname) for name, site in (("usn", patches.USN), ("oval", patches.OVAL), ("tracker", patches.DEBIAN))}
+    def behind(url, page):
+        """An archive without the last notice and what came with it"""
+        entries = [{**entry, "modified": WORLD.iso(), **({"published": WORLD.iso(shift=-20)} if entry["id"] == "USN-1-1" else {})} for entry in PAST.ubuntu()]
+        return WORLD.archive({CANONICAL[0]: "xz", "codeload.github.com": "gz"}.get(urllib.parse.urlsplit(url).hostname, "zip"), "x/", entries)
+
+    def unrated(url, page):
+        """Another name for the kinds of severity"""
+        return WORLD.archive("xz", "./", [{**entry, "severity": [{"type": "X", "score": "high"}]} for entry in WORLD.ubuntu()])
+
+    def refused(check_, page):
+        try:
+            check_(json.dumps(page).encode())
+        except ValueError:
+            return True
     now_and_then = []
 
     def moody(url, page):
@@ -290,7 +315,12 @@ def main():
         and good["jammy"]["apache2"]["dates"] == {str(seconds[n] - day + 7): u[n] for n in (1, 2)} | {str(made[0] + 2): u[0]},
         "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]} and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
         "the lines of PostgreSQL": good["postgres lines"] == {str(major): {"2": ["%d.0" % major, "%d.1" % major], "3": ["%d.2" % major]} for major in (14, 15, 16, 17)},
-        "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1]} and good["exploited"] == ["CVE-2024-2"],
+        "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1], "CVE-2024-4": ["medium", None]} and good["exploited"] == ["CVE-2024-2"] and good["about"]["attacks"] == WORLD.iso(shift=-10)[:10],
+        "published scores": {vector: patches.score("CVSS:3.%s" % vector) for vector in SCORES} == SCORES and patches.score("CVSS:4.0/AV:N/AC:L") is None and patches.score("AV:N/AC:L/Au:N/C:P/I:P/A:P") is None,
+        "other names for the kinds of severity": same(broken={CANONICAL[0]: unrated}),
+        "a list of attacks that is old or short": not refused(patches.attacks, {"dateReleased": WORLD.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 1000}) and refused(patches.attacks, {"dateReleased": PAST.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 1000})
+        and refused(patches.attacks, {"dateReleased": WORLD.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 999}),
+        "an archive without the last notices": same(broken={CANONICAL[0]: behind}), "no archive with the last notices": make(good, broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], behind))[0]["about"]["newest"] == WORLD.iso(shift=-20)[:10],
         "without the list of attacks": same(out=["www.cisa.gov", "raw.githubusercontent.com"]) and same(out=["www.cisa.gov"]), "the list of attacks stands still": old("www.cisa.gov"),
         "the days of the news": good["about"]["newest"] == WORLD.iso(2)[:10] and good["about"]["debian"] == WORLD.iso(2)[:10] and good["about"]["date"] in (TODAY.isoformat()[:10], datetime.datetime.now(datetime.timezone.utc).isoformat()[:10]),
         "the same on the next day": same(),
@@ -351,6 +381,7 @@ def served():
         def do_GET(self):
             self.send_response(200)
             self.send_header("Content-Length", "400000")
+            self.send_header("Last-Modified", "Fri, 01 Jan 2027 03:29:00 GMT")
             self.end_headers()
             with contextlib.suppress(OSError):
                 if self.path == "/drip":
@@ -370,7 +401,8 @@ def served():
     for path, wanted in (("good", 400000), ("half", "broken off"), ("drip", "too slow")):
         start = time.monotonic()
         try:
-            found = len(patches.fetch("http://127.0.0.1:%d/%s" % (server.server_port, path), 1))
+            page = patches.fetch("http://127.0.0.1:%d/%s" % (server.server_port, path), 1)
+            found = len(page) if page.made[:10] == "2027-01-01" else page.made
         except OSError as error:
             found = str(error)
         out["a real site: " + path] = found == wanted and time.monotonic() - start < 2

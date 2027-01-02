@@ -253,7 +253,7 @@ static void rate(struct fix *fix, const struct ratings *ratings, bool ubuntu)
 		}
 	}
 	fix->by_ubuntu = word != UNRATED && (ubuntu || scored == UNRATED);
-	fix->severity = fix->by_ubuntu ? word : scored;
+	fix->severity = !ratings->severity ? NO_RATINGS : fix->by_ubuntu ? word : scored;
 }
 
 static void read_source(struct pool *pool, const struct json *from, struct source *out, const struct ratings *ratings)
