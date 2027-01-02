@@ -72,6 +72,16 @@ def older_repair(data):
     about["fixed"] = dict.fromkeys(about["fixed"], "2.4.52-1ubuntu4.1")
 
 
+def some_older(data):
+    """The same for a few repairs in many packages"""
+    left = 40
+    for about in data["bookworm"].values():
+        first = next((v for v in about.get("past") or () if all(v == w or check.older(v, w) for w in about["past"])), None)
+        for cve in [cve for cve, version in about["fixed"].items() if first and check.older(first, version)][:min(2, left)]:
+            about["fixed"][cve] = first
+            left -= 1
+
+
 def minor(data):
     """PostgreSQL brings new versions, which mostly stand on a line that was there before."""
     for lines in data["postgres lines"].values():
@@ -101,7 +111,7 @@ BROKEN = {
     "no nginx": lambda data: data["jammy"].pop("nginx"), "no trixie": lambda data: data.pop("trixie"),
     "no lines of PostgreSQL": lambda data: data.pop("postgres lines"), "less lines of PostgreSQL": lambda data: data["postgres lines"].update({"14": {}}),
     "an invented line of PostgreSQL": lambda data: data["postgres lines"].update({"17": {"1": [0], "2": [1], "3": [2], "4": [3]}}),
-    "repairs of apache2 in an old version": older_repair, "nothing new from Ubuntu": lambda data: data["about"].update(newest="2026-06-01"),
+    "repairs of apache2 in an old version": older_repair, "a few repairs in old versions": some_older, "nothing new from Ubuntu": lambda data: data["about"].update(newest="2026-06-01"),
     "no date": lambda data: data.pop("about"), "an old date": lambda data: data["about"].update(date="2026-01-01"), "nothing": lambda data: data.clear(),
 }
 
@@ -117,6 +127,20 @@ def main():
         right = bool(found) == (name in BROKEN)
         missed += not right
         print("ok   " if right else "WRONG", name, "-", found[0] if found else "no fault")
+    first = {**{"no " + part: (empty(part), "no %s at all" % part) for part in check.NEEDED}, "no lines of PostgreSQL": (lambda data: data.pop("postgres lines"), "no lines"),
+             "another repair of openssh": (lambda data: data["noble"]["openssh"]["fixed"].update({"CVE-2024-6387": "1:1"}), "is not repaired by"),
+             "a day that will come": (lambda data: data["about"].update(date="2099-01-01"), "not of today")}
+    for name, (change, words) in first.items():  # here nothing can be compared
+        data = copy.deepcopy(good)
+        change(data)
+        right = any(words in fault for fault in check.faults(data, {}, today))
+        missed += not right
+        print("ok   " if right else "WRONG", "the first file:", name)
+    data = copy.deepcopy(good)
+    data["jammy"]["lua5.4"]["pro"] = {}  # a short list that is empty now
+    if not any("lua5.4" in fault for fault in check.faults(data, good, today)):
+        missed += 1
+        print("WRONG a short list that is empty now")
     if list(check.faults(good, {}, today)):
         missed += 1
         print("WRONG the first file is refused")

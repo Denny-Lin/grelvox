@@ -3,6 +3,8 @@
   python3 lab/test_see.py PATCHES
 """
 import base64
+import bz2
+import collections
 import datetime
 import email.utils
 import io
@@ -16,6 +18,7 @@ import threading
 import time
 import types
 import urllib.error
+import zipfile
 from email.utils import formatdate
 
 import patches as data
@@ -337,29 +340,48 @@ def times(patches):
         finally:
             setattr(data, name, given)
 
-    def fetched(*pages, check=json.loads):
-        """What load() gives if the site answers with these pages, one after another"""
+    asked = []
+
+    def fetched(*pages, check=json.loads, places="x", needed=False, dead=()):
+        """What load() gives if the sites answer with these pages, one after another. 0: no answer"""
         pages = list(pages)
+        asked.clear()
 
         def site(url):
+            asked.append(url)
             page = pages.pop(0)
+            if page == 0:
+                raise OSError("no answer")
             if isinstance(page, int):
                 raise urllib.error.HTTPError(url, page, "x", {}, None)
             return io.BytesIO(page)
-        return stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: stubbed("fetch", site, lambda: data.load("x", check)))
+        return stubbed("dead", set(dead), lambda: stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: stubbed("fetch", site, lambda: data.load(places, check, needed))))
 
     def ubuntu(entries, total, more=None):
         page = {"entries": [{"pocket": p, "date_published": "1970-01-%02dT00:00:00+00:00" % d, "source_package_version": v} for v, p, d in entries], "total_size": total, **({"next_collection_link": more} if more else {})}
-        return stubbed("load", lambda url, check=bytes: page if url != "more" else dict(page, next_collection_link=None), lambda: data.ubuntu_days("jammy", "app"))
+        return stubbed("load", lambda url, check=bytes, needed=False: page if url != "more" else dict(page, next_collection_link=None), lambda: data.ubuntu_days("jammy", "app"))
 
     def debian(**other):
-        given, data.load = data.load, lambda url, check=bytes: check(next(text for name, text in {**lists, **other}.items() if name in url).encode())
+        given, data.load = data.load, lambda places, check=bytes, needed=False: check(next(text for name, text in {**lists, **other}.items() if name in places[0]).encode())
         try:
             return data.came("bookworm", "app", {"1-1+deb12u1": made, "1-1+deb12u2": made, "1-1+deb12u3": None}, data.debian_days("bookworm"))
         except ValueError:
             return None
         finally:
             data.load = given
+
+    def down(*_):
+        raise data.Down("x")
+
+    TRACKED = {"releases": {"bookworm": {"status": "resolved", "fixed_version": "2"}}}
+    OVAL = bz2.compress(b"""<oval:timestamp>2027-01-01T00:00:00</oval:timestamp><definition id="1"><reference source="CVE" ref_id="CVE-2024-1"/>
+<criterion comment="all architecture"/><criterion comment="app DPKG is earlier than 2"/></definition></oval_definitions>""")
+    packed_ = io.BytesIO()
+    with zipfile.ZipFile(packed_, "w") as archive:
+        for name, fixed in (("DEBIAN-CVE-2024-1", "2"), ("DEBIAN-CVE-2024-2", None), ("DSA-1-1", "2"), ("DLA-1-1", "3")):
+            archive.writestr(name + ".json", json.dumps({"id": name, "modified": "2027-01-01T00:00:00Z", "published": "2024-07-01T00:00:00Z", "affected": [
+                {"package": {"ecosystem": "Debian:12", "name": "app"}, "ranges": [{"events": [{"introduced": "0"}] + ([{"fixed": fixed}] if fixed else [])}]}, {"package": {"ecosystem": "Debian:11", "name": "app"}}]}))
+    OSV_ = packed_.getvalue()
 
     day, line = see.DAY, {"times": {"1": 9, "2": 20, "3": 30}}
     checks = {
@@ -399,10 +421,10 @@ def times(patches):
         "an answer that a setting can change": infer("2", app={"weak": ["1"]}) == ({"one", "two"}, set()) and infer("2", app={"weak": ["3"]}) == (None, None),
         "a package that came days after the time": infer("1", days=(100, 155, 300)) == ({"two"}, set()) and infer("1", days=(100, 160, 300)) == ({"one", "two"}, set()),
         "the days of a package of Debian": debian() == ({"1-1+deb12u1": dsa, "1-1+deb12u2": made}, {"1-1+deb12u1": dsa, "1-1+deb12u2": point}),
-        "a site that fails and then answers": fetched(b"<html>", 503, b'{"a": 1}') == {"a": 1} and fetched(404) is None and fetched(*[b"<html>"] * 4) == SystemExit and fetched(*[500] * 4) == SystemExit,
+        "a site that fails and then answers": fetched(b"<html>", 503, b'{"a": 1}') == {"a": 1} and fetched(404) is None and fetched(*[b"<html>"] * 4) == data.Down and fetched(*[500] * 4) == data.Down,
         "the days of a package of Ubuntu": ubuntu([("1", "Release", 2), ("2", "Security", 4), ("2", "Updates", 3), ("3", "Proposed", 5)], 4) == {"1": {"Release": 2 * see.DAY - see.DAY}, "2": {"Security": 3 * see.DAY, "Updates": 2 * see.DAY}},
-        "half of the packages of Ubuntu": ubuntu([("1", "Release", 2)], 2) == SystemExit and ubuntu([], 0) == SystemExit and ubuntu([("1", "Release", 2)], 2, "more") == {"1": {"Release": see.DAY}},
-        "a package that only the release had": stubbed("ubuntu_days", lambda *_: {"1": {"Release": 1}, "2": {"Updates": 2}, "3": {"Security": 2 * 10 ** 9}}, lambda: data.came("jammy", "app", {"1": 1, "2": 2, "3": 3}, {}))[1] == {"1": None, "2": None, "3": 2 * 10 ** 9},
+        "half of the packages of Ubuntu": ubuntu([("1", "Release", 2)], 2) == data.Down and ubuntu([], 0) == data.Down and ubuntu([("1", "Release", 2)], 2, "more") == {"1": {"Release": see.DAY}},
+        "a package that only the release had": stubbed("ubuntu_days", lambda *_: {"1": {"Release": 1}, "2": {"Updates": 2}, "3": {"Security": 2 * 10 ** 9}}, lambda: data.came("jammy", "app", {"1": 1, "2": 2, "3": 3}, None))[1] == {"1": None, "2": None, "3": 2 * 10 ** 9},
         "a list that broke off": debian(DSA="[01 Aug 2023] DSA-1 app\n") is None and debian(Chan="<html>\n" * 200) is None and debian(DLA="[03 Jun 2014] x\n") is None,
         "the date of a file that came through a cache": [(ask(patches, (22, "banner", spring), (80, "http /", HTTP + b"Server: Apache\r\n" + more + june + b"\r\n")).get(("a", 80, "apache2")) or {}).get("kind") == "exact" for more in (b"", *[b"%s: x\r\n" % name for name in (b"Via", b"Age", b"X-Cache", b"X-Varnish", b"X-Cache-Status", b"X-Proxy-Cache", b"CF-Cache-Status", b"X-Served-By")])] == [True] + [False] * 8,
         "a border within a line of a long list": {("a", 9100, "prometheus-node-exporter"), ("a", 0, "linux")} <= set(ask(patches, (22, "banner", spring), (9100, "http /metrics", kernel.replace(b"node_uname", b"x 1\n" * 90000 + b"node_exporter_build_info{branch=\"a\",\r\n800\r\nversion=\"1.3.1\"} 1\nnode_uname")))),
@@ -410,9 +432,18 @@ def times(patches):
         "a long line of a long list": len(see.shorter({"question": "http /metrics", "answers": [base64.b64encode(b"x\nnode_uname_info{a=\"1\"}" + b"node_exporter_build_info{" * 9000).decode()]})["answers"][0]) < 20000,
         "a page that another server brought": [(bool(re.search(see.PASSED, b"\n" + line + b": x")), bool(re.search(see.OWN, b"\nHTTP/1.1 200 \r\n" + line + b": x\r\n\r\n", re.S))) for line in (b"Date", b"Server", b"Via", b"X-Cache-Status", b"CF-Cache-Status")] == [(False, True)] + [(True, False)] * 4,
         "every download tries again": [sum(word in line for line in open(data.__file__)) for word in ("fetch(", "urlopen(")] == [2, 1],  # fetch() itself and load()
-        "a packed file that broke off": fetched(b"<html>", b"", PACKED[:-9], PACKED, check=data.packed) == PACKED and fetched(*[PACKED[:-9]] * 4, check=data.packed) == SystemExit,
+        "a packed file that broke off": fetched(b"<html>", b"", PACKED[:-9], PACKED, check=data.packed) == PACKED and fetched(*[PACKED[:-9]] * 4, check=data.packed) == data.Down,
         "a list that is too short": fetched(b"{}", b'{"error": {}}', json.dumps(dict.fromkeys(range(1000))).encode(), check=lambda page: len(data.many(json.loads(page)))) == 1000,
-        "a changelog or a page with an excuse": [stubbed("fetch", lambda url: io.BytesIO(page), lambda: stubbed("time", types.SimpleNamespace(sleep=lambda wait: None), lambda: data.changelog("x"))) for page in (b"a (1) b\n\n -- c  d\n", b"<html>\n")] == ["a (1) b\n\n -- c  d\n", SystemExit],
+        "a changelog or a page with an excuse": [fetched(*[page] * 4, check=data.changelog) for page in (b"a (1) b\n\n -- c  d\n", b"<html>\n")] == ["a (1) b\n\n -- c  d\n", data.Down],
+        "another site if the first one fails": [(fetched(*pages, b"{}", places=["https://a/1", "https://b/1"], needed=needed), asked[-1]) for pages, needed in (([0] * 3, False), ([503] * 3, False), ([b"<html>"] * 3, False), ([404] * 3, True))] == [({}, "https://b/1")] * 4,
+        "a file that is not there is not looked for elsewhere": fetched(404, places=["https://a/1", "https://b/1"]) is None and asked == ["https://a/1"],
+        "a site that gave nothing comes last": fetched(b"{}", places=["https://a/1", "https://b/1"], dead={"a"}) == {} and asked == ["https://b/1"] and fetched(0, places="https://a/1", dead={"a"}) == data.Down and len(asked) == 1,
+        "no site has it": fetched(*[0] * 6, places=["https://a/1", "https://b/1"]) == data.Down,
+        "a list that stands still": [stubbed("STALE", 14, lambda: data.fresh((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=n)).isoformat())) == ValueError for n in (1, 20)] == [False, True],
+        "the other lists of Debian": stubbed("fresh", lambda when: when, lambda: stubbed("many", lambda found, least=0: found, lambda: (data.google(OSV_), data.oval(OVAL, "bookworm", collections.defaultdict(dict))))) == ({"app": {"CVE-2024-1": TRACKED, "CVE-2024-2": {"releases": {"bookworm": {"status": "open"}}}}}, {"app": {"CVE-2024-1": TRACKED}}),
+        "the list of advisories from the other site": stubbed("many", lambda found, least=0: found, lambda: data.google_advisories(OSV_, "DSA")) == "[01 Jul 2024] DSA-1-1\n\t[bookworm] - app 2\n",
+        "an archive that broke off": stubbed("fresh", lambda when: when, lambda: data.google(OSV_[:-30])) == ValueError and stubbed("fresh", lambda when: when, lambda: data.oval(OVAL[:-9], "bookworm", {})) == ValueError,
+        "the days of the earlier file": [stubbed("ubuntu_days", down, lambda: data.came("jammy", "app", {"1": 5, "2": 2 * 10 ** 9}, debian_, before)) for debian_, before in ((None, {"times": {"1": 7}, "secure": {"1": 8}}), (data.Down("x"), {"times": {"1": 7}, "secure": {"1": 8}}), (None, None))] == [({"1": 7, "2": 2 * 10 ** 9}, {"1": 8, "2": None})] * 2 + [data.Down],
         "a page of Launchpad without the number": ubuntu([("1", "Release", 2)], None) == TypeError,
         "a cache behind a long head": ("a", 9100, "apache2") in ask(patches, (22, "banner", spring), (9100, "http /metrics", HTTP + b"Server: Apache\r\n" + june + b"X-Long: " + b"a" * 2500 + b"\r\nVia: 1.1 a\r\n\r\n" + b"a" * 5000)) and ask(patches, (22, "banner", spring), (9100, "http /metrics", HTTP + b"Server: Apache\r\n" + june + b"X-Long: " + b"a" * 2500 + b"\r\nVia: 1.1 a\r\n\r\n" + b"a" * 5000))["a", 9100, "apache2"]["kind"] != "exact",
         "a computer that sends nonsense": nonsense(patches) < 12,

@@ -17,7 +17,7 @@ from order import older  # noqa: E402
 
 LEAST = {"jammy": 11500, "noble": 12200, "bookworm": 21900, "trixie": 26300}  # repairs: nine of ten that there were in January 2027
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
-PARTS = (*NEEDED, "notices", "pro", "dates", "built")
+PARTS = (*NEEDED, "pro", "dates", "built")  # the program does not read the others
 KNOWN = {("jammy", "openssh", "CVE-2024-6387"): "1:8.9p1-3ubuntu0.10", ("noble", "openssh", "CVE-2024-6387"): "1:9.6p1-3ubuntu13.3",
          ("bookworm", "openssh", "CVE-2024-6387"): "1:9.2p1-2+deb12u3"}  # repairs that will never change
 
@@ -29,11 +29,12 @@ def entries(about, part):
 
 
 def compare(name, now, before, real=()):
-    """What is wrong with one list, seen from the one before: (fault or None, how many it lost, how many are different).
+    """What is wrong with one list, seen from the one before: (fault or None, how many it lost, are different, went back).
     A repair that now has another version is fine for a package if that version is a real one, and not an older one."""
     lost = len(before.keys() - now.keys())
     other = [k for k in before if k in now and now[k] != before[k]]
-    odd = sum(now[k] not in real or older(now[k], before[k]) for k in other)
+    odd = sum(now[k] not in real for k in other)
+    back = sum(bool(real) and older(now[k], before[k]) for k in other)
     fault = None
     if lost > max(2, len(before) // 20) or (len(before) > 1 and not now):
         fault = "%s: %d of %d are gone" % (name, lost, len(before))
@@ -41,7 +42,9 @@ def compare(name, now, before, real=()):
         fault = "%s: %d of %d are different" % (name, odd, len(before))
     elif len(now) - len(before) > max(100, len(before) // 2):
         fault = "%s: %d, and only %d before" % (name, len(now), len(before))
-    return fault, lost, len(other)
+    elif back > 5:
+        fault = "%s: %d of %d went back to an older version" % (name, back, len(before))
+    return fault, lost, len(other), back
 
 
 def faults(new, old, today):
@@ -52,7 +55,7 @@ def faults(new, old, today):
     if not (today - datetime.timedelta(days=1)).isoformat() <= date <= today.isoformat():
         yield "it is of %r, not of today" % date
     newest = new.get("about", {}).get("newest", "")
-    if newest < (today - datetime.timedelta(days=14)).isoformat():  # Ubuntu repairs something nearly every working day
+    if newest < (today - datetime.timedelta(days=30)).isoformat():  # around New Year up to 20 days without news are usual
         yield "the last entry from Ubuntu is of %r" % newest
     for system, least in LEAST.items():
         now, before = new.get(system, {}), old.get(system, {})
@@ -64,16 +67,19 @@ def faults(new, old, today):
                 yield "%s: no %s at all" % (system, part)
         yield from ("%s %s: is gone" % (system, source) for source in before if source not in now)
         for part in PARTS:
-            all_lost = all_other = 0
+            all_lost = all_other = all_back = 0
             for source in before.keys() & now.keys():
                 real = {*now[source].get("versions", ()), *now[source].get("past", ())} if part == "fixed" else ()
-                fault, lost, other = compare("%s %s %s" % (system, source, part), entries(now[source], part), entries(before[source], part), real)
+                fault, lost, other, back = compare("%s %s %s" % (system, source, part), entries(now[source], part), entries(before[source], part), real)
                 if fault:
                     yield fault
                 all_lost += lost
                 all_other += other
+                all_back += back
             if all_lost > 30:
                 yield "%s %s: %d are gone in all packages together" % (system, part, all_lost)
+            if all_back > 10:
+                yield "%s %s: %d went back to an older version in all packages together" % (system, part, all_back)
             if all_other > 100:
                 yield "%s %s: %d are different in all packages together" % (system, part, all_other)
     lines, before = new.get("postgres lines", {}), old.get("postgres lines", {})
