@@ -770,7 +770,10 @@ class PatchData:
         self.wanted, self.earlier = wanted, earlier
         self.out = {system: collections.defaultdict(empty) for system in see.SYSTEMS}
         # Debian takes a release off its lists and sites when its updates end. Then it stays as it was on the last day.
-        self.ended = {system for system in CODES["Debian"] if see.SYSTEMS[system].until < ago(0) and system in earlier}
+        self.ended = {system for system in CODES["Debian"] if see.SYSTEMS[system].until < ago(0)}
+        lacks = sorted(self.ended - earlier.keys())
+        if lacks:
+            raise Down("the updates of %s have ended, so an earlier file with it is needed" % ", ".join(lacks))
         self.out.update({system: earlier[system] for system in self.ended})
         self.about = {}
 
@@ -914,15 +917,16 @@ class PatchData:
 
     def add_postgres_lines(self):
         before = self.earlier.get("postgres lines", {})
+        mains = sorted(int(source[11:]) for source in self.wanted if re.fullmatch(r"postgresql-\d+", source))
         try:
-            lines = postgres_lines(
-                sorted(int(source[11:]) for source in self.wanted if re.fullmatch(r"postgresql-\d+", source))
-            )
+            lines = postgres_lines(mains)
         except Down as problem:
             if not before:
                 raise
             instead("the earlier file for PostgreSQL", problem)
-            lines = {int(major): {} for major in before}
+            lines = {}
+        # also those whose lines no site has yet: then the program says less about them
+        lines = {major: lines.get(major, {}) for major in sorted({*mains, *lines, *map(int, before)})}
         for major, known in before.items():  # a version never changes, but a site can lack it
             for line, versions in known.items():
                 mine = lines[int(major)]

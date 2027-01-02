@@ -531,9 +531,9 @@ def make(earlier=None, out=(), broken=None, least=None, taken_back=0):
                 setattr(patches, name, value)
 
 
-def lines_of(*past):
+def lines_of(*past, wanted=(14, 16)):
     """The lines of PostgreSQL if Ubuntu 22.04 had these packages, and the sites only know 14.0 and 16.0"""
-    data, given = patches.PatchData(set(), {}), patches.postgres_lines
+    data, given = patches.PatchData({"postgresql-%d" % major for major in wanted}, {}), patches.postgres_lines
     data.out["jammy"]["postgresql-14"]["past"] = list(past)
     patches.postgres_lines = lambda majors: {14: {2: ["14.0"]}, 16: {3: ["16.0"]}}
     try:
@@ -584,6 +584,8 @@ GOOGLE = "osv-vulnerabilities.storage.googleapis.com"
 
 
 def main():
+    for system in patches.see.SYSTEMS.values():
+        system.until = "9999-12-31"  # so that the day of the test does not matter
     good = make()[0]
     if good is patches.Down:
         print("WRONG: no data at all")
@@ -751,14 +753,20 @@ def main():
         left.made = page.made
         return left
 
-    def ended(day, **how):
+    def ended(day, earlier=good, **how):
         """The patch data if the updates of bookworm ended on this day"""
         bookworm = patches.see.SYSTEMS["bookworm"]
         before, bookworm.until = bookworm.until, day
         try:
-            return make(good, **how)[0]
+            return make(earlier, **how)[0]
         finally:
             bookworm.until = before
+
+    asked_for = []
+
+    def note(url, page):
+        asked_for.append(url)
+        return page
 
     yesterday, today = patches.ago(1), patches.ago(0)
     hosts = {
@@ -776,12 +784,25 @@ def main():
         sources = set(file.read().split())
     lists = patches.DATED + patches.SHOWN + patches.BUILT + patches.TIMED
     followed = {source for source in sources for name in lists if re.fullmatch(name, source)}
+    see = patches.see
+    judged = {rule[2] for rule in see.RULES + see.HINTS} | {mark[1] for mark in see.MARKS} | see.PAGES.keys()
     checks = {
         "a release of Debian whose updates ended stays as it was": all(
             one is not patches.Down and sorted_(one) == sorted_(good) for one in gone
         ),
         "on the last day it is still asked for": ended(today, broken={sites["tracker"]: without_bookworm})["bookworm"]
         != good["bookworm"],
+        "nothing about it is asked for any more": ended(yesterday, out=[sites["tracker"]], broken=dict.fromkeys(hosts, note))
+        and asked_for
+        and not [url for url in asked_for if "bookworm" in url],
+        "without an earlier file with it there is no new one": [
+            ended(yesterday, earlier)
+            for earlier in (None, {part: about for part, about in good.items() if part != "bookworm"})
+        ]
+        == [patches.Down] * 2,
+        # no hole of mpd has a repair in any release
+        "each program that is judged is in the lists": {s for s in sources if judged & {s, see.family(s)}} - followed
+        == {"mpd"},
         "every name in the lists is a package": all(
             any(re.fullmatch(name, source) for source in sources) for name in lists
         ),
@@ -813,6 +834,8 @@ def main():
         == {str(seconds[n] - day + 7): u[n] for n in (1, 2)} | {str(made[0] + 2): u[0]},
         "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]}
         and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
+        "a PostgreSQL whose line no site has yet": lines_of("14.0-1", wanted=(14, 16, 19))
+        == {14: {2: ["14.0"]}, 16: {3: ["16.0"]}, 19: {}},
         "a PostgreSQL that no site knows": lines_of("14.0-1", "14~beta1-1") == {14: {2: ["14.0"]}, 16: {3: ["16.0"]}}
         and lines_of("14.0-1", "14.1-0ubuntu0.22.04.1") == {14: {}, 16: {3: ["16.0"]}},
         "the lines of PostgreSQL": good["postgres lines"]
