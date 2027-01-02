@@ -83,7 +83,7 @@ struct json *at(const struct json *object, const char *name); /* NULL if there i
 const char *words_at(const struct json *object, const char *name);
 void write_words(FILE *to, const char *words); /* with quotes */
 
-/* ---- data.c: what the distributions have repaired ---- */
+/* ---- data/: what the distributions have repaired ---- */
 
 /* One for each file in the list */
 #define SYSTEM(...) + 1

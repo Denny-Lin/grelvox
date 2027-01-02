@@ -65,6 +65,50 @@ static size_t utf8(char *to, unsigned c)
 	return 4;
 }
 
+/* The end of a text, behind its first ", or NULL */
+static const char *end_of_words(const struct reader *r)
+{
+	const char *p = r->p;
+
+	while (p < r->end && *p != '"')
+		p += *p == '\\' ? 2 : 1;
+	return p < r->end ? p : NULL;
+}
+
+/* What \u stands for, which can be two of them for one letter, or -1 */
+static int read_letter(struct reader *r)
+{
+	int v = hex4(r), low;
+
+	if (v >= 0xd800 && v < 0xdc00 && r->end - r->p > 6 && r->p[0] == '\\' && r->p[1] == 'u') {
+		r->p += 2;
+		low = hex4(r);
+		return low >= 0xdc00 && low < 0xe000 ? 0x10000 + ((v - 0xd800) << 10) + (low - 0xdc00) : -1;
+	}
+	return v >= 0xd800 && v < 0xe000 ? -1 : v;
+}
+
+/* What stands for a sign, behind a \. Moves "to" behind the sign. */
+static bool read_escaped(struct reader *r, char **to)
+{
+	static const char from[] = "\"\\/bfnrt", signs[] = "\"\\/\b\f\n\r\t";
+	char c = *r->p++;
+	const char *which = c ? strchr(from, c) : NULL;
+	int letter;
+
+	if (which) {
+		*(*to)++ = signs[which - from];
+		return true;
+	}
+	if (c != 'u')
+		return fail(r, "a wrong sign after \\");
+	letter = read_letter(r);
+	if (letter < 0)
+		return fail(r, "a wrong \\u");
+	*to += utf8(*to, (unsigned)letter);
+	return true;
+}
+
 static bool read_words(struct reader *r, struct bytes *out)
 {
 	const char *close;
@@ -73,77 +117,44 @@ static bool read_words(struct reader *r, struct bytes *out)
 	if (r->p >= r->end || *r->p != '"')
 		return fail(r, "a text was expected");
 	r->p++;
-	for (close = r->p; close < r->end && *close != '"'; close++)
-		if (*close == '\\')
-			close++;
-	if (close >= r->end)
+	close = end_of_words(r);
+	if (!close)
 		return fail(r, "a text does not end");
 	out->p = to = take(r->pool, (size_t)(close - r->p) + 1); /* what stands for a sign is never shorter than the sign */
 	while (r->p < close) {
 		char c = *r->p++;
-		static const char from[] = "\"\\/bfnrt", signs[] = "\"\\/\b\f\n\r\t";
-		const char *which;
 
 		if ((unsigned char)c < 32)
 			return fail(r, "a control sign in a text");
-		if (c != '\\') {
+		if (c != '\\')
 			*to++ = c;
-			continue;
-		}
-		c = *r->p++;
-		if (c == 'u') {
-			int v = hex4(r);
-
-			if (v >= 0xd800 && v < 0xdc00 && r->end - r->p > 6 && r->p[0] == '\\' && r->p[1] == 'u') {
-				int low;
-
-				r->p += 2;
-				low = hex4(r);
-				v = low >= 0xdc00 && low < 0xe000 ? 0x10000 + ((v - 0xd800) << 10) + (low - 0xdc00) : -1;
-			}
-			if (v < 0 || (v >= 0xd800 && v < 0xe000))
-				return fail(r, "a wrong \\u");
-			to += utf8(to, (unsigned)v);
-		} else if (c && (which = strchr(from, c))) {
-			*to++ = signs[which - from];
-		} else {
-			return fail(r, "a wrong sign after \\");
-		}
+		else if (!read_escaped(r, &to))
+			return false;
 	}
 	r->p = close + 1;
 	out->n = (size_t)(to - out->p);
 	return true;
 }
 
-static bool read_value(struct reader *r, struct json *out)
+static bool read_number(struct reader *r, struct json *out)
 {
-	size_t room = 0;
-	char open, close;
+	char number[64], *end;
+	size_t n = 0;
 
-	skip(r);
-	if (r->p >= r->end)
-		return fail(r, "the text ends too early");
-	if (++r->values > 5000000)
-		return fail(r, "too many values for one file");
-	open = *r->p;
-	if (open == '"') {
-		out->kind = WORDS;
-		return read_words(r, &out->words);
-	}
-	if (open == '-' || (open >= '0' && open <= '9')) {
-		char number[64];
-		size_t n = 0;
-		char *end;
+	while (r->p < r->end && n < sizeof(number) - 1 && *r->p && strchr("+-.eE0123456789", *r->p))
+		number[n++] = *r->p++;
+	number[n] = 0;
+	out->kind = NUMBER;
+	out->number = strtod(number, &end);
+	return *end ? fail(r, "a wrong number") : true;
+}
 
-		while (r->p < r->end && n < sizeof(number) - 1 && *r->p && strchr("+-.eE0123456789", *r->p))
-			number[n++] = *r->p++;
-		number[n] = 0;
-		out->kind = NUMBER;
-		out->number = strtod(number, &end);
-		return *end ? fail(r, "a wrong number") : true;
-	}
+/* false, true or null */
+static bool read_name(struct reader *r, struct json *out)
+{
+	static const char *const names[] = {"false", "true", "null"};
+
 	for (int i = 0; i < 3; i++) {
-		static const char *const names[] = {"false", "true", "null"};
 		size_t n = strlen(names[i]);
 
 		if ((size_t)(r->end - r->p) >= n && !memcmp(r->p, names[i], n)) {
@@ -153,49 +164,83 @@ static bool read_value(struct reader *r, struct json *out)
 			return true;
 		}
 	}
-	if (open != '[' && open != '{')
-		return fail(r, "an unknown sign");
+	return fail(r, "an unknown sign");
+}
+
+/* Goes on if "wanted" stands here */
+static bool passes(struct reader *r, char wanted)
+{
+	skip(r);
+	if (r->p >= r->end || *r->p != wanted)
+		return false;
+	r->p++;
+	return true;
+}
+
+static bool read_value(struct reader *r, struct json *out);
+
+/* One more value of a list, or a name and its value of an object */
+static bool read_member(struct reader *r, struct json *out, size_t *room)
+{
+	if (out->n == *room) {
+		size_t wanted = *room ? *room * 2 : 4;
+
+		out->in = more(r->pool, out->in, *room * sizeof(*out->in), wanted * sizeof(*out->in));
+		if (out->kind == OBJECT)
+			out->names = more(r->pool, out->names, *room * sizeof(*out->names), wanted * sizeof(*out->names));
+		*room = wanted;
+	}
+	skip(r);
+	if (out->kind == OBJECT) {
+		if (!read_words(r, &out->names[out->n]))
+			return false;
+		if (!passes(r, ':'))
+			return fail(r, "a : was expected");
+	}
+	return read_value(r, &out->in[out->n++]);
+}
+
+static bool read_members(struct reader *r, struct json *out)
+{
+	char close = out->kind == LIST ? ']' : '}';
+	size_t room = 0;
+
 	if (++r->depth > 50)
 		return fail(r, "too many levels");
-	close = open == '[' ? ']' : '}';
-	out->kind = open == '[' ? LIST : OBJECT;
 	r->p++;
-	skip(r);
-	if (r->p < r->end && *r->p == close) {
-		r->p++;
-		r->depth--;
-		return true;
-	}
-	for (;;) {
-		if (out->n == room) {
-			size_t wanted = room ? room * 2 : 4;
-
-			out->in = more(r->pool, out->in, room * sizeof(*out->in), wanted * sizeof(*out->in));
-			if (open == '{')
-				out->names = more(r->pool, out->names, room * sizeof(*out->names), wanted * sizeof(*out->names));
-			room = wanted;
-		}
-		skip(r);
-		if (open == '{') {
-			if (!read_words(r, &out->names[out->n]))
+	if (!passes(r, close)) {
+		do {
+			if (!read_member(r, out, &room))
 				return false;
-			skip(r);
-			if (r->p >= r->end || *r->p++ != ':')
-				return fail(r, "a : was expected");
-		}
-		if (!read_value(r, &out->in[out->n]))
-			return false;
-		out->n++;
-		skip(r);
-		if (r->p >= r->end)
-			return fail(r, "the text ends too early");
-		if (*r->p == close) {
-			r->p++;
-			r->depth--;
-			return true;
-		}
-		if (*r->p++ != ',')
-			return fail(r, "a , was expected");
+		} while (passes(r, ','));
+		if (!passes(r, close))
+			return fail(r, r->p < r->end ? "a , was expected" : "the text ends too early");
+	}
+	r->depth--;
+	return true;
+}
+
+static bool read_value(struct reader *r, struct json *out)
+{
+	skip(r);
+	if (r->p >= r->end)
+		return fail(r, "the text ends too early");
+	if (++r->values > 5000000)
+		return fail(r, "too many values for one file");
+	switch (*r->p) {
+	case '"':
+		out->kind = WORDS;
+		return read_words(r, &out->words);
+	case '[':
+		out->kind = LIST;
+		return read_members(r, out);
+	case '{':
+		out->kind = OBJECT;
+		return read_members(r, out);
+	case '-': case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+		return read_number(r, out);
+	default:
+		return read_name(r, out);
 	}
 }
 

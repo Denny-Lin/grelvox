@@ -110,47 +110,63 @@ static const char *fill_in_numbers(struct pool *pool, const char *source, const 
 	return done(&out).p;
 }
 
+static void read_rule(struct pool *pool, struct seen *seen, const struct rule *rule)
+{
+	const struct answer *answer = seen->answer;
+	const char *page = page_of(rule->source), *version;
+	struct bytes in = rule->ports[0] || (page && has(page, seen->text)) ? seen->text : seen->head;
+	struct match match;
+
+	if (rule->ports[0] ? !on_port(rule->ports, 6, plain_port(answer->port)) : answer->udp)
+		return;
+	if (!find(rule->pattern, in, 0, &match) || match.to[1] - match.from[1] >= 200) /* no real version is longer */
+		return;
+	version = group(pool, in, &match, 1);
+	add_shown(pool, seen, fill_in_numbers(pool, rule->source, version), version);
+}
+
+/* Its version is three bytes. 255 stands for a number that does not fit into one. */
+static void read_mumble(struct pool *pool, struct seen *seen)
+{
+	struct text out = {.pool = pool};
+	struct match match;
+
+	if (!find(MUMBLE, seen->text, 0, &match))
+		return;
+	for (int i = 1; i <= 3; i++) {
+		unsigned char c = (unsigned char)seen->text.p[match.from[i]];
+
+		if (c != 255)
+			put_words(&out, words(pool, i > 1 ? ".%d" : "%d", c));
+	}
+	add_shown(pool, seen, "mumble", done(&out).p);
+}
+
+/* It writes each letter with two bytes. */
+static void read_samba(struct pool *pool, struct seen *seen)
+{
+	struct text out = {.pool = pool};
+	struct match match;
+
+	if (!find("S\\0a\\0m\\0b\\0a\\0 \\0((?:[\\w.+~:-]\\0)+)", seen->text, 0, &match))
+		return;
+	for (size_t i = match.from[1]; i < match.to[1]; i += 2)
+		put(&out, seen->text.p + i, 1);
+	/* "4.22.8-Debian-4.22.8+dfsg-0+deb13u1": Debian 13 puts its package behind the version */
+	add_shown(pool, seen, "samba", replace_all(pool, "^[\\d.]+-(?:Debian|Ubuntu)-(?=\\d)|-(?:Debian|Ubuntu)$", done(&out).p, ""));
+}
+
 /* The programs and their versions as one answer shows them */
 static void read_shown(struct pool *pool, struct seen *seen)
 {
-	const struct answer *answer = seen->answer;
-	int port = plain_port(answer->port);
-	struct match match;
-
-	for (size_t i = 0; i < n_rules; i++) {
-		const struct rule *rule = &rules[i];
-		const char *page = page_of(rule->source);
-		struct bytes in = rule->ports[0] || (page && has(page, seen->text)) ? seen->text : seen->head;
-
-		if (rule->ports[0] ? !on_port(rule->ports, 6, port) : answer->udp)
-			continue;
-		if (find(rule->pattern, in, 0, &match) && match.to[1] - match.from[1] < 200) { /* no real version is longer */
-			const char *version = group(pool, in, &match, 1);
-
-			add_shown(pool, seen, fill_in_numbers(pool, rule->source, version), version);
-		}
-	}
-	if (answer->port == 64738 && find(MUMBLE, seen->text, 0, &match)) {
-		struct text out = {.pool = pool};
-
-		for (int i = 1; i <= 3; i++) {
-			unsigned char c = (unsigned char)seen->text.p[match.from[i]];
-
-			if (c != 255)
-				put_words(&out, words(pool, i > 1 ? ".%d" : "%d", c));
-		}
-		add_shown(pool, seen, "mumble", done(&out).p);
-	}
-	if (answer->port == 445 && find("S\\0a\\0m\\0b\\0a\\0 \\0((?:[\\w.+~:-]\\0)+)", seen->text, 0, &match)) {
-		struct text out = {.pool = pool};
-
-		for (size_t i = match.from[1]; i < match.to[1]; i += 2)
-			put(&out, seen->text.p + i, 1);
-		/* "4.22.8-Debian-4.22.8+dfsg-0+deb13u1": Debian 13 puts its package behind the version */
-		add_shown(pool, seen, "samba", replace_all(pool, "^[\\d.]+-(?:Debian|Ubuntu)-(?=\\d)|-(?:Debian|Ubuntu)$", done(&out).p, ""));
-	}
+	for (size_t i = 0; i < n_rules; i++)
+		read_rule(pool, seen, &rules[i]);
+	if (seen->answer->port == 64738)
+		read_mumble(pool, seen);
+	if (seen->answer->port == 445)
+		read_samba(pool, seen);
 	for (size_t i = 0; i < seen->n_shown; i++)
-		if (same_words(seen->shown[i].source, "mariadb")) {
+		if (same_words(seen->shown[i].source, "mariadb")) { /* it also looks like MySQL */
 			seen->shown[0] = seen->shown[i];
 			seen->n_shown = 1;
 		}

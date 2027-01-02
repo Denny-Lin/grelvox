@@ -6,6 +6,8 @@
 #include <string.h>
 #include <time.h>
 
+#define MANY_DATES 10 /* no page of one package has so many */
+
 const char *const build_sources[] = {"redis", "valkey"};
 
 static bool read_date(struct bytes from, int64_t *out)
@@ -40,50 +42,64 @@ static int by_time(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-/* The dates of files (Last-Modified) that are the date of a package, newest last */
-struct dated *dated_packages(const struct state *s, const struct seen *seen, size_t *n)
+/* The times of the files that a web server sent, each once and sorted. None if there are too many. */
+static size_t read_stamps(struct pool *pool, struct bytes text, int64_t stamps[MANY_DATES])
 {
-	struct bytes text = seen->spoken;
-	struct match match;
-	int64_t stamps[10];
-	struct dated *out = NULL;
 	struct list dates = {0};
-	char *server = NULL;
-	size_t n_stamps = 0;
+	struct match match;
+	size_t n = 0;
 
-	*n = 0;
-	if (has(CACHE, text))
-		return NULL; /* the file may come from another computer */
-	for (size_t at = 0; dates.n < 10 && find("Last-Modified: ([^\\r\\n]{1,99})", text, at, &match); at = match.to[0])
-		add_word(s->pool, &dates, group(s->pool, text, &match, 1));
-	if (!dates.n || dates.n >= 10)
-		return NULL;
+	for (size_t at = 0; dates.n < MANY_DATES && find("Last-Modified: ([^\\r\\n]{1,99})", text, at, &match); at = match.to[0])
+		add_word(pool, &dates, group(pool, text, &match, 1));
+	if (dates.n == MANY_DATES)
+		return 0;
 	for (size_t i = 0; i < dates.n; i++) {
 		int64_t stamp;
-		bool twice = false;
+		size_t k = 0;
 
 		if (!read_date(bytes(dates.in[i]), &stamp))
 			continue;
-		for (size_t k = 0; k < n_stamps; k++)
-			twice = twice || stamps[k] == stamp;
-		if (!twice)
-			stamps[n_stamps++] = stamp;
+		while (k < n && stamps[k] != stamp)
+			k++;
+		if (k == n)
+			stamps[n++] = stamp;
 	}
-	qsort(stamps, n_stamps, sizeof(*stamps), by_time);
-	if (find("\\nServer: ([A-Za-z]+)", text, 0, &match)) {
-		server = group(s->pool, text, &match, 1);
-		for (char *p = server; *p; p++)
-			*p = (char)tolower((unsigned char)*p);
-	}
+	qsort(stamps, n, sizeof(*stamps), by_time);
+	return n;
+}
+
+/* "apache" of "Server: Apache/2.4.52", or NULL */
+static const char *server_name(struct pool *pool, struct bytes text)
+{
+	struct match match;
+	char *name;
+
+	if (!find("\\nServer: ([A-Za-z]+)", text, 0, &match))
+		return NULL;
+	name = group(pool, text, &match, 1);
+	for (char *p = name; *p; p++)
+		*p = (char)tolower((unsigned char)*p);
+	return name;
+}
+
+/* The dates of files (Last-Modified) that are the date of a package, newest last */
+struct dated *dated_packages(const struct state *s, const struct seen *seen, size_t *n)
+{
+	int64_t stamps[MANY_DATES];
+	struct dated *out = NULL;
+	const char *server = server_name(s->pool, seen->spoken);
+	size_t n_stamps = has(CACHE, seen->spoken) ? 0 : read_stamps(s->pool, seen->spoken, stamps); /* the file behind a cache may come from another computer */
+
+	*n = 0;
 	for (size_t i = 0; i < n_stamps; i++)
 		for (int system = 0; system < SYSTEMS; system++)
 			for (size_t k = 0; k < s->data->n_sources[system]; k++) {
 				const struct source *about = &s->data->sources[system][k];
 
-				for (size_t d = 0; d < about->n_dates; d++)
-					if (about->dates[d].time == stamps[i] && (!server || strstr(about->name, server))) {
+				for (size_t day = 0; day < about->n_dates; day++)
+					if (about->dates[day].time == stamps[i] && (!server || strstr(about->name, server))) {
 						out = more(s->pool, out, *n * sizeof(*out), (*n + 1) * sizeof(*out));
-						out[(*n)++] = (struct dated){system, about->name, about->dates[d].version};
+						out[(*n)++] = (struct dated){system, about->name, about->dates[day].version};
 					}
 			}
 	return out;
