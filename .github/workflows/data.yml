@@ -78,6 +78,16 @@ jobs:
           echo '[{"ip": "192.0.2.1", "port": 22, "kind": "tcp", "question": "banner", "time": 1767225600, "closed": false, "answers": ["'$(printf 'SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6\r\n' | base64 -w0)'"]}]' > answer.json
           ./grelvox -v --data used.json.gz --recheck answer.json > result.txt
           head -5 result.txt; grep CVE-2024-6387 result.txt
+      - name: Let the first program use it that people could get
+        timeout-minutes: 10
+        env:
+          ACCEPT: ${{ inputs.accept }}
+          FIRST: 54e1b4960782f4496eb231121e0b216f63c71ae7
+        run: |
+          git fetch -q --depth 1 origin "$FIRST" && git worktree add -q first "$FIRST"
+          make -C first -j4 grelvox > /dev/null
+          old=; [ ! -f old.json.gz ] || [ "$ACCEPT" = true ] || old=old.json.gz
+          python3 -I data/older.py first/grelvox tests/cases.json patches.json.gz $old
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: patches-${{ github.run_attempt }}  # a second try must not find the file of the first one
