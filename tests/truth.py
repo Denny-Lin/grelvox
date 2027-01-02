@@ -1,12 +1,16 @@
 """Compares what the program says with the packages that are really installed on the computers of the lab.
 
-  python3 tests/truth.py PATCHES LEVEL WORK...
+  python3 tests/truth.py PATCHES LEVEL [--all] WORK...
 
 LEVEL is the folder below each WORK with the results. There are two: with the usual ports, and with all ports of the lab.
 Each of them counts for itself. Ends with 1 if an update counts as certainly or likely missing that is not missing, if more
 than one of a hundred that are inferred or called probably fixed is wrong, if too little of what is missing is found (see
-is_little() and count_gaps()), if a computer was not built, or if one is silent, not finished or called mixed. If the packages
-or open ports of a computer could not be read, or a port is open that is not in its list, nothing counts.
+gaps()), if a computer was not built, or if one is silent, not finished or called mixed. If the packages or open ports of a
+computer could not be read, or a port is open that is not in its list, nothing counts.
+
+With several WORK more is wanted. One of them alone has few computers, so a service that is not recognised any more, or a few
+new CVEs that nobody can tell, look the same there. All together know the difference. No computer may be there two times, and
+with --all each one of lab/hosts.sh must be there.
 """
 
 import base64
@@ -16,11 +20,15 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+import lab_run  # noqa: E402
 import score  # noqa: E402
 import see  # noqa: E402
 
 FOUND = ("certain", "likely", "inferred")
-MANY = 50  # so many missing repairs in one place say something: one computer alone can have 25 at a port that nobody can know
+MANY = 50  # so many missing repairs in one place say something
+# What share of them must be found. In January 2027 the lowest ones were 86, 59, 94 and 58 percent.
+OF_ONE_GROUP, OF_ONE_COMPUTER = 3 / 4, 1 / 4
+OF_ALL, OF_ONE_PORT = 9 / 10, 1 / 3
 # What runs there does not say enough to know its package, some only in one release. Nothing has to be found there.
 SILENT = {23, 1812, 3050, 3260, 5901, 64738, ("d13", 3389), ("u22", 2222)}
 ASKED_LATER = {161}  # SNMP says enough only with the questions of --level 2
@@ -55,8 +63,9 @@ def silent_ports(level, label):
     return SILENT | (ASKED_LATER if level == "level1" else set()) | (NOT_USUAL if label == "usual ports" else set())
 
 
-def count_findings(patches, work, label, findings, truth, silent):
-    """How many repairs are missing, how many of them have each word, and how often each word is said and is wrong"""
+def count_findings(patches, work, label, findings, truth):
+    """(how many repairs are missing, how many of them have each word, and how often each word is said and is wrong;
+    the words: {(host, port, source): {CVE: word}})"""
     count, said = collections.Counter(), collections.defaultdict(dict)
     packages = {host: score.installed(work, host) for host in {one["host"] for one in findings}}
     for one in findings:
@@ -74,29 +83,38 @@ def count_findings(patches, work, label, findings, truth, silent):
         for source, (_, missing, _, _) in sources.items():
             count["missing"] += len(missing)
             count.update(said[host, port, source].get(cve, "not named") for cve in missing)
-    return count + count_gaps(label, said, truth, silent)
+    return count, said
 
 
-def count_gaps(label, said, truth, silent):
-    """Single computers, ports, and ports of one release where less than a quarter is found. In the sum of all nobody would see
-    them. Also the sum itself, without the ports that are silent."""
-    missing, found = collections.Counter(), collections.Counter()
+def count_places(said, truth, silent):
+    """How many repairs are missing and found in all, at each computer, at each port, and at each port of each release, without
+    the ports that are silent: {("missing" or "found", place): number}"""
+    count = collections.Counter()
     for (host, port), sources in truth.items():
         release = host[:3]
         if port in silent or (release, port) in silent:
             continue
         for source, (_, cves, _, _) in sources.items():
             mine = said.get((host, port, source), {})
-            number = sum(mine.get(cve) in FOUND for cve in cves)
-            for place in ("all", host, "port %d" % port, "port %d of %s" % (port, release)):
-                missing[place] += len(cves)
-                found[place] += number
-    count = collections.Counter({"visible": missing.pop("all", 0), "visible found": found["all"]})
-    for place, number in missing.items():
-        if number >= MANY and found[place] * 4 < number:
-            print("WRONG", label, place, "misses %d repairs, and %d are found" % (number, found[place]))
-            count["gaps"] += 1
+            found = sum(mine.get(cve) in FOUND for cve in cves)
+            for place in ("all", host, (port,), (port, release)):
+                count["missing", place] += len(cves)
+                count["found", place] += found
     return count
+
+
+def gaps(count, together):
+    """Where too little is found, in words"""
+    for (_, place), number in [one for one in count.items() if one[0][0] == "missing"]:
+        found = count["found", place]
+        if place == "all":
+            if found < number * (OF_ALL if together else OF_ONE_GROUP):
+                yield "finds too little: %d of %d" % (found, number)
+        elif isinstance(place, str):
+            if number >= MANY and found < number * OF_ONE_COMPUTER:
+                yield "finds too little on %s: %d of %d" % (place, found, number)
+        elif together and number >= MANY and found < number * OF_ONE_PORT:
+            yield "finds too little at port %s: %d of %d" % (" of ".join(map(str, place)), found, number)
 
 
 def count_computers(work, label, result, raw, end, names):
@@ -121,34 +139,33 @@ def count_computers(work, label, result, raw, end, names):
 
 
 def seen_open(work, level):
-    """{computer: its ports with TCP that the program found open}"""
+    """{computer: its ports where the program found something}"""
     names, out = score.read_names(work), collections.defaultdict(set)
     for which in RESULTS.values():
         path = os.path.join(work, level, "result%s.json" % which)
         for one in read(path)["hosts"] if os.path.exists(path) else ():
             out[names[one["host"]]].update(one["open_ports"])
+            out[names[one["host"]]].update(service["port"] for service in one["services"] if service["port"])
     return out
 
 
 def compare(patches, work, level, label, truth):
-    """All that is counted for one result"""
+    """(all that is counted for one result, the same for each place)"""
     here, which = os.path.join(work, level), RESULTS[label]
     path = os.path.join(here, "result%s.json" % which)
     if not os.path.exists(path):
         print("MISSING", path)
-        return collections.Counter({"no file": 1})
+        return collections.Counter({"no file": 1}), collections.Counter()
     names = score.read_names(work)
     result, raw = read(path), read(here, "raw%s.json" % which)
     end = read(here, "code" + which).strip()
     findings = [{**one, "host": names[one["host"]]} for one in result["findings"]]
-    count = count_findings(patches, work, label, findings, truth, silent_ports(level, label))
+    count, said = count_findings(patches, work, label, findings, truth)
     print(os.path.basename(work), label, dict(count))
-    return count + count_computers(work, label, result, raw, end, names)
-
-
-def is_little(count):
-    """Less than three quarters of what can be seen. In January 2027 the lowest group had 86 percent."""
-    return count["visible found"] * 4 < count["visible"] * 3
+    return (
+        count + count_computers(work, label, result, raw, end, names),
+        count_places(said, truth, silent_ports(level, label)),
+    )
 
 
 def faults(count):
@@ -159,8 +176,6 @@ def faults(count):
         "too many wrong fixed ones": count["wrong fixed"] * 100 > count["said fixed"],
         "no result": count["no file"],
         "nothing to compare": not count["missing"],
-        "finds too little": is_little(count),
-        "finds too little on one computer or at one port": count["gaps"],
         "silent or not finished": count["silent or not finished"],
         "the number at the end does not fit": count["wrong end"],
         "called mixed": count["called mixed"],
@@ -171,14 +186,17 @@ def faults(count):
 def summary(count):
     if not count["missing"]:
         return "nothing is missing"
-    sure, all_of_them = count["certain"] + count["likely"], count["missing"]
-    return "%d computers miss %d repairs. " % (count["computers"], all_of_them) + (
-        "sure %.1f %%, with inferred %.1f %%, and %.1f %% are only maybe missing. "
-        "Wrong: %d of %d certain or likely ones, %d of %d inferred ones"
-    ) % (
-        100 * sure / all_of_them,
-        100 * (sure + count["inferred"]) / all_of_them,
-        100 * count["maybe"] / all_of_them,
+    parts = {
+        "certain or likely": count["certain"] + count["likely"],
+        "inferred": count["inferred"],
+        "maybe": count["maybe"],
+        "called probably fixed": count["fixed"],
+        "not named": count["not named"],
+    }
+    return "%d computers miss %d repairs: %s. Wrong: %d of %d certain or likely ones, %d of %d inferred ones" % (
+        count["computers"],
+        count["missing"],
+        ", ".join("%d (%.1f %%) %s" % (one, 100 * one / count["missing"], name) for name, one in parts.items()),
         count["wrong certain"] + count["wrong likely"],
         count["said certain"] + count["said likely"],
         count["wrong inferred"],
@@ -186,14 +204,29 @@ def summary(count):
     )
 
 
+def other_computers(works, all_of_them):
+    """What is not right with the list of computers, in words. The sums cannot show it: they are as good without a computer."""
+    there = collections.Counter(name for work in works for name in score.read_names(work).values())
+    for name, number in sorted(there.items()):
+        if number > 1:
+            yield "%s is there %d times" % (name, number)
+    for group, names in sorted(lab_run.wanted().items()) if all_of_them else ():
+        absent = sorted(name for name in names if name not in there and name[:3] in score.CODENAMES)
+        if absent:
+            yield "%s: not there: %s" % (group, ", ".join(absent))
+
+
 def main():
-    patches, level, works = read(sys.argv[1]), sys.argv[2], sys.argv[3:]
+    all_of_them = sys.argv[3] == "--all"
+    patches, level, works = read(sys.argv[1]), sys.argv[2], sys.argv[4 if all_of_them else 3 :]
     wrong = ["%s: not built: %s" % (work, read(work, "not-built").split()) for work in works if is_short(work)]
+    wrong += other_computers(works, all_of_them)
     truths = {work: score.truths(work, patches, seen_open(work, level)) for work in works}
     for label in RESULTS:
-        count = sum((compare(patches, work, level, label, truths[work]) for work in works), collections.Counter())
+        compared = [compare(patches, work, level, label, truths[work]) for work in works]
+        count, places = (sum(some, collections.Counter()) for some in zip(*compared))
         print("%s %s: %s" % (level, label, summary(count)))
-        wrong += ["%s: %s" % (label, fault) for fault in faults(count)]
+        wrong += ["%s: %s" % (label, fault) for fault in [*faults(count), *gaps(places, len(works) > 1)]]
     for fault in wrong:
         print("WRONG:", fault)
     sys.exit(bool(wrong))

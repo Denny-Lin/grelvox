@@ -143,6 +143,26 @@ jobs:
           name: program-${{ matrix.role }}
           path: work
 
+  # A service that is not recognised any more, or a loss that is small in each group
+  together:
+    needs: [data, scan]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - *checkout
+      - *download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: program-*
+          path: work
+      - name: All groups of computers together
+        run: |
+          gunzip -k data/patches.json.gz; bad=0
+          for level in 1 2; do python3 tests/truth.py data/patches.json level$level --all work/program-* > said-$level.txt || bad=1; done
+          grep -hE '^level|^WRONG' said-1.txt said-2.txt | tee -a "$GITHUB_STEP_SUMMARY"; exit $bad
+
   guards:
     needs: data
     strategy:
@@ -167,7 +187,7 @@ jobs:
           path: work/guards-*
 
   failed:
-    needs: [data, build, scan, guards]
+    needs: [data, build, scan, together, guards]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

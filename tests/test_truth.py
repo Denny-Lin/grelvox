@@ -4,12 +4,14 @@ python3 tests/test_truth.py
 """
 
 import base64
+import collections
 import json
 import os
 import subprocess
 import sys
 import tempfile
 
+import lab_run
 import truth
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,7 +23,7 @@ SSH, FTP, DNS, RADIUS, SNMP = (
     ("freeradius", 1812),
     ("net-snmp", 161),
 )
-DESKTOP, MAIL, IMAP = ("xrdp", 3389), ("postfix", 25), ("dovecot", 143)
+DESKTOP, DROPBEAR, MAIL, IMAP = ("xrdp", 3389), ("dropbear", 2222), ("postfix", 25), ("dovecot", 143)
 FEW = {MAIL: 50, IMAP: 49}  # missing repairs, where it is not 100
 LISTENING = "tcp LISTEN 0 128 0.0.0.0:%d 0.0.0.0:* \n"
 MISSING = ["CVE-2024-%d" % (1000 + i) for i in range(100)]
@@ -33,9 +35,9 @@ PATCHES = {
             "notices": {},
             "open": [],
         }
-        for one in (SSH, FTP, DNS, RADIUS, SNMP, DESKTOP, MAIL, IMAP)
+        for one in (SSH, FTP, DNS, RADIUS, SNMP, DESKTOP, DROPBEAR, MAIL, IMAP)
     }
-    for release in ("bookworm", "trixie")
+    for release in ("bookworm", "trixie", "jammy", "noble")
 }
 
 
@@ -46,7 +48,7 @@ def found(certainty, cves, host=IP, service=SSH, fixed=False):
 
 def host(ip=IP, because=None, answered=True, mixed=False, ports=(22,)):
     about = {"host": ip, "finished": not because, "not_finished_because": because}
-    return {**about, "answered": answered, "mixed": mixed, "open_ports": list(ports)}
+    return {**about, "answered": answered, "mixed": mixed, "open_ports": list(ports), "services": []}
 
 
 def result(*findings, hosts=None, complete=True):
@@ -82,7 +84,7 @@ def write_work(work, usual, lab, ends=("0", "0"), raw=(), not_built="", computer
             write(os.path.join(work, level, "result%s.json" % which), one)
 
 
-def judge(*works, level="level1"):
+def judge(*works, level="level1", options=()):
     """(how truth.py ends, what it calls wrong) for these folders: each (its name, the two results, and what else there is)"""
     with tempfile.TemporaryDirectory() as folder:
         write(os.path.join(folder, "patches.json"), PATCHES)
@@ -90,7 +92,8 @@ def judge(*works, level="level1"):
             write_work(os.path.join(folder, name), usual, lab, **other)
         folders = [os.path.join(folder, name) for name in dict.fromkeys(work[0] for work in works)]
         done = subprocess.run(
-            [sys.executable, os.path.join(HERE, "truth.py"), os.path.join(folder, "patches.json"), level, *folders],
+            [sys.executable, os.path.join(HERE, "truth.py"), os.path.join(folder, "patches.json"), level]
+            + [*options, *folders],
             capture_output=True,
             text=True,
         )
@@ -99,7 +102,7 @@ def judge(*works, level="level1"):
 
 
 GOOD = result(found("certain", MISSING))
-LITTLE, GAP = "finds too little", "finds too little on one computer or at one port"
+LITTLE, GAP = "finds too little:", "finds too little on d12-now:"
 BUSY = "port 119 turns us away"
 BUSY_RAW = [{"ip": IP, "port": 119, "answers": [base64.b64encode(b"400 load at 31.2, try later").decode()]}]
 
@@ -131,9 +134,6 @@ def same_in_both(made, *wanted):
 def one_silent(service, *wanted, name=NAME):
     """A computer where all is found but this service"""
     return GOOD, GOOD, {"computers": {name: computer(SSH, service)}}, list(wanted)
-
-
-DEBIAN_13 = ("d12-a", "d12-b", "d12-c", "d12-d", "d13-a")
 
 
 # name: (the result with the usual ports, the one with all ports of the lab, what else there is, what must be called wrong)
@@ -205,16 +205,18 @@ CASES = {
         both("too many wrong fixed ones", LITTLE)[:2],
     ),
     "a quarter on one of five computers": same_in_both(several(SSH, last=25)),
-    "less than a quarter there": same_in_both(several(SSH, last=24), GAP),
-    "nothing at one port in one release": same_in_both(several(FTP, SSH, names=DEBIAN_13, least=100), GAP),
-    "a quarter there": same_in_both(several(FTP, SSH, names=DEBIAN_13, last=25, least=100)),
+    "less than a quarter there": same_in_both(several(SSH, last=24), "finds too little on d12-e: 24 of 100"),
+    "less than a quarter of 49": same_in_both(several(IMAP)),
+    "less than a quarter of 50": same_in_both(
+        several(MAIL, names=["d12m-" + name for name in "abcde"]), "finds too little on d12m-e: 0 of 50"
+    ),
     "nothing at one port of one computer": same_in_both(several(FTP, SSH, least=100)),
-    "nothing at a port with 50": one_silent(MAIL, *both(LITTLE, GAP), name="d12m-now"),
-    "nothing at a port with 49": one_silent(IMAP, *both(LITTLE)),
-    "a port that only the lab looks at": one_silent(DNS, *both(LITTLE, GAP)[2:]),
+    "a port that only the lab looks at": one_silent(DNS, *both(LITTLE)[1:]),
     "a port that says nothing": one_silent(RADIUS),
     "the remote desktop of Debian 13": one_silent(DESKTOP, name="d13-now"),
-    "the remote desktop of Debian 12": one_silent(DESKTOP, *both(LITTLE, GAP)),
+    "the remote desktop of Debian 12": one_silent(DESKTOP, *both(LITTLE)),
+    "Dropbear of Ubuntu 22.04": one_silent(DROPBEAR, name="u22-now"),
+    "Dropbear of Ubuntu 24.04": one_silent(DROPBEAR, *both(LITTLE), name="u24-now"),
     "SNMP without the later questions": one_silent(SNMP),
     "no result": (None, GOOD, {}, both("no result", "nothing to compare")[:2]),
     "called mixed": (result(GOOD["findings"], hosts=[host(mixed=True)]), GOOD, {}, both("called mixed")[:1]),
@@ -270,6 +272,18 @@ CASES = {
         {},
         [NAME + ": its list of open ports lacks 5301, 15672"],
     ),
+    "only its own programs can reach them with IPv6": (
+        GOOD,
+        GOOD,
+        {"computers": {NAME: (computer(SSH)[0], computer(SSH)[1].replace("0.0.0.0:22", "[::1]:22"))}},
+        [NAME + ": no open ports"],
+    ),
+    "a service with UDP that is not in the list": (
+        GOOD,
+        result(GOOD["findings"], hosts=[{**host(), "services": [{"port": 161}, {"port": None}]}]),
+        {},
+        [NAME + ": its list of open ports lacks 161"],
+    ),
     "its packages were not read": (
         GOOD,
         GOOD,
@@ -286,10 +300,15 @@ CASES = {
 }
 BAD = result(GOOD["findings"], found("certain", REPAIRED[:1]))
 WRONG = both("a wrong certain or likely one")
+OTHER = {"computers": {"d12-2023": computer(SSH)}}
 FOLDERS = {
     "a folder called like a file": ([("results", GOOD, GOOD, {})], []),
-    "the first of two folders is bad": ([("a", BAD, BAD, {}), ("b", GOOD, GOOD, {})], WRONG),
-    "the second one is bad": ([("a", GOOD, GOOD, {}), ("b", BAD, BAD, {})], WRONG),
+    "the first of two folders is bad": ([("a", BAD, BAD, {}), ("b", GOOD, GOOD, OTHER)], WRONG),
+    "the second one is bad": ([("a", GOOD, GOOD, {}), ("b", BAD, BAD, OTHER)], WRONG),
+    "one computer in two folders": (
+        [("a", GOOD, GOOD, {}), ("b", GOOD, GOOD, {})],
+        [NAME + " is there 2 times"],
+    ),
     "another level is bad": ([("a", BAD, BAD, {"level": "level2"}), ("a", GOOD, GOOD, {})], []),
     "the level that was asked for is bad": (
         [("a", BAD, BAD, {"level": "level2"}), ("a", GOOD, GOOD, {})],
@@ -298,10 +317,43 @@ FOLDERS = {
     ),
     "SNMP with the later questions": (
         [("a", GOOD, GOOD, {"level": "level2", "computers": {NAME: computer(SSH, SNMP)}})],
-        both(LITTLE, GAP),
+        both(LITTLE),
         "level2",
     ),
     "only another level is good": ([("a", GOOD, GOOD, {"level": "level2"}), ("a", BAD, BAD, {})], WRONG),
+}
+
+
+def together(*made, wanted=()):
+    """A case with several folders, each made by several()"""
+    return [("folder%d" % i, one, one, other) for i, (one, other) in enumerate(made)], both(*wanted)
+
+
+def alone(name, *services, last=100, least=100):
+    return several(*services, names=(name,), last=last, least=least)
+
+
+ALL_THERE = several(FTP, SSH, last=100, least=100)
+MANY_THERE = several(SSH, names=["d12-%d" % i for i in range(10)], last=100)
+TOGETHER = {
+    "nine tenths in all": together(alone("d12-a", SSH), alone("d12-b", SSH, last=80)),
+    "less than nine tenths": together(
+        alone("d12-a", SSH), alone("d12-b", SSH, last=79), wanted=["finds too little: 179 of 200"]
+    ),
+    "nothing at one port in one release": together(
+        ALL_THERE, alone("d13-a", FTP, SSH, last=0), wanted=["finds too little at port 21 of d13: 0 of 100"]
+    ),
+    "a third there": together(ALL_THERE, alone("d13-a", FTP, SSH, last=34)),
+    "less than a third there": together(
+        ALL_THERE, alone("d13-a", FTP, SSH, last=33), wanted=["finds too little at port 21 of d13: 33 of 100"]
+    ),
+    "nothing at a port with 49 in one release": together(MANY_THERE, alone("d12-x", IMAP, SSH, last=0)),
+    "nothing there in two releases": together(
+        MANY_THERE,
+        alone("d12-x", IMAP, SSH, last=0),
+        alone("d13-x", IMAP, SSH, last=0),
+        wanted=["finds too little at port 143: 0 of 98"],
+    ),
 }
 
 
@@ -338,7 +390,8 @@ def score_lab(*answers):
 
 GREETING = b"SSH-2.0-OpenSSH_9.2p1 Debian-2\r\n"
 LAB = {
-    "the lab saw only what is in the list": ([(22, "tcp", GREETING), (21, "tcp", b""), (161, "udp", b"x")], ""),
+    "the lab saw only what is in the list": ([(22, "tcp", GREETING), (21, "tcp", b""), (161, "udp", b"")], ""),
+    "a UDP port that is not in the list": ([(22, "tcp", GREETING), (161, "udp", b"x")], "open ports lacks 161"),
     "the lab saw a port that is not in the list": (
         [(22, "tcp", GREETING), (21, "tcp", b"220 \r\n")],
         "open ports lacks 21",
@@ -346,6 +399,36 @@ LAB = {
 }
 
 
+def whole_lab(without="", again=""):
+    """What truth.py says about a list of folders with all computers of the lab, without one and with one a second time"""
+    with tempfile.TemporaryDirectory() as folder:
+        groups = {**lab_run.wanted(), "again": [again] if again else []}
+        for group, names in groups.items():
+            write(os.path.join(folder, group, "hosts"), "".join("192.0.2.1%d %s\n" % one for one in enumerate(names)))
+        if without:
+            path = os.path.join(folder, "web", "hosts")
+            write(path, "".join(one for one in truth.read(path).splitlines(True) if one.split()[1] != without))
+        folders = [os.path.join(folder, group) for group in groups]
+        return list(truth.other_computers(folders, True)), list(truth.other_computers(folders, False))
+
+
+TWICE = "u22-now is there 2 times"
+WHOLE = {
+    "all computers of the lab": (whole_lab(), ([], [])),
+    "one is not there": (whole_lab(without="u22-now"), (["web: not there: u22-now"], [])),
+    "one that nobody judges is not there": (whole_lab(without="r9-now"), ([], [])),
+    "one is there two times": (whole_lab(again="u22-now"), ([TWICE], [TWICE])),
+}
+
+
+COUNT = {"computers": 2, "missing": 1000, "certain": 400, "likely": 200, "inferred": 250, "maybe": 50, "fixed": 1}
+COUNT = collections.Counter({**COUNT, "not named": 99, "said certain": 450, "said likely": 210, "said inferred": 300})
+COUNT.update({"wrong certain": 1, "wrong likely": 2, "wrong inferred": 3, "said maybe": 70})
+SUMMARY = (
+    "2 computers miss 1000 repairs: 600 (60.0 %) certain or likely, 250 (25.0 %) inferred, 50 (5.0 %) maybe, "
+    "1 (0.1 %) called probably fixed, 99 (9.9 %) not named. "
+    "Wrong: 3 of 660 certain or likely ones, 3 of 300 inferred ones"
+)
 # Most of what is found is there, so none of them may be among the ports that say nothing
 IMPORTANT = (21, 22, 25, 53, 80, 110, 139, 143, 443, 445, 873, 3306, 5432, 6379, 8080)
 
@@ -353,10 +436,11 @@ IMPORTANT = (21, 22, 25, 53, 80, 110, 139, 143, 443, 445, 873, 3306, 5432, 6379,
 def main():
     tries = {name: ([("work", usual, lab, other)], wanted) for name, (usual, lab, other, wanted) in CASES.items()}
     tries.update(FOLDERS)
+    tries.update(TOGETHER)
     wrong = 0
     for name, (works, wanted, *level) in tries.items():
         end, said = judge(*works, **({"level": level[0]} if level else {}))
-        right = end == bool(wanted) and len(said) == len(wanted) and all(a.endswith(b) for a, b in zip(said, wanted))
+        right = end == bool(wanted) and len(said) == len(wanted) and all(b in a for a, b in zip(said, wanted))
         wrong += not right
         print("ok   " if right else "WRONG", name, "" if right else (end, said))
     places = truth.silent_ports("level1", "usual ports")
@@ -364,15 +448,24 @@ def main():
     if hidden:
         wrong += 1
         print("WRONG truth.py wants nothing at", hidden)
+    if not any("web: not there: " in one for one in judge(("a", GOOD, GOOD, {}), options=["--all"])[1]):
+        wrong += 1
+        print("WRONG nobody misses the other computers of the lab")
+    if truth.summary(COUNT) != SUMMARY:
+        wrong += 1
+        print("WRONG the numbers are written as", truth.summary(COUNT))
     if borders_without_answers() != 1:
         wrong += 1
         print("WRONG borders.py is content with no answers")
+    for name, (said, wanted) in WHOLE.items():
+        wrong += said != wanted
+        print("ok   " if said == wanted else "WRONG", name, "" if said == wanted else said)
     for name, (raw, wanted) in LAB.items():
         said = score_lab(*raw)
         right = said.endswith(wanted) and bool(said) == bool(wanted)
         wrong += not right
         print("ok   " if right else "WRONG", name, "" if right else said)
-    print(wrong, "of", len(tries) + len(LAB) + 2, "wrong")
+    print(wrong, "of", len(tries) + len(WHOLE) + len(LAB) + 4, "wrong")
     sys.exit(bool(wrong))
 
 

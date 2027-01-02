@@ -172,8 +172,8 @@ def truth_of(about, version, family):
 
 def unread(work, seen):
     """The computers of which the packages or the open ports could not be read, or not all of them. What is missing there would
-    not count, and the share that was found would look better than it is. "seen": {computer: its ports with TCP that are open
-    from outside}"""
+    not count, and the share that was found would look better than it is. "seen": {computer: its ports that were seen from
+    outside}"""
     for name in read_names(work).values():
         if name[:3] not in CODENAMES:
             continue
@@ -192,10 +192,10 @@ def unread(work, seen):
 
 
 def answered(work):
-    """{computer: its ports with TCP that answered the lab}"""
+    """{computer: its ports that answered the lab}"""
     path, names, out = os.path.join(work, "raw.json"), read_names(work), collections.defaultdict(set)
     for one in read_json(path) if os.path.exists(path) else ():
-        if one["kind"] == "tcp" and any(one.get("answers", [])):
+        if any(one.get("answers", [])):
             out[names[one["ip"]]].add(one["port"])
     return out
 
