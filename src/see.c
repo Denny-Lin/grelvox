@@ -1367,7 +1367,7 @@ static bool confirm(struct state *s, const struct votes *votes)
 			const struct shown *shown = &s->seen[i].shown[k];
 			const char *mine, *form;
 			const struct source *about;
-			bool is_package, fits = false;
+			bool is_package, own, fits = false;
 			int weight;
 
 			if (!same_words(shown->source, "openssh") || has(OTHERS, s->seen[i].text))
@@ -1379,7 +1379,14 @@ static bool confirm(struct state *s, const struct votes *votes)
 			fits = strstr(mine, backports[system]) != NULL;
 			for (size_t v = 0; about && v < about->n_versions; v++)
 				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
-			elsewhere = elsewhere || (is_package && !fits);
+			/* A package of this release that somebody changed, "3ubuntu0.10+Fips1", does not fit, but names no other one. */
+			own = strstr(mine, repairs[system]) != NULL;
+			for (size_t v = 0; about && v < about->n_versions; v++) {
+				const char *begin = stem(s->pool, about->versions[v].name);
+
+				own = own || (starts_with(mine, begin) && !isdigit((unsigned char)mine[strlen(begin)]));
+			}
+			elsewhere = elsewhere || (is_package && !fits && !own);
 			weight = s->seen[i].answer->port == 22 ? 2 : is_package;
 			fitting[weight] = fitting[weight] || fits;
 			other[weight] = other[weight] || !fits;

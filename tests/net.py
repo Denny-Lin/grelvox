@@ -444,6 +444,22 @@ with open(os.path.join(FOLDER, "left.json"), "w") as file:
                [kept(22, b"SSH-2.0-OpenSSH_9.9\r\n"), kept(2222, ssh + b"\r\n")], [kept(22, b"SSH-2.0-OpenSSH_8.2p1 Ubuntu-4ubuntu0.5\r\n"), kept(8080, php + b"\r\n\r\n", "http /")]], 1) for a in more], file)
 with open(os.path.join(FOLDER, "counted.json"), "w") as file:
     json.dump([kept(22, ssh + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo22.04.1\r\n\r\n", "http /")], file)
+many = {}
+for n in (2, 20, 21):  # programs that cannot be judged, beside an SSH server that can be, and alone
+    for more in ([], [kept(22, ssh + b"\r\n")]):
+        with open(os.path.join(FOLDER, "many.json"), "w") as file:
+            json.dump(more + [kept(7000 + i, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.5.0-1~bpo22.04.1\r\n\r\n", "http /") for i in range(n)], file)
+        for v in ([], ["-v"]):
+            many[n, bool(more), bool(v)] = run("--recheck", os.path.join(FOLDER, "many.json"), *v)["text"]
+CHANGED = [(b"8.9p1 Ubuntu-3ubuntu0.10+Fips1", php), (b"9.9p1 Ubuntu-1ubuntu0.22.04.1", php), (b"9.2p1 Debian-2+deb12u3+local1", b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.2.7-1~deb12u1")]
+with open(os.path.join(FOLDER, "changed.json"), "w") as file:
+    json.dump([dict(a, ip="192.0.2.%d" % i) for i, (x, y) in enumerate(CHANGED, 1) for a in (kept(22, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), kept(8080, y + b"\r\n\r\n", "http /"))], file)
+changed = run("--recheck", os.path.join(FOLDER, "changed.json"))
+fixed = os.path.join(FOLDER, "fixed.json")
+newest = json.load(open(sys.argv[2]))["jammy"]["openssh"]["versions"]
+with open(fixed, "w") as file:  # the newest SSH server, so the web server was probably updated too
+    json.dump([kept(22, b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0." + str(max(int(v.split("3ubuntu0.")[1].split(".")[0]) for v in newest if "3ubuntu0." in v)).encode() + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nServer: lighttpd/1.4.63\r\n\r\n", "http /")], file)
+fixed = run("--recheck", fixed)
 counted = run("--recheck", os.path.join(FOLDER, "counted.json"))
 left = run("--recheck", os.path.join(FOLDER, "left.json"))
 names, older = run("--recheck", os.path.join(FOLDER, "names.json")), run("--recheck", os.path.join(FOLDER, "older.json"))
@@ -526,6 +542,10 @@ tests = {
     "an older release with a part of a known one": host(torn)["system"] is None and host(torn)["mixed"] and "different systems" in torn["text"],
     "a package made for an older release tells that release": host(moved)["system"] == "Debian 12" and not host(moved)["mixed"] and "there is no data for" in moved["text"] and "Not judged: " in moved["text"],
     "one left package or an SSH server built at home tell no release": [(h["system"], h["mixed"]) for h in sorted(left["json"]["hosts"], key=lambda h: h["host"])] == [(None, False)] * 3 + [(None, True)] and left["text"].count("not clear") == 3,
+    "how many could not be judged": all((t.count("7000/tcp") == 1) == (v or not more) and t.count("70%02d/tcp" % (n - 1)) == (v or not more and n <= 20) and (" and more (-v)\n" in t) == (n > 20 and not v and not more)
+                                        and ("  %d services could not be judged (-v lists them)\n" % n in t) == (more and not v) for (n, more, v), t in many.items()),
+    "a changed SSH server of the same release": len(changed["json"]["hosts"]) == 3 and not any(h["mixed"] for h in changed["json"]["hosts"]) and "different systems" not in changed["text"],
+    "a computer where all is probably fixed": fixed["json"]["findings"] and all(f["probably_fixed"] for f in fixed["json"]["findings"]) and "No missing update found" in fixed["text"] and "probably fixed, if" in fixed["text"],
     "services that could not be judged are counted": "1 service could not be judged (-v lists them)" in counted["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
