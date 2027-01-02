@@ -69,7 +69,7 @@ HINTS = [
     ({445}, NTLM + rb".*\x04\0\x02\0\0\0\x03\0", "samba", None, "4.15.13"), ({445}, NTLM + rb".*\x04\0\0\0\x03\0", "samba", "4.15.6", None), ({445}, NTLM, "samba", None, None), ({143, 110}, rb"Dovecot", "dovecot", None, None),
     ({25}, rb"ESMTP Postfix.{0,2000}\n502 5\.5\.2", "postfix", None, "3.7"), ({25}, rb"ESMTP Postfix.{0,2000}\n500 5\.5\.2", "postfix", "3.7", "3.9"), ({25}, rb"ESMTP Postfix", "postfix", None, None),
     ({21, 2121}, rb"ProFTPD.{0,2000} CSID\r", "proftpd-dfsg", "1.3.8", None), ({21, 2121}, rb"ProFTPD.{0,2000}211 End", "proftpd-dfsg", None, "1.3.8"), ({21, 2121}, rb"ProFTPD", "proftpd-dfsg", None, None),
-    ({21, 2121}, rb"Pure-FTPd", "pure-ftpd", None, None), ({873}, rb"@RSYNCD: 32", "rsync", "3.2.7", None), ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"), ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
+    ({21, 2121}, rb"Pure-FTPd", "pure-ftpd", None, None), ({873}, rb"@RSYNCD: 33", "rsync", "3.5", None), ({873}, rb"@RSYNCD: 32", "rsync", "3.2.7", None), ({873}, rb"@RSYNCD: 31\.0 \w", "rsync", "3.2.7", "3.4"), ({873}, rb"@RSYNCD: 31\.0\s", "rsync", None, "3.2.7"),
     ({3389}, rb"\x03\0\0\x13\x0e\xd0\0\0\x124\0\x02\x01\x08\0\0\0\0\0", "xrdp", None, "0.10"), ({389}, rb"OpenLDAProotDSE", "openldap", None, None),
     ({53, 5301, 5302}, rb"authors\x04bind.{0,4000}(?:Evan Hunt|\nhostmaster\xc0)", "bind9", None, None),
     (None, rb"Server: nginx\r", "nginx", None, None), (None, rb"Server: Apache\r", "apache2", None, None), (None, rb"Server: Transmission\r", "transmission", None, None),
@@ -620,7 +620,7 @@ MARKS = [
     # The fixed one hangs up here, and silence tells nothing.
     ("VARNISH_TWO_HOSTS", "varnish", "two hosts", 1, rb"^\nHTTP/1\.1 400 Bad Request", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"(?!)", True, VARNISH_PORT),
     ("VARNISH_NO_HOST", "varnish", "no host", 1, rb"^\nHTTP/1\.1 \d" + WITHIN + rb"\nX-Varnish:", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"^HTTP/1\.1 400 Bad Request\r\n\r\n$", True, VARNISH_PORT),
-    # Ubuntu greets with 31.0 and Debian with 32.0, so a copy from the other one does not count.
+    # Ubuntu 22.04 and 24.04 greet with 31.0 and Debian with 32.0, so there a copy from the other one does not count.
     # The last answer exists only behind the real OK, and must be nothing but the words of rsync: a program of the
     # owner that runs before the transfer can add its own text.
     ("RSYNC_3_2_8", "rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"\d+", rb"3\.2\.7"), RULED % (rb"\d+", rb"3\.2\.8"), True),

@@ -87,6 +87,7 @@ const struct hint hints[] = {
 	{{21, 2121}, "ProFTPD.{0,2000}211 End", "proftpd-dfsg", NULL, "1.3.8"},
 	{{21, 2121}, "ProFTPD", "proftpd-dfsg", NULL, NULL},
 	{{21, 2121}, "Pure-FTPd", "pure-ftpd", NULL, NULL},
+	{{873}, "@RSYNCD: 33", "rsync", "3.5", NULL},
 	{{873}, "@RSYNCD: 32", "rsync", "3.2.7", NULL},
 	{{873}, "@RSYNCD: 31\\.0 \\w", "rsync", "3.2.7", "3.4"},
 	{{873}, "@RSYNCD: 31\\.0\\s", "rsync", NULL, "3.2.7"},
@@ -395,7 +396,7 @@ const struct mark marks[] = {
 		.sure = true,
 		.sure_port = 6081,
 	},
-	/* Ubuntu greets with 31.0 and Debian with 32.0, so a copy from the other one does not count.
+	/* Ubuntu 22.04 and 24.04 greet with 31.0 and Debian with 32.0, so there a copy from the other one does not count.
 	 * The last answer exists only behind the real OK, and must be nothing but the words of rsync: a program of the
 	 * owner that runs before the transfer can add its own text. */
 	{
