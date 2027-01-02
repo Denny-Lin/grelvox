@@ -559,6 +559,15 @@ left = run("--recheck", os.path.join(FOLDER, "left.json"))
 names, older = run("--recheck", os.path.join(FOLDER, "names.json")), run("--recheck", os.path.join(FOLDER, "older.json"))
 forwarded = run("--recheck", os.path.join(FOLDER, "forwarded.json"))
 inner, two = run("--recheck", os.path.join(FOLDER, "container.json")), run("--recheck", os.path.join(FOLDER, "two.json"))
+made_up = {"two servers": [kept(2, b"SSH-2.0-OpenSSH_8.9p1\r\n"), kept(22, b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1\r\n")],
+           "two ports": [kept(22, b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1\r\n"), kept(5672, b"\x07versionS\0\0\0\x063.9.13\x07productS\0\0\0\x08RabbitMQ", "start"),
+                         kept(15672, b"x", "http /"), kept(9999, b"x")]}
+for name, answers in made_up.items():
+    with open(os.path.join(FOLDER, "made-up.json"), "w") as file:
+        json.dump(answers, file)
+    made_up[name] = run("--recheck", os.path.join(FOLDER, "made-up.json"))
+refused = {name: subprocess.run([sys.argv[1], *options], stdout=subprocess.PIPE, stderr=subprocess.PIPE) for name, options in {
+    "answers and a target": ("--recheck", os.path.join(FOLDER, "made-up.json"), "192.0.2.1"), "no value": ("192.0.2.1", "-p")}.items()}
 everything = subprocess.run([sys.argv[1], "--dry-run", "-p", "-", "192.0.2.1"], stdout=subprocess.PIPE).stdout
 new = os.path.join(FOLDER, "new.json")
 one_file = subprocess.run([sys.argv[1], "-q", "--data", sys.argv[2], "--recheck", os.path.join(FOLDER, "two.json"), "-o", new, "--save", os.path.join(FOLDER, ".", "new.json")], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -658,6 +667,11 @@ tests = {
                                                     and not any(f["certainty"] in ("likely", "inferred") and f["source_package"] == "squid" for f in rebuilt["json"]["findings"]),
     "a program made for another release": [h["mixed"] for h in sorted(made_for["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3]))] == [True] * 7 + [False] * 11,
     "how many open ports are not known": "7019 and more" not in listed[20] and "7019\n" in listed[20] and "7019 and more (-v)\n" in listed[21] and "7020" not in listed[21],
+    "each hole counts once, as the surest": ", 0 likely, 0 inferred, " in made_up["two servers"]["text"] and " INFERRED " in made_up["two servers"]["text"] and not made_up["two servers"]["text"].splitlines()[-1].startswith("0 certain"),
+    "a second port of a known program": [host(made_up["two ports"])[key] for key in ("open_ports", "unknown_ports")] == [[22, 5672, 15672, 9999], [9999]],
+    "says probably fixed only if something is": "probably fixed" not in made_up["two servers"]["text"] and "probably fixed" in fixed["text"],
+    "a target that nobody would ask": refused["answers and a target"].returncode == 2 and b"takes no targets" in refused["answers and a target"].stderr,
+    "an option without its value": refused["no value"].returncode == 2 and b"-p needs a value" in refused["no value"].stderr,
     "a computer where all is probably fixed": fixed["json"]["findings"] and all(f["probably_fixed"] for f in fixed["json"]["findings"]) and "No missing update found" in fixed["text"] and "probably fixed, if" in fixed["text"],
     "services that could not be judged are counted": "1 service could not be judged (-v lists them)" in counted["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),

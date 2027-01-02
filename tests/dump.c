@@ -40,6 +40,9 @@ static void print_systems(void)
 		printf("rule %d %s %s\n", (int)marks[i].border, marks[i].source, marks[i].question);
 	for (size_t i = 0; i < n_libraries; i++)
 		printf("rule %d %s %s\n", (int)libraries[i].border, libraries[i].source, libraries[i].question);
+	for (int port = 1; port < 65536; port++)
+		if (same_server(port) || plain_port(port) != port || main_port(port) != port)
+			printf("port %d %d %d %d\n", port, same_server(port), plain_port(port), main_port(port));
 	for (int i = 0; i < SYSTEMS; i++) {
 		const struct system *s = &systems[i];
 		struct tm last;

@@ -14,6 +14,7 @@ import tempfile
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(HERE, "lab"))
+import ask  # noqa: E402
 import see  # noqa: E402
 from order import older  # noqa: E402
 
@@ -36,6 +37,8 @@ def expected():
     """What tests/dump has to print"""
     for i, (_, source, question) in enumerate(RULES):
         yield "rule %d %s %s" % (i, source, question)
+    for port in sorted({*ask.LATE, *see.SAFE, *see.MAIN}):
+        yield "port %d %d %d %d" % (port, ask.LATE.get(port, 0), see.SAFE.get(port, port), see.MAIN.get(port, port))
     for code, its in see.SYSTEMS.items():
         yield from ("%s %s" % (its.family, its.number), its.family, its.number, code, its.released, its.until, its.backport)
         yield from (pattern + see.CHANGED.replace(r"\Z", r"\z") for pattern in (its.ssh_end, its.ssh))
