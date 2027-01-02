@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import patches  # noqa: E402
 
 TODAY = datetime.datetime.now(datetime.timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+POINT = TODAY.replace(hour=0) - datetime.timedelta(days=50)  # the day of a point release of Debian
 SOURCES = ["app", "apache2", "openssh", "redis", "squid", "linux"]
 NAMES = {"jammy": "22.04", "noble": "24.04", "bookworm": "12", "trixie": "13"}
 UBUNTU, DEBIAN = ["jammy", "noble"], ["bookworm", "trixie"]
@@ -42,12 +43,12 @@ class World:
         self.now = TODAY - datetime.timedelta(days=back)
         self.numbers = (0, 1) if back else (0, 1, 2)
         self.days = {1: TODAY - datetime.timedelta(days=100), 2: TODAY - datetime.timedelta(days=5)}
-        # CVE 3 is open, 4 is only repaired by Ubuntu Pro, 5 does not affect Debian. 2 was repaired twice.
+        # CVE 3 is open, 4 is only repaired by Ubuntu Pro, 5 does not affect Debian, 6 is open and only named for Ubuntu Pro. 2 was repaired twice.
         self.repairs = {"CVE-2024-1": 1, "CVE-2024-2": 2 if 2 in self.numbers else None, "CVE-2024-3": None}
 
     cvss = {score: {"type": "CVSS_V3", "score": "CVSS:3.1/" + vector} for score, vector in ((8.1, "AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"), (6.1, "AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"))}
     severity = {"CVE-2024-1": [{**cvss[6.1], "source": "CNA"}, {**cvss[8.1], "source": "NVD"}, {"type": "Ubuntu", "score": "high", "source": "SELF"}], "CVE-2024-2": [{"type": "CVSS_V4", "score": "CVSS:4.0/AV:N"}, cvss[6.1]],
-                "CVE-2024-3": [{"type": "Ubuntu", "score": "low"}], "CVE-2024-4": [{"type": "Ubuntu", "score": "untriaged"}]}
+                "CVE-2024-3": [{"type": "Ubuntu", "score": "low"}], "CVE-2024-4": [{"type": "Ubuntu", "score": "untriaged"}], "CVE-2024-6": []}
 
     def iso(self, number=None, shift=0):
         return ((self.days[number] if number else self.now) + datetime.timedelta(days=shift)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -75,10 +76,12 @@ class World:
             return {"package": {"ecosystem": "Ubuntu:%s%s:LTS" % ("Pro:" if pro else "", NAMES[system]), "name": source}, "versions": [version(system, n) for n in self.numbers] + ["0.9-1"],
                     "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}] + ([{"fixed": one}] if one else [])} for one in fixed]}
         places = [(system, source) for system in UBUNTU for source in SOURCES + ["other"]]
-        for cve, number in {**self.repairs, "CVE-2024-4": None}.items():
+        for cve, number in {**self.repairs, "CVE-2024-4": None, "CVE-2024-6": None}.items():
             rows = [affected(system, source, [version(system, 1), version(system, 2)] if number == 2 else [version(system, number)] if number else [None]) for system, source in places]
             if cve == "CVE-2024-4":
                 rows += [affected(system, source, [version(system, 1) + "+esm1"], True) for system, source in places]
+            if cve in ("CVE-2024-1", "CVE-2024-6"):
+                rows = (rows if number else []) + [affected(system, source, [None], True) for system, source in places]
             yield {"id": "UBUNTU-" + cve, "published": self.iso(1), "modified": self.iso(shift=late), "affected": rows, "severity": self.severity[cve]}
         for name, number, cves in self.notices():
             rows = [affected(system, source, [version(system, number)]) for system, source in places]
@@ -164,7 +167,7 @@ class World:
         if "known_exploited" in path:
             return json.dumps({"dateReleased": self.iso(shift=-10), "vulnerabilities": [{"cveID": cve} for cve in (["CVE-2024-2", "CVE-2024-3"] if 2 in self.numbers else []) + ["CVE-2000-1"]]}).encode()
         if path.endswith("/ChangeLog"):
-            return ("Mon, 01 Sep 2025 - Debian %s.9 released\n======\n\n%s (%s) %s; urgency=medium\n\nSat, 10 Jun 2023 - %s\n" % (NAMES[system], "redis", version(system, 1), system, patches.OLDEST[system])).encode()
+            return ("%s - Debian %s.9 released\n======\n\n%s (%s) %s; urgency=medium\n\nSat, 10 Jun 2023 - %s\n" % (POINT.strftime("%a, %d %b %Y"), NAMES[system], "redis", version(system, 1), system, patches.OLDEST[system])).encode()
         if path.endswith("/Sources.xz"):
             first = host == "snapshot.debian.org" or system in UBUNTU
             return lzma.compress("".join("Package: %s\nBinary: x\nVersion: %s\n\n" % (source, version(system, 0 if first else self.numbers[-1] if "security" in path else 3)) for source in SOURCES
@@ -263,19 +266,25 @@ def main():
     u = [version("jammy", n) for n in range(3)]
     d = [version("bookworm", n) for n in range(3)]
     squid, shop = good["bookworm"]["squid"], good["jammy"]["openssh"]
-    redis, point = good["bookworm"]["redis"]["made"], int(datetime.datetime(2025, 9, 1, tzinfo=datetime.timezone.utc).timestamp())
+    redis, point = good["bookworm"]["redis"]["made"], int(POINT.timestamp())
     made = [int(datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc).timestamp()) + 5, *(seconds[n] - day + 5 for n in (1, 2))]
     week, later = World(10), World(-20)
     sites = {name: ("://" in site and urllib.parse.urlsplit(site).hostname) for name, site in (("usn", patches.USN), ("oval", patches.OVAL), ("tracker", patches.DEBIAN))}
+    now_and_then = []
+
+    def moody(url, page):
+        now_and_then.append(url)
+        return b"{}" if re.search("source_name=(openssh|squid)&", url) else page
+    make(good, broken={"api.launchpad.net": moody})
     checks = {
-        "what Ubuntu repaired": app["fixed"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2]} and app["open"] == ["CVE-2024-3", "CVE-2024-4"],
+        "what Ubuntu repaired": app["fixed"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2]} and app["open"] == ["CVE-2024-3", "CVE-2024-4", "CVE-2024-6"],
         "what only Ubuntu Pro has": app["pro"] == {"CVE-2024-4": u[1] + "+esm1"},
         "the notices": app["notices"] == {"CVE-2024-1": u[1], "CVE-2024-2": u[2], "CVE-2024-4": u[1] + "+esm1"},
         "no version from before the release": sorted(app["versions"]) == sorted([*u, u[1] + "+esm1"]),
         "what Debian repaired": good["bookworm"]["app"]["fixed"] == {"CVE-2024-1": d[1], "CVE-2024-2": d[2]} and good["bookworm"]["app"]["open"] == ["CVE-2024-3"] and sorted(good["bookworm"]["app"]["versions"]) == [*d, version("bookworm", 3)],
         "only the packages that are wanted": all(sorted(good[system]) == sorted(SOURCES) for system in NAMES),
         "the days of Debian": squid["times"] == {d[0]: patches.OUT["bookworm"], d[1]: seconds[1] - seconds[1] % day, d[2]: seconds[2] - seconds[2] % day} and squid["secure"] == {d[0]: None, **{d[n]: squid["times"][d[n]] for n in (1, 2)}},
-        "the days of a point release": good["bookworm"]["redis"]["secure"] == {d[0]: None, d[1]: point, d[2]: None} and good["bookworm"]["redis"]["times"] == {d[0]: patches.OUT["bookworm"], d[1]: min(point, redis[d[1]]), d[2]: redis[d[2]]},
+        "the days of a point release": good["bookworm"]["redis"]["secure"] == {d[0]: None, d[1]: point, d[2]: None} and good["bookworm"]["redis"]["times"] == {d[0]: patches.OUT["bookworm"], d[1]: redis[d[1]], d[2]: redis[d[2]]},
         "an ordinary update of Ubuntu": good["jammy"]["squid"]["secure"] == dict.fromkeys(u) and good["jammy"]["squid"]["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1] + day, u[2]: seconds[2] + day},
         "what the changelog says": redis == {d[0]: made[0], d[1]: made[1], d[2]: made[2]} and sorted(good["bookworm"]["redis"]["past"]) == [*d, version("bookworm", 3)] and sorted(good["bookworm"]["redis"]["built"].values()) == d
         and good["jammy"]["apache2"]["dates"] == {str(seconds[n] - day + 7): u[n] for n in (1, 2)} | {str(made[0] + 2): u[0]},
@@ -294,6 +303,9 @@ def main():
         "without all lists of Debian": make(good, out=[sites["tracker"], sites["oval"], GOOGLE])[0] is patches.Down,
         "without the advisories": same(out=["salsa.debian.org", GOOGLE]), "without the advisories and no earlier file": make(out=["salsa.debian.org", GOOGLE])[0] is patches.Down,
         "only the notices of Canonical are new": same(broken={CANONICAL[0]: lambda url, page: WORLD.archive("xz", "./", [{**entry, "modified": PAST.iso()} for entry in WORLD.ubuntu()])}),
+        "an archive of Ubuntu that is some days behind": make(good, broken={CANONICAL[0]: lambda url, page: WORLD.archive("xz", "./", [{**entry, "modified": WORLD.iso(shift=-20)} for entry in WORLD.ubuntu()])})[0]["about"]["newest"] == WORLD.iso(shift=-20)[:10],
+        "Launchpad gives less than it says": same(broken={"api.launchpad.net": lambda url, page: page if "ws.start" not in url else json.dumps({**json.loads(page), "entries": []}).encode()}),
+        "a site that fails now and then is still asked": any("noble" in url and "=squid" in url for url in now_and_then),
         "GitHub comes before Google": make(good, out=[CANONICAL[0]])[1][GOOGLE] == 0, "Debian's OVAL comes before Google": make(good, out=[sites["tracker"]])[1][GOOGLE] == 0,
         "nobody asks a second site without need": set(make()[1]) == {*CANONICAL, sites["tracker"], "salsa.debian.org", "deb.debian.org", "security.debian.org", "raw.githubusercontent.com", "archive.ubuntu.com", "snapshot.debian.org", "www.cisa.gov"} - {"launchpad.net"},
         "Canonical stands still": old(CANONICAL[0]), "Canonical and GitHub stand still": old(CANONICAL[0], "codeload.github.com"),
@@ -315,7 +327,7 @@ def main():
     }
     for site in ("api.launchpad.net", "changelogs.ubuntu.com", "security.debian.org", "deb.debian.org", "raw.githubusercontent.com"):
         _, asked, took = make(good, out=[site])
-        checks["%s is silent: asked %d times, %d seconds" % (site, asked[site], took)] = asked[site] <= 3 and took < 300
+        checks["%s is silent: asked %d times, %d seconds" % (site, asked[site], took)] = asked[site] <= (1 if site == "changelogs.ubuntu.com" else 3) and took < 300
     os.environ["WITHOUT"] = "a.example b.example"
     for url, wanted in (("https://a.example/x", OSError), ("https://b.example", OSError)):
         try:

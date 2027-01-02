@@ -130,12 +130,15 @@ def two_each(data):
                 del about["fixed"][cve]
 
 
-def back(data):
-    for source, number in (("openssh", 5), ("apache2", 5)):
-        about = data["jammy"][source]
-        first = min(about["past"], key=functools.cmp_to_key(lambda a, b: -1 if check.older(a, b) else 1))
-        for cve in [cve for cve in sorted(about["fixed"])[::-1] if cve != "CVE-2024-6387" and about["fixed"][cve] != first][:number]:
-            about["fixed"][cve] = first
+def some_back(number, *sources):
+    """Repairs of some packages name the release again."""
+    def change(data):
+        for source in sources:
+            about = data["jammy"][source]
+            first = min(about["past"], key=functools.cmp_to_key(lambda a, b: -1 if check.older(a, b) else 1))
+            for cve in [cve for cve in sorted(about["fixed"])[::-1] if cve != "CVE-2024-6387" and about["fixed"][cve] != first][:number]:
+                about["fixed"][cve] = first
+    return change
 
 
 def ago(data, key, days):
@@ -182,7 +185,8 @@ BROKEN = {
     "nothing new from Debian": lambda data: data["about"].update(debian="2026-06-01"), "Ubuntu of a week ago": lambda data: data["about"].update(newest=ago(data, "newest", 7)),
     "Debian of a week ago": lambda data: data["about"].update(debian=ago(data, "debian", 7)), "the state of some days ago": before(5),
     "a day that will come from Debian": lambda data: data["about"].update(debian=ago(data, "debian", -40)), "a version and its repairs gone": before(1),
-    "two repairs less in some packages": two_each, "some repairs went back": back,
+    "two repairs less in some packages": two_each, "four repairs of a package went back": some_back(4, "apache2"), "two repairs in some packages went back": some_back(2, "apache2", "bind9", "openssh", "nginx"),
+    "the newest versions of three packages gone": before(3, repairs=0), "one version and a day less": lambda data: before(1, repairs=0, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "no severity": lambda data: data.pop("severity"), "no list of attacks": lambda data: data.pop("exploited"), "a short list of attacks": lambda data: data.update(exploited=["CVE-2023-44487"]),
     "no words of Ubuntu": lambda data: data.update(severity={**{cve: [None, score] for cve, (_, score) in data["severity"].items()}, "CVE-2024-6387": ["high", 8.1]}),
@@ -208,7 +212,10 @@ def main():
              "another repair of openssh": (lambda data: data["noble"]["openssh"]["fixed"].update({"CVE-2024-6387": "1:1"}), "is not repaired by"),
              "an old entry from Ubuntu": (lambda data: data["about"].update(newest=ago(data, "newest", 40)), "last entry from Ubuntu"),
              "an old entry from Debian": (lambda data: data["about"].update(debian=ago(data, "debian", 40)), "last entry from Debian"),
-             "a day that will come": (lambda data: data["about"].update(date="2099-01-01"), "not of today")}
+             "a day that will come": (lambda data: data["about"].update(date="2099-01-01"), "not of today"),
+             "no words of Ubuntu": (lambda data: data.update(severity={cve: [None, score] for cve, (_, score) in data["severity"].items()}), "too few CVEs have a word"),
+             "no scores": (lambda data: data.update(severity={cve: [word, None] for cve, (word, _) in data["severity"].items()}), "too few CVEs have a score"),
+             "an old list of attacks": (lambda data: data["exploited"].remove("CVE-2023-44487"), "not in the list of attacks")}
     for name, (change, words) in first.items():  # here nothing can be compared
         data = copy.deepcopy(good)
         change(data)
