@@ -678,12 +678,19 @@ def stem(version):
     return re.sub(r"\+deb\d+u\d+$|(?<=ubuntu\d)\.\d+$|(?<=ubuntu\d\d)\.\d+$", "", plain(version))
 
 
+# What in a version names a release. Who builds a package again for another release adds its name at the end.
+MARK = r"(?:deb\d+u|(?:[.~+]|[~+]ubuntu)(?:1[4-9]|2\d)\.(?:04|10)(?!\d)|[.~+](?:trusty|xenial|bionic|focal|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid))"
+OWN_MARKS = {"jammy": r"22\.04(?!\d)|[.~+]jammy", "noble": r"24\.04(?!\d)|[.~+]noble", "bookworm": r"deb12u|[.~+]bookworm", "trixie": r"deb13u|[.~+]trixie"}
+
+
 def is_own_ssh(patches, system, version):
     """Whether an SSH package belongs to this release, also when somebody changed it: 3ubuntu0.10+Fips1"""
     if BACKPORTS[system] in version or re.search(r"~bpo\d", version):
         return BACKPORTS[system] in version
+    if re.search(MARK, version):
+        return bool(re.search("(?:" + OWN_MARKS[system] + ")(?!.*" + MARK + ")", version))
     begins = {stem(v) for v in patches.get(system, {}).get("openssh", {}).get("versions", [])}
-    return REPAIRS[system] in version or any(version.startswith(b) and not re.search(r"\A\d|deb\d+u\d|ubuntu\d|~\d\d\.\d\d", version[len(b):]) for b in begins)
+    return any(version.startswith(b) and not re.search(r"\A\d|ubuntu\d", version[len(b):]) for b in begins)
 
 
 def dated(patches, text):

@@ -1351,6 +1351,11 @@ static int which_release(struct state *s, struct votes *votes)
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 
+/* What in a version names a release. Who builds a package again for another release adds its name at the end. */
+#define MARK "(?:deb\\d+u|(?:[.~+]|[~+]ubuntu)(?:1[4-9]|2\\d)\\.(?:04|10)(?!\\d)|[.~+](?:trusty|xenial|bionic|focal|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid))"
+#define LAST(mark) "(?:" mark ")(?!.*" MARK ")"
+static const char *const own_marks[SYSTEMS] = {LAST("22\\.04(?!\\d)|[.~+]jammy"), LAST("24\\.04(?!\\d)|[.~+]noble"), LAST("deb12u|[.~+]bookworm"), LAST("deb13u|[.~+]trixie")};
+
 /* Whether an SSH package belongs to this release, also when somebody changed it: "3ubuntu0.10+Fips1" */
 static bool is_own_ssh(struct state *s, int system, const char *version)
 {
@@ -1360,12 +1365,12 @@ static bool is_own_ssh(struct state *s, int system, const char *version)
 		return true;
 	if (has("~bpo\\d", bytes(version)))
 		return false;
-	if (strstr(version, repairs[system]))
-		return true;
+	if (has(MARK, bytes(version)))
+		return has(own_marks[system], bytes(version));
 	for (size_t v = 0; about && v < about->n_versions; v++) {
 		const char *begin = stem(s->pool, about->versions[v].name);
 
-		if (starts_with(version, begin) && !has("\\A\\d|deb\\d+u\\d|ubuntu\\d|~\\d\\d\\.\\d\\d", bytes(version + strlen(begin))))
+		if (starts_with(version, begin) && !has("\\A\\d|ubuntu\\d", bytes(version + strlen(begin))))
 			return true;
 	}
 	return false;

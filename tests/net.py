@@ -469,6 +469,16 @@ OTHER = [b"10.0p2 Debian-7~bpo12+1", b"9.2p1 Debian-2~bpo11+1", b"9.6p1 Ubuntu-3
 beside = [b"8.4.16-1~deb13u1", b"8.2.7-1~deb12u1", b"8.3.6-0ubuntu0.24.04.1"]
 with open(os.path.join(FOLDER, "strange.json"), "w") as file:
     json.dump([dict(a, ip="192.0.2.%d" % i) for i, (x, y) in enumerate(zip(OTHER, beside), 1) for a in (kept(2222, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/" + y + b"\r\n\r\n", "http /"))], file)
+AGAIN = [(b"9.6p1 Ubuntu-3ubuntu13.5", x) for x in (b"9.6p1 Ubuntu-3ubuntu13.5~jammy1", b"9.6p1 Ubuntu-3ubuntu13.5+22.04.1", b"9.9p1 Ubuntu-1ubuntu0.24.04.1~22.04.1", b"9.6p1 Ubuntu-3ubuntu135")] \
+    + [(b"10.0p2 Debian-7+deb13u1", b"10.0p2 Debian-7+deb13u1~deb12u1"), (b"9.2p1 Debian-2+deb12u3", b"9.2p1 Debian-2+deb12u3~deb11u1")]  # a package built again for another release
+with open(os.path.join(FOLDER, "again.json"), "w") as file:
+    json.dump([dict(a, ip="192.0.2.%d" % i) for i, (x, y) in enumerate(AGAIN, 1) for a in (kept(22, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), kept(2222, b"SSH-2.0-OpenSSH_" + y + b"\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /"))], file)
+rebuilt = run("--recheck", os.path.join(FOLDER, "again.json"))
+listed = {}
+for n in (20, 21):
+    with open(os.path.join(FOLDER, "ports.json"), "w") as file:
+        json.dump([kept(7000 + i, b"who are you\r\n") for i in range(n)], file)
+    listed[n] = run("--recheck", os.path.join(FOLDER, "ports.json"))["text"]
 strange = run("--recheck", os.path.join(FOLDER, "strange.json"))
 counted = run("--recheck", os.path.join(FOLDER, "counted.json"))
 left = run("--recheck", os.path.join(FOLDER, "left.json"))
@@ -556,6 +566,9 @@ tests = {
                                         and ("  %d services could not be judged (-v lists them)\n" % n in t) == (more and not v) for (n, more, v), t in many.items()),
     "a changed SSH server of the same release": len(changed["json"]["hosts"]) == 4 and not any(h["mixed"] for h in changed["json"]["hosts"]) and "different systems" not in changed["text"],
     "an SSH server made for another release": [h["mixed"] for h in strange["json"]["hosts"]] == [True] * 3,
+    "an SSH server built again for another release": all(h["system"] and h["mixed"] for h in rebuilt["json"]["hosts"]) and len(rebuilt["json"]["hosts"]) == len(AGAIN)
+                                                    and not any(f["certainty"] in ("likely", "inferred") and f["source_package"] == "squid" for f in rebuilt["json"]["findings"]),
+    "how many open ports are not known": "7019 and more" not in listed[20] and "7019\n" in listed[20] and "7019 and more (-v)\n" in listed[21] and "7020" not in listed[21],
     "a computer where all is probably fixed": fixed["json"]["findings"] and all(f["probably_fixed"] for f in fixed["json"]["findings"]) and "No missing update found" in fixed["text"] and "probably fixed, if" in fixed["text"],
     "services that could not be judged are counted": "1 service could not be judged (-v lists them)" in counted["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
