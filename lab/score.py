@@ -23,7 +23,7 @@ import ask
 import see
 from order import older
 
-CODENAMES = {"u22": "jammy", "u24": "noble", "d12": "bookworm", "d13": "trixie"}
+CODENAMES = {about.family[0].lower() + about.number[:2]: code for code, about in see.SYSTEMS.items()}  # {"u22": "jammy"}: how the computers of the lab are called
 # Port: name of the protocol and the source packages behind it, by role of the computer ("" is all).
 PORTS = {
     21: ("FTP", {"": "vsftpd", "m": "proftpd-dfsg"}), 2121: ("FTP", {"": "pure-ftpd"}), 22: ("SSH", {"": "openssh"}), 2222: ("SSH", {"": "dropbear"}),
@@ -78,7 +78,7 @@ def truths(work, patches):
                     continue
                 about = patches[system].get(source, {"fixed": {}, "notices": {}, "open": []})
                 first = {c for c in about["fixed"] if see.misses(about, c, version)}
-                second = {c for c, v in about["notices"].items() if "esm" not in v and older(version, v)} if system in ("jammy", "noble") else first
+                second = {c for c, v in about["notices"].items() if "esm" not in v and older(version, v)} if see.SYSTEMS[system].family == "Ubuntu" else first
                 # A notice is only a second opinion where it speaks about the CVE at all.
                 unclear = {c for c in first ^ second if c in about["notices"] and c in about["fixed"]} | (second - set(about["fixed"]))
                 out.setdefault((name, port), {})[source] = (version, first - unclear, unclear, set(about["open"]) | {c for c, v in about.get("pro", {}).items() if c not in about["fixed"] and older(version, v)})

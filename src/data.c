@@ -1,5 +1,5 @@
 /* Reads the patch data of the distributions, and compares versions */
-#include "grelvox.h"
+#include "rules.h"
 
 #include <ctype.h>
 #include <curl/curl.h>
@@ -9,10 +9,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
-const char *const system_code[SYSTEMS] = {"jammy", "noble", "bookworm", "trixie"};
-const char *const system_name[SYSTEMS] = {"Ubuntu 22.04", "Ubuntu 24.04", "Debian 12", "Debian 13"};
 const char *const severity_word[SEVERITIES] = {"critical", "high", "medium", "low", "negligible"};
-const char *const system_kin[SYSTEMS] = {"ubuntu", "ubuntu", "debian", "debian"};
 
 static int order(char c)
 {
@@ -267,7 +264,7 @@ static void read_source(struct pool *pool, const struct json *from, struct sourc
 				struct fix *fix = &out->fixes[out->n_fixes++];
 
 				*fix = (struct fix){.cve = fixed->names[i].p, .version = fixed->in[i].words.p, .pro = words_at(pro, fixed->names[i].p)};
-				rate(fix, ratings, !strcmp(system_kin[out->system], "ubuntu"));
+				rate(fix, ratings, !strcmp(systems[out->system].family, "Ubuntu"));
 			}
 		qsort(out->fixes, out->n_fixes, sizeof(*out->fixes), by_cve);
 	}
@@ -305,11 +302,11 @@ void load_data(struct data *data, const char *path)
 	read_ratings(pool, all, &ratings);
 	data->knows_attacks = ratings.attacks;
 	for (int system = 0; system < SYSTEMS; system++) {
-		const struct json *from = at(all, system_code[system]);
+		const struct json *from = at(all, systems[system].code);
 		struct source *out;
 
 		if (!from || from->kind != OBJECT || !from->n)
-			die("%s: no data about %s", path, system_name[system]);
+			die("%s: no data about %s", path, systems[system].name);
 		out = take(pool, from->n * sizeof(*out));
 		for (size_t i = 0; i < from->n; i++) {
 			out[i].name = from->names[i].p;
@@ -402,7 +399,7 @@ bool update_data(const char *url, const char *path)
 		for (size_t k = 0; k < data.n_sources[i]; k++)
 			fixes += data.sources[i][k].n_fixes;
 		if (fixes < 1000) /* each release has several thousand */
-			die("%s: almost no repairs for %s, so the old data stays", url, system_name[i]);
+			die("%s: almost no repairs for %s, so the old data stays", url, systems[i].name);
 	}
 	if (!read_day(data.date, &date))
 		die("%s: it does not say how old it is, so the old data stays", url);

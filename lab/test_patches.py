@@ -27,8 +27,9 @@ import patches  # noqa: E402
 TODAY = datetime.datetime.now(datetime.timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
 POINT = TODAY.replace(hour=0) - datetime.timedelta(days=50)  # the day of a point release of Debian
 SOURCES = ["app", "apache2", "openssh", "redis", "squid", "linux"]
-NAMES = {"jammy": "22.04", "noble": "24.04", "bookworm": "12", "trixie": "13"}
-UBUNTU, DEBIAN = ["jammy", "noble"], ["bookworm", "trixie"]
+POSTGRES = (14, 15, 16, 17)  # wanted too, and no site has them
+NAMES = {code: about.number for code, about in patches.see.SYSTEMS.items()}
+UBUNTU, DEBIAN = patches.CODES["Ubuntu"], patches.CODES["Debian"]
 ROWS = re.findall(r"^ {10}- ([a-z].*\.[a-z]+)$", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "data.yml")).read(), re.M)
 
 
@@ -239,7 +240,7 @@ def make(earlier=None, out=(), broken=None, least=None, taken_back=0):
             with open(paths[1], "w") as file:
                 json.dump(earlier, file)
         before = sys.argv, sys.stdin
-        sys.argv, sys.stdin = ["patches.py", *paths], io.StringIO("".join("- %s -\n" % source for source in SOURCES))
+        sys.argv, sys.stdin = ["patches.py", *paths], io.StringIO("".join("- %s -\n" % source for source in SOURCES + ["postgresql-%d" % major for major in POSTGRES]))
         try:
             with contextlib.redirect_stdout(SAID):
                 patches.main()
@@ -353,7 +354,7 @@ def main():
         "what the changelog says": redis == {d[0]: made[0], d[1]: made[1], d[2]: made[2]} and sorted(good["bookworm"]["redis"]["past"]) == [*d, version("bookworm", 3)] and sorted(good["bookworm"]["redis"]["built"].values()) == d
         and good["jammy"]["apache2"]["dates"] == {str(seconds[n] - day + 7): u[n] for n in (1, 2)} | {str(made[0] + 2): u[0]},
         "the days of Ubuntu": shop["times"] == {u[0]: patches.OUT["jammy"], u[1]: seconds[1], u[2]: seconds[2]} and shop["secure"] == {u[0]: None, u[1]: seconds[1], u[2]: seconds[2]},
-        "the lines of PostgreSQL": good["postgres lines"] == {str(major): {"2": ["%d.0" % major, "%d.1" % major], "3": ["%d.2" % major]} for major in (14, 15, 16, 17)},
+        "the lines of PostgreSQL": good["postgres lines"] == {str(major): {"2": ["%d.0" % major, "%d.1" % major], "3": ["%d.2" % major]} for major in POSTGRES},
         "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1], "CVE-2024-4": ["medium", None]} and good["exploited"] == ["CVE-2024-2"] and good["about"]["attacks"] == WORLD.iso(shift=-10)[:10],
         "published scores": {vector: patches.score("CVSS:3.%s" % vector) for vector in SCORES} == SCORES and patches.score("CVSS:4.0/AV:N/AC:L") is None and patches.score("AV:N/AC:L/Au:N/C:P/I:P/A:P") is None,
         "other names for the kinds of severity": same(broken={CANONICAL[0]: unrated}),

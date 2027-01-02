@@ -4,7 +4,7 @@ name: Program
 
 on:
   push:
-    paths: ["src/**", "tests/**", lab/see.py, lab/ask.py, "lab/ports*", "docs/**", Makefile, .github/workflows/program.yml]
+    paths: ["src/**", "tests/**", lab/see.py, lab/systems.py, lab/ask.py, "lab/ports*", "docs/**", Makefile, .github/workflows/program.yml]
   workflow_dispatch:
   schedule:
     - cron: "23 11 1 * *"  # each month, after the lab

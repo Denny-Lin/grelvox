@@ -16,7 +16,7 @@ import check  # noqa: E402
 
 def empty(part, *sources):
     def change(data):
-        for system in check.LEAST:
+        for system in check.SYSTEMS:
             for source in sources or data[system]:
                 if part in data[system].get(source, {}):
                     data[system][source][part] = {}
@@ -43,7 +43,7 @@ def many(data):
 def each(part, change):
     """Does something to this part of every package."""
     def all_of_them(data):
-        for system in check.LEAST:
+        for system in check.SYSTEMS:
             for about in data[system].values():
                 if about.get(part):
                     about[part] = change(about[part])
@@ -93,7 +93,7 @@ def before(number, repairs=2, **days):
     """The state of some days ago: the newest version of some packages and its repairs are gone."""
     def change(data):
         data["about"].update(days)
-        for system in check.LEAST:
+        for system in check.SYSTEMS:
             for source in [source for source, about in sorted(data[system].items()) if source != "linux" and len(about.get("past") or ()) > 1][:number]:
                 about = data[system][source]
                 last = check.newest(about["past"])

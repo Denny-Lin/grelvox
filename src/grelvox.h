@@ -85,8 +85,12 @@ void write_words(FILE *to, const char *words); /* with quotes */
 
 /* ---- data.c: what the distributions have repaired ---- */
 
-enum { SYSTEMS = 4 };
-extern const char *const system_code[SYSTEMS], *const system_name[SYSTEMS], *const system_kin[SYSTEMS];
+/* One for each file in the list */
+#define SYSTEM(...) + 1
+enum { SYSTEMS = 0
+#include "systems/list.h"
+};
+#undef SYSTEM
 
 struct fix {
 	const char *cve, *version;
