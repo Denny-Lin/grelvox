@@ -71,7 +71,7 @@ bool is_behind(struct state *s, int port)
 }
 
 /* A program that shows only what it is */
-void judge_hints(struct state *s, const struct seen *seen, const int *own, size_t n_own)
+void judge_hints(struct state *s, const struct seen *seen)
 {
 	const struct answer *answer = seen->answer;
 	struct list found = {0};
@@ -99,7 +99,7 @@ void judge_hints(struct state *s, const struct seen *seen, const int *own, size_
 
 			if (!same_words(about->name, hint->source) && !(same_words(hint->source, "postgresql") && same_words(family_of(s->pool, about->name), "postgresql")))
 				continue;
-			if (starts_with(about->name, "tomcat") && !on_port(own, n_own, answer->port))
+			if (starts_with(about->name, "tomcat") && !on_port(s->tomcats, s->n_tomcats, answer->port))
 				continue;
 			if (!has_family(s, answer->port, family_of(s->pool, about->name)) && judge_release(s->pool, about, hint->least, hint->below, &said))
 				set_said(s, answer->port, answer->udp, about->name, said);

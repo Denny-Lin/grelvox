@@ -18,7 +18,7 @@ endif
 ALL_CFLAGS = -std=c11 -D_GNU_SOURCE -D_DARWIN_C_SOURCE $(WARN) $(HARD) $(INCLUDES) $(CFLAGS)
 ALL_LIBS = $(LINKS) -lpthread -lm
 
-OBJECTS = src/answers.o src/ask.o src/below.o src/data.o src/dates.o src/json.o src/missing.o src/names.o src/net.o src/out.o src/ports.o src/rules.o src/see.o src/shown.o src/signs.o src/system.o src/updated.o src/util.o
+OBJECTS = src/answers.o src/ask.o src/data.o src/dates.o src/json.o src/kernel.o src/library.o src/missing.o src/names.o src/net.o src/out.o src/ports.o src/rules.o src/see.o src/shown.o src/signs.o src/system.o src/updated.o src/util.o
 
 grelvox: src/main.o $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)

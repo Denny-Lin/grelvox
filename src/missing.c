@@ -41,59 +41,73 @@ static void set_about(struct pool *pool, struct said *said, struct source *about
 	said->guess = take(pool, about->n_fixes + 1);
 }
 
+/* The source that a version belongs to. Some have the number in their name: mariadb-10.6 */
+static struct source *source_with(struct pool *pool, const struct data *data, int system, const char *source, const char *version)
+{
+	struct source *about = source_of(data, system, source);
+	const char *dot, *end;
+
+	if (about || system < 0)
+		return about;
+	dot = strchr(version, '.');
+	end = dot ? strchr(dot + 1, '.') : NULL;
+	return source_of(data, system, words(pool, "%s-%.*s", source, (int)(end ? (size_t)(end - version) : strlen(version)), version));
+}
+
+/* The packages with this name, apart from the number in front */
+static struct list same_packages(struct pool *pool, const struct version *versions, size_t n, const char *version)
+{
+	const char *mine = plain(pool, version);
+	struct list out = {0};
+
+	for (size_t i = 0; i < n; i++)
+		if (same_words(versions[i].plain, mine))
+			add_word(pool, &out, versions[i].name);
+	return out;
+}
+
+/* Adds the packages of one of these versions of the project */
+static void add_possible(struct pool *pool, struct list *to, const struct version *versions, size_t n, const struct list *shown)
+{
+	for (size_t i = 0; i < n; i++)
+		if (is_start(versions[i].upstream, shown->in[0]) || in_list(shown, versions[i].upstream))
+			add_word(pool, to, versions[i].name);
+}
+
 /* "others": more versions of the project that are possible */
 struct said judge_version(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others)
 {
 	struct said out = {.source = source, .version = version, .system = system, .kind = UPSTREAM};
-	struct source *about = source_of(data, system, source);
-	const char *mine = plain(pool, version);
-	struct list same = {0};
+	struct source *about = source_with(pool, data, system, source, version);
+	struct list same, shown = {0};
 	bool is_package = strchr(version, '-') != NULL;
 
-	if (!about && system >= 0) {
-		const char *dot = strchr(version, '.'), *end = dot ? strchr(dot + 1, '.') : NULL;
-
-		about = source_of(data, system, words(pool, "%s-%.*s", source, (int)(end ? (size_t)(end - version) : strlen(version)), version));
-	}
 	if (!about) { /* No fix is known for any version of it, so nothing tells whether the package is of the distribution. */
 		out.kind = is_package ? UNLISTED : UPSTREAM;
 		out.unknown = true;
 		return out;
 	}
 	set_about(pool, &out, about);
-	for (size_t i = 0; i < about->n_versions; i++)
-		if (same_words(about->versions[i].plain, mine))
-			add_word(pool, &same, about->versions[i].name);
+	add_word(pool, &shown, version);
+	for (size_t i = 0; i < n_others; i++)
+		add_word(pool, &shown, others[i]);
+	same = same_packages(pool, about->versions, about->n_versions, version);
 	if (!same.n)
-		for (size_t i = 0; i < about->n_past; i++)
-			if (same_words(about->past[i].plain, mine))
-				add_word(pool, &same, about->past[i].name);
+		same = same_packages(pool, about->past, about->n_past, version);
 	if (same.n) {
 		out.kind = EXACT;
 	} else if (is_package) {
 		out.kind = FOREIGN;
 	} else {
-		for (int past = 0; past < 2; past++) {
-			const struct version *from = past ? about->past : about->versions;
-
-			for (size_t i = 0; i < (past ? about->n_past : about->n_versions); i++) {
-				bool fits = is_start(from[i].upstream, version);
-
-				for (size_t k = 0; k < n_others; k++)
-					fits = fits || same_words(from[i].upstream, others[k]);
-				if (fits)
-					add_word(pool, &same, from[i].name);
-			}
-		}
+		add_possible(pool, &same, about->versions, about->n_versions, &shown);
+		add_possible(pool, &same, about->past, about->n_past, &shown);
 	}
 	if (!same.n) {
 		out.unknown = true;
 		return out;
 	}
 	out.has_group = true;
-	add_word(pool, &out.group, version);
-	for (size_t i = 0; i < n_others; i++)
-		add_word(pool, &out.group, others[i]);
+	out.group = shown;
 	for (size_t i = 0; i < same.n; i++)
 		add_word(pool, &out.group, same.in[i]);
 	weigh_fixes(&out, &same, CERTAIN);

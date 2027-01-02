@@ -46,6 +46,10 @@ struct state {
 	const struct data *data;
 	struct seen *seen;
 	size_t n_seen;
+	struct votes votes;
+	bool confirmed; /* its SSH server belongs to the release */
+	const int *tomcats; /* the ports where Tomcat itself answers */
+	size_t n_tomcats;
 	struct verdict v;
 	size_t room;
 };
@@ -94,24 +98,27 @@ bool judge_release(struct pool *pool, struct source *about, const char *least, c
 
 int *direct_ports(struct state *s, size_t *n);
 bool is_behind(struct state *s, int port);
-void judge_hints(struct state *s, const struct seen *seen, const int *own, size_t n_own);
+void judge_hints(struct state *s, const struct seen *seen);
 void apply_terrapin(struct state *s);
 void apply_marks(struct state *s);
 void find_started(struct state *s);
 
-/* ---- below.c: what the services stand on: the libraries for TLS and the kernel ---- */
+/* ---- library.c: the library for TLS that the services use ---- */
 
 void find_libraries(struct state *s);
+
+/* ---- kernel.c: the kernel that runs ---- */
+
 void find_kernels(struct state *s);
 
 /* ---- updated.c: when the computer was last updated, and what follows from that ---- */
 
-void guess_by_update(struct state *s, struct said **list, size_t n_list);
+void guess_by_update(struct state *s, struct said **list, size_t n);
 
 /* ---- system.c: which release of Ubuntu or Debian the computer has ---- */
 
-int which_release(struct state *s, struct votes *votes);
-bool confirm_release(struct state *s, const struct votes *votes);
+int which_release(struct state *s);
+bool confirm_release(struct state *s);
 bool is_mixed(struct state *s);
 bool are_apart(struct pool *pool, const struct voice *voices, size_t n);
 

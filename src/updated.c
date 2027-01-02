@@ -63,98 +63,138 @@ static struct line *lines_of_updates(struct pool *pool, const struct source *abo
 	return out;
 }
 
+/* One program of the computer, with the packages that are possible for it */
+struct part {
+	struct said *said;
+	bool exact; /* only an exact package tells the time: the version of a project can come from a container */
+	struct line *lines; /* when each of the packages was the newest */
+	size_t n_lines;
+	struct list fits; /* those that were at the time of the last update */
+};
+
+/* The times in which the last update can have been */
+struct spans {
+	struct span *in;
+	size_t n;
+};
+
+static struct part read_part(const struct state *s, struct said *said)
+{
+	struct part part = {.said = said};
+	struct list mine = {0};
+	size_t n;
+
+	part.exact = said->kind == EXACT || (said->how && (same_words(said->how, "date") || same_words(said->how, "build")));
+	if (part.exact)
+		add_word(s->pool, &mine, plain(s->pool, said->version));
+	for (size_t i = 0; !part.exact && i < said->group.n; i++)
+		add_word(s->pool, &mine, plain(s->pool, said->group.in[i]));
+	part.lines = lines_of_updates(s->pool, source_of(s->data, s->v.system, said->source), &n);
+	for (size_t i = 0; i < n; i++) {
+		struct line line = part.lines[i];
+
+		if (!in_list(&mine, plain(s->pool, line.version)))
+			continue;
+		line.made -= SLACK / 2.0;
+		/* a kernel or a library (no port) that still runs says nothing about what was installed after it */
+		line.following = said->port ? line.following + SLACK / 2.0 : INFINITY;
+		part.lines[part.n_lines++] = line;
+	}
+	return part;
+}
+
+static void add_span(struct spans *spans, struct span one)
+{
+	if (one.from > one.to)
+		return;
+	for (size_t i = 0; i < spans->n; i++)
+		if (spans->in[i].from == one.from && spans->in[i].to == one.to)
+			return;
+	spans->in[spans->n++] = one;
+}
+
+/* What is left of the times if this program was there too */
+static struct spans narrow(struct pool *pool, const struct spans *spans, const struct part *part)
+{
+	struct spans out = {.in = take(pool, spans->n * part->n_lines * sizeof(*out.in))};
+
+	for (size_t i = 0; i < spans->n; i++)
+		for (size_t k = 0; k < part->n_lines; k++)
+			add_span(&out, (struct span){fmax(spans->in[i].from, part->lines[k].made), fmin(spans->in[i].to, part->lines[k].following)});
+	return out;
+}
+
+static void find_fits(struct pool *pool, struct part *part, const struct spans *spans)
+{
+	for (size_t k = 0; k < part->n_lines; k++)
+		for (size_t i = 0; i < spans->n; i++)
+			if (part->lines[k].made <= spans->in[i].to && spans->in[i].from <= part->lines[k].following)
+				add_word(pool, &part->fits, part->lines[k].version);
+}
+
+static void set_span(struct verdict *v, const struct spans *spans)
+{
+	v->from = INFINITY;
+	v->to = -INFINITY;
+	for (size_t i = 0; i < spans->n; i++) {
+		v->from = fmin(v->from, spans->in[i].from);
+		v->to = fmax(v->to, spans->in[i].to);
+	}
+	v->has_span = v->from > -INFINITY;
+}
+
+/* Parts the MAYBE of one program: what all packages miss that fit the time, and what none of them misses */
+static void guess_part(struct pool *pool, const struct part *part)
+{
+	struct said *said = part->said;
+	struct list same = {0};
+
+	if (said->kind == EXACT || !said->about)
+		return;
+	for (size_t i = 0; i < part->fits.n; i++)
+		if (!said->has_weak || in_list(&said->weak, part->fits.in[i])) /* "weak": from an answer that a setting can change too */
+			add_word(pool, &same, part->fits.in[i]);
+	if (!same.n) /* the program is from another time, or the owner set something */
+		return;
+	for (size_t i = 0; i < said->group.n; i++)
+		if (strstr(said->group.in[i], "esm")) /* those for subscribers of Ubuntu have no day */
+			add_word(pool, &same, said->group.in[i]);
+	for (size_t f = 0; f < said->about->n_fixes; f++) {
+		size_t missing = 0;
+
+		if (said->level[f] != MAYBE)
+			continue;
+		for (size_t i = 0; i < same.n; i++)
+			missing += is_missing(&said->about->fixes[f], same.in[i]);
+		said->guess[f] = missing == same.n ? GUESS_MISSING : !missing ? GUESS_FIXED : 0;
+	}
+}
+
 /* Parts the MAYBE of a computer by the time of its last update, which its exact packages tell. In public error reports of
  * Ubuntu, 860 such words on a missing fix for 26 computers that were behind: 98 of 100 were true, and one computer had wrong
  * ones. Only two of the 26 were servers, so for servers nothing is proven. None had Debian.
  * It is wrong for a program that was installed or updated alone or held back, and for one in a container or on a computer
  * behind this one: often nothing seen from outside shows that. */
-void guess_by_update(struct state *s, struct said **list, size_t n_list)
+void guess_by_update(struct state *s, struct said **list, size_t n)
 {
-	struct pool *pool = s->pool;
-	struct span *spans = take(pool, sizeof(*spans)); /* when the last update can have been */
-	struct line **lines = take(pool, n_list * sizeof(*lines));
-	size_t *n_lines = take(pool, n_list * sizeof(*n_lines)), n_spans = 1;
-	struct list *fits = take(pool, n_list * sizeof(*fits));
+	struct part *parts = take(s->pool, n * sizeof(*parts));
+	struct span always = {-INFINITY, INFINITY};
+	struct spans spans = {&always, 1};
 
-	spans[0] = (struct span){-INFINITY, INFINITY};
-	for (size_t i = 0; i < n_list; i++) {
-		const struct said *said = list[i];
-		/* Only an exact package tells the time: a program that shows the version of its project can come from a container. */
-		bool exact = said->kind == EXACT || (said->how && (same_words(said->how, "date") || same_words(said->how, "build")));
-		struct list mine = {0};
-		size_t n, kept = 0;
-		struct line *line = lines_of_updates(pool, source_of(s->data, s->v.system, said->source), &n);
-
-		if (exact)
-			add_word(pool, &mine, plain(pool, said->version));
-		for (size_t k = 0; !exact && k < said->group.n; k++)
-			add_word(pool, &mine, plain(pool, said->group.in[k]));
-		for (size_t k = 0; k < n; k++)
-			if (in_list(&mine, plain(pool, line[k].version))) {
-				line[kept] = line[k];
-				line[kept].made -= SLACK / 2.0;
-				/* a kernel or a library (no port) that still runs says nothing about what was installed after it */
-				line[kept].following = said->port ? line[kept].following + SLACK / 2.0 : INFINITY;
-				kept++;
-			}
-		lines[i] = line;
-		n_lines[i] = kept;
-		if (exact && kept && !said->through) {
-			struct span *next = take(pool, n_spans * kept * sizeof(*next));
-			size_t n_next = 0;
-
-			for (size_t a = 0; a < n_spans; a++)
-				for (size_t k = 0; k < kept; k++) {
-					struct span one = {fmax(spans[a].from, line[k].made), fmin(spans[a].to, line[k].following)};
-					bool twice = false;
-
-					for (size_t b = 0; b < n_next; b++)
-						twice = twice || (next[b].from == one.from && next[b].to == one.to);
-					if (one.from <= one.to && !twice)
-						next[n_next++] = one;
-				}
-			spans = next;
-			n_spans = n_next;
-		}
+	for (size_t i = 0; i < n; i++) {
+		parts[i] = read_part(s, list[i]);
+		if (parts[i].exact && parts[i].n_lines && !list[i]->through)
+			spans = narrow(s->pool, &spans, &parts[i]);
 	}
-	s->v.mixed = !n_spans;
-	for (size_t i = 0; i < n_list; i++) {
-		for (size_t k = 0; k < n_lines[i]; k++)
-			for (size_t a = 0; a < n_spans; a++)
-				if (lines[i][k].made <= spans[a].to && spans[a].from <= lines[i][k].following)
-					add_word(pool, &fits[i], lines[i][k].version);
-		if (n_lines[i] && !fits[i].n && !list[i]->through)
+	s->v.mixed = !spans.n;
+	for (size_t i = 0; i < n; i++) {
+		find_fits(s->pool, &parts[i], &spans);
+		if (parts[i].n_lines && !parts[i].fits.n && !list[i]->through)
 			s->v.mixed = true;
 	}
 	if (s->v.mixed)
 		return;
-	s->v.from = INFINITY;
-	s->v.to = -INFINITY;
-	for (size_t a = 0; a < n_spans; a++) {
-		s->v.from = fmin(s->v.from, spans[a].from);
-		s->v.to = fmax(s->v.to, spans[a].to);
-	}
-	s->v.has_span = s->v.from > -INFINITY;
-	for (size_t i = 0; i < n_list; i++) {
-		struct said *said = list[i];
-		struct list same = {0};
-
-		for (size_t k = 0; k < fits[i].n; k++)
-			if (!said->has_weak || in_list(&said->weak, fits[i].in[k])) /* "weak": from an answer that a setting can change too */
-				add_word(pool, &same, fits[i].in[k]);
-		if (said->kind == EXACT || !same.n || !said->about) /* without one the program is from another time, or the owner set something */
-			continue;
-		for (size_t k = 0; k < said->group.n; k++)
-			if (strstr(said->group.in[k], "esm")) /* those for subscribers of Ubuntu have no day */
-				add_word(pool, &same, said->group.in[k]);
-		for (size_t f = 0; f < said->about->n_fixes; f++) {
-			size_t missing = 0;
-
-			if (said->level[f] != MAYBE)
-				continue;
-			for (size_t k = 0; k < same.n; k++)
-				missing += is_missing(&said->about->fixes[f], same.in[k]);
-			said->guess[f] = missing == same.n ? GUESS_MISSING : !missing ? GUESS_FIXED : 0;
-		}
-	}
+	set_span(&s->v, &spans);
+	for (size_t i = 0; i < n; i++)
+		guess_part(s->pool, &parts[i]);
 }
