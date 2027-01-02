@@ -16,19 +16,23 @@ static void print_bytes(struct bytes data)
 
 static size_t count_udp(const struct work *w)
 {
-	struct pool pool = {0};
+	struct pool pool = { 0 };
 	struct question question;
 	size_t n = 0;
 
 	for (size_t i = 0; i < w->n_udp_ports; i++)
-		n += question_for_udp(&pool, w->udp_ports[i], &question) && (w->options.level > 1 || !is_careful(w->udp_ports[i], question.name));
+		n += question_for_udp(&pool, w->udp_ports[i], &question) &&
+		     (w->options.level > 1 || !is_careful(w->udp_ports[i], question.name));
 	drop(&pool);
 	return n;
 }
 
-static void print_question(const struct work *w, int port, bool udp, const struct question *question)
+static void print_question(const struct work *w, int port, bool udp,
+			   const struct question *question)
 {
-	static const char *const kinds[] = {"send ", "wait", "connect again", "start TLS", "start TLS", "send what fits to the answer"};
+	static const char *const kinds[] = { "send ",	      "wait",
+					     "connect again", "start TLS",
+					     "start TLS",     "send what fits to the answer" };
 
 	if (w->options.level < 2 && is_careful(port, question->name))
 		return;
@@ -49,11 +53,11 @@ static bool is_only_greeting(const struct questions *all)
 
 void dry_run(const struct work *w)
 {
-	struct pool pool = {0};
+	struct pool pool = { 0 };
 	size_t few = 0;
 
 	printf("%zu address%s, at each of them %zu TCP ports. What is asked where a port is open, and at %zu ports with UDP:\n",
-		w->targets.n, w->targets.n == 1 ? "" : "es", w->n_ports, count_udp(w));
+	       w->targets.n, w->targets.n == 1 ? "" : "es", w->n_ports, count_udp(w));
 	for (size_t i = 0; i < w->n_ports; i++) {
 		struct questions all = questions_for(&pool, w->targets.in[0].ip, w->ports[i]);
 
@@ -71,6 +75,7 @@ void dry_run(const struct work *w)
 			print_question(w, w->udp_ports[i], true, &question);
 	}
 	if (few)
-		printf("... and the other %zu ports with TCP only get a connection that waits for a greeting\n", few);
+		printf("... and the other %zu ports with TCP only get a connection that waits for a greeting\n",
+		       few);
 	drop(&pool);
 }

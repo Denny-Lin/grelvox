@@ -1,4 +1,5 @@
-/* What the files share that judge the answers. see.c calls the others: see() there shows the order. */
+/* What the files share that judge the answers. see.c calls the others: see() there shows the order.
+ */
 #ifndef JUDGE_H
 #define JUDGE_H
 
@@ -26,8 +27,8 @@ struct voice {
 	const char *program;
 };
 
-/* Which release it is: each exact package has 100 votes, a date 50, a name 5, a version of the project 3. The SSH server
- * at port 22 has 10,000. */
+/* Which release it is: each exact package has 100 votes, a date 50, a name 5, a version of the
+ * project 3. The SSH server at port 22 has 10,000. */
 struct votes {
 	int of[SYSTEMS];
 	bool voted[SYSTEMS], proof[SYSTEMS], dates[SYSTEMS], words[SYSTEMS];
@@ -82,7 +83,8 @@ extern const char *const build_sources[2]; /* programs that show a build number 
 struct dated *dated_packages(const struct state *s, const struct seen *seen, size_t *n);
 const char *built_package(struct pool *pool, const struct source *about, const struct seen *seen);
 
-/* ---- missing.c: what is said about one program: which repairs it misses, and how certain that is ---- */
+/* ---- missing.c: what is said about one program: which repairs it misses, and how certain that is
+ * ---- */
 
 struct verdict *verdict_of(struct state *s, int port, const char *source);
 void set_verdict(struct state *s, int port, bool udp, const char *source, struct verdict verdict);
@@ -91,10 +93,14 @@ bool is_missing(const struct fix *fix, const char *version);
 void weigh_fixes(struct verdict *verdict, const struct list *same, int all);
 void lower_certainty(struct verdict *verdict, int from, int to);
 void never_certain(struct verdict *verdict);
-struct verdict judge_version(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others);
-bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below, struct verdict *out);
+struct verdict judge_version(struct pool *pool, const struct data *data, int system,
+			     const char *source, const char *version, const char *const *others,
+			     size_t n_others);
+bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below,
+		   struct verdict *out);
 
-/* ---- signs.c: signs that leave fewer packages: answers that a repair has changed, and the time of the start ---- */
+/* ---- signs.c: signs that leave fewer packages: answers that a repair has changed, and the time of
+ * the start ---- */
 
 int *direct_ports(struct state *s, size_t *n);
 bool is_behind(struct state *s, int port);

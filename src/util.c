@@ -14,9 +14,13 @@ const char *remove_if_dying;
 
 size_t letter(const char *from, unsigned *code)
 {
-	static const unsigned least[] = {0, 0, 0x80, 0x800, 0x10000};
+	static const unsigned least[] = { 0, 0, 0x80, 0x800, 0x10000 };
 	const unsigned char *p = (const unsigned char *)from;
-	size_t n = p[0] < 0x80 ? 1 : p[0] >= 0xc2 && p[0] < 0xe0 ? 2 : p[0] >= 0xe0 && p[0] < 0xf0 ? 3 : p[0] >= 0xf0 && p[0] < 0xf5 ? 4 : 0;
+	size_t n = p[0] < 0x80		       ? 1 :
+		   p[0] >= 0xc2 && p[0] < 0xe0 ? 2 :
+		   p[0] >= 0xe0 && p[0] < 0xf0 ? 3 :
+		   p[0] >= 0xf0 && p[0] < 0xf5 ? 4 :
+						 0;
 
 	*code = n < 2 ? p[0] : p[0] & (0x7f >> n);
 	for (size_t i = 1; i < n; i++) {
@@ -37,7 +41,10 @@ void clean(char *from)
 		unsigned c;
 		size_t n = letter(from, &c);
 
-		if (!n || c < 32 || (c >= 127 && c < 160) || c == 0xad || c == 0x61c || c == 0x180e || c == 0x200b || c == 0x200e || c == 0x200f || (c >= 0x2028 && c < 0x202f) || (c >= 0x2060 && c < 0x2070) || c == 0xfeff || (c >= 0xe0000 && c < 0xe1000))
+		if (!n || c < 32 || (c >= 127 && c < 160) || c == 0xad || c == 0x61c ||
+		    c == 0x180e || c == 0x200b || c == 0x200e || c == 0x200f ||
+		    (c >= 0x2028 && c < 0x202f) || (c >= 0x2060 && c < 0x2070) || c == 0xfeff ||
+		    (c >= 0xe0000 && c < 0xe1000))
 			memset(from, '?', n ? n : 1);
 		from += n ? n : 1;
 	}
@@ -121,12 +128,12 @@ void hand_over(struct pool *from, struct pool *to)
 
 struct bytes bytes(const char *from)
 {
-	return (struct bytes){(char *)from, strlen(from)};
+	return (struct bytes){ (char *)from, strlen(from) };
 }
 
 struct bytes copy(struct pool *pool, const void *from, size_t n)
 {
-	struct bytes out = {take(pool, n + 1), n};
+	struct bytes out = { take(pool, n + 1), n };
 
 	if (n)
 		memcpy(out.p, from, n);
@@ -182,18 +189,23 @@ void put_number(struct text *text, uint64_t number, int size, bool big)
 struct bytes done(struct text *text)
 {
 	put(text, "", 0);
-	return (struct bytes){text->p, text->n};
+	return (struct bytes){ text->p, text->n };
 }
 
 struct bytes unbase64(struct pool *pool, const char *from, size_t n)
 {
-	struct bytes out = {take(pool, n / 4 * 3 + 4), 0};
+	struct bytes out = { take(pool, n / 4 * 3 + 4), 0 };
 	unsigned value = 0;
 	int bits = 0;
 
 	for (size_t i = 0; i < n; i++) {
 		int c = (unsigned char)from[i];
-		int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+		int v = c >= 'A' && c <= 'Z' ? c - 'A' :
+			c >= 'a' && c <= 'z' ? c - 'a' + 26 :
+			c >= '0' && c <= '9' ? c - '0' + 52 :
+			c == '+'	     ? 62 :
+			c == '/'	     ? 63 :
+					       -1;
 
 		if (v < 0)
 			continue;
@@ -210,8 +222,9 @@ struct bytes unbase64(struct pool *pool, const char *from, size_t n)
 
 struct bytes base64(struct pool *pool, struct bytes from)
 {
-	static const char signs[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	struct bytes out = {take(pool, (from.n + 2) / 3 * 4 + 1), 0};
+	static const char signs[] =
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	struct bytes out = { take(pool, (from.n + 2) / 3 * 4 + 1), 0 };
 
 	for (size_t i = 0; i < from.n; i += 3) {
 		size_t left = from.n - i;
@@ -229,7 +242,8 @@ struct bytes base64(struct pool *pool, struct bytes from)
 	return out;
 }
 
-/* Patterns are made ready once and kept, by the text itself: a pattern can stand in several tables. */
+/* Patterns are made ready once and kept, by the text itself: a pattern can stand in several tables.
+ */
 struct ready {
 	struct ready *next;
 	const char *pattern;
@@ -261,7 +275,8 @@ static pcre2_code *compiled(const char *pattern)
 			die("out of memory");
 		pcre2_set_newline(context, PCRE2_NEWLINE_LF);
 		one->pattern = strdup(pattern);
-		one->code = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, PCRE2_DOTALL, &error, &where, context);
+		one->code = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, PCRE2_DOTALL,
+					  &error, &where, context);
 		if (!one->code || !one->pattern)
 			die("wrong pattern at %zu: %s", (size_t)where, pattern);
 		pcre2_jit_compile(one->code, PCRE2_JIT_COMPLETE); /* only faster, so it may fail */
@@ -286,7 +301,8 @@ bool find(const char *pattern, struct bytes in, size_t at, struct match *match)
 	pcre2_set_match_limit(context, 5000000);
 	n = pcre2_match(code, (PCRE2_SPTR)(in.p ? in.p : ""), in.n, at, 0, data, context);
 	if (n == PCRE2_ERROR_JIT_STACKLIMIT) /* the quick way has little room for long texts */
-		n = pcre2_match(code, (PCRE2_SPTR)(in.p ? in.p : ""), in.n, at, PCRE2_NO_JIT, data, context);
+		n = pcre2_match(code, (PCRE2_SPTR)(in.p ? in.p : ""), in.n, at, PCRE2_NO_JIT, data,
+				context);
 	if (n > 0 && match) {
 		const PCRE2_SIZE *ends = pcre2_get_ovector_pointer(data);
 
@@ -310,7 +326,10 @@ bool has(const char *pattern, struct bytes in)
 
 char *group(struct pool *pool, struct bytes in, const struct match *match, int number)
 {
-	return match->has[number] ? copy(pool, in.p + match->from[number], match->to[number] - match->from[number]).p : take(pool, 1);
+	return match->has[number] ? copy(pool, in.p + match->from[number],
+					 match->to[number] - match->from[number])
+					    .p :
+				    take(pool, 1);
 }
 
 bool starts_with(const char *from, const char *begin)

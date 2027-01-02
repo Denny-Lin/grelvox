@@ -9,6 +9,7 @@ really installed decides: one that answers like the packages before a repair mus
 one that answers like a repaired one must be newer than the last old one. Ends with 1 if one does not fit. Each line also
 says between which packages the computers saw the change, for that is how exactly the border was tested.
 """
+
 import collections
 import functools
 import os
@@ -28,7 +29,11 @@ packages = functools.cache(score.installed)
 def behind(work, name, port):
     """{source: version} of the packages that answer at this port"""
     here = packages(work, name)
-    return {source: here[source] for source in score.behind_port(port, name[3].strip("-"), here)} if port in score.PORTS else {}
+    return (
+        {source: here[source] for source in score.behind_port(port, name[3].strip("-"), here)}
+        if port in score.PORTS
+        else {}
+    )
 
 
 def signs(work, path):
@@ -55,16 +60,31 @@ def main():
         if border not in see.SYSTEMS[system].borders or not version or not which:
             continue
         last, first = see.SYSTEMS[system].borders[border]
-        if version not in seen[system, border][which] and not (older(version, first) if which == "before" else older(last, version)):
+        if version not in seen[system, border][which] and not (
+            older(version, first) if which == "before" else older(last, version)
+        ):
             wrong += 1
-            print("WRONG %s %s: %s has %s and answers like those %s the repair (%s, %s)" % (system, border, name, version, which, last, first))
+            print(
+                "WRONG %s %s: %s has %s and answers like those %s the repair (%s, %s)"
+                % (system, border, name, version, which, last, first)
+            )
         seen[system, border][which].add(version)
     order = functools.cmp_to_key(lambda a, b: older(b, a) - older(a, b))
     for system, about in see.SYSTEMS.items():
         for border, (last, first) in about.borders.items():
             old, new = seen[system, border]["before"], seen[system, border]["after"]
             if old or new:
-                print("%-9s %-24s %s .. %s, seen %s .. %s" % (system, border, last, first, max(old, key=order, default="nothing"), min(new, key=order, default="nothing")))
+                print(
+                    "%-9s %-24s %s .. %s, seen %s .. %s"
+                    % (
+                        system,
+                        border,
+                        last,
+                        first,
+                        max(old, key=order, default="nothing"),
+                        min(new, key=order, default="nothing"),
+                    )
+                )
     print("%d borders, %d do not fit" % (sum(len(about.borders) for about in see.SYSTEMS.values()), wrong))
     sys.exit(bool(wrong))
 

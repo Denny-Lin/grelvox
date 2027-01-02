@@ -35,13 +35,14 @@ struct text {
 	size_t n, room;
 };
 
-#define BYTES(literal) ((struct bytes){(char *)(literal), sizeof(literal) - 1})
+#define BYTES(literal) ((struct bytes){ (char *)(literal), sizeof(literal) - 1 })
 struct bytes bytes(const char *words);
 struct bytes copy(struct pool *pool, const void *from, size_t n);
 char *words(struct pool *pool, const char *format, ...) __attribute__((format(printf, 2, 3)));
 void put(struct text *text, const void *from, size_t n);
 void put_words(struct text *text, const char *from);
-void put_number(struct text *text, uint64_t number, int size, bool big); /* big: the highest byte first */
+/* big: the highest byte first */
+void put_number(struct text *text, uint64_t number, int size, bool big);
 struct bytes done(struct text *text);
 struct bytes unbase64(struct pool *pool, const char *from, size_t n);
 struct bytes base64(struct pool *pool, struct bytes from);
@@ -59,7 +60,8 @@ char *group(struct pool *pool, struct bytes in, const struct match *match, int n
 
 extern const char *remove_if_dying; /* a file that is not ready yet */
 void clean(char *words); /* takes out signs that change the screen */
-size_t letter(const char *from, unsigned *code); /* the length of a whole letter of UTF-8, or 0 and the byte */
+/* the length of a whole letter of UTF-8, or 0 and the byte */
+size_t letter(const char *from, unsigned *code);
 void die(const char *format, ...) __attribute__((format(printf, 1, 2), noreturn));
 bool starts_with(const char *words, const char *begin);
 double now(void); /* seconds of a clock that nobody can set */
@@ -86,8 +88,9 @@ void write_words(FILE *to, const char *words); /* with quotes */
 /* ---- data/: what the distributions have repaired ---- */
 
 /* One for each file in the list */
-#define SYSTEM(...) + 1
-enum { SYSTEMS = 0
+#define SYSTEM(...) +1
+enum {
+	SYSTEMS = 0
 #include "systems/list.h"
 };
 #undef SYSTEM
@@ -97,10 +100,12 @@ struct fix {
 	const char *pro; /* the version that only Ubuntu Pro gets, or NULL */
 	int severity; /* 0 is the worst, see severity_word, or UNRATED, or NO_RATINGS */
 	double cvss; /* base score of CVSS 3, or -1 */
-	bool by_ubuntu, exploited; /* the severity is the word of Ubuntu; somebody uses it in attacks */
+	/* the severity is the word of Ubuntu; somebody uses it in attacks */
+	bool by_ubuntu, exploited;
 };
 
-enum { SEVERITIES = 5, UNRATED = SEVERITIES, NO_RATINGS }; /* the last one: older data does not say it for any CVE */
+/* the last one: older data does not say it for any CVE */
+enum { SEVERITIES = 5, UNRATED = SEVERITIES, NO_RATINGS };
 extern const char *const severity_word[SEVERITIES];
 
 struct day {
@@ -108,7 +113,8 @@ struct day {
 	int64_t time;
 };
 
-/* A package, and the two short forms of its version that servers show: see plain() and upstream() */
+/* A package, and the two short forms of its version that servers show: see plain() and upstream()
+ */
 struct version {
 	const char *name, *plain, *upstream;
 };
@@ -119,7 +125,8 @@ struct source {
 	int system;
 	struct fix *fixes;
 	struct version *versions, *past; /* named by the patch data; named by the changelog */
-	struct day *made, *times, *secure, *dates; /* "secure" has time 0 if it never came as a security update */
+	/* "secure" has time 0 if it never came as a security update */
+	struct day *made, *times, *secure, *dates;
 	struct day *built; /* the version here is the build number, and "builds" has the package */
 	const char **builds;
 	size_t n_fixes, n_versions, n_past, n_made, n_times, n_secure, n_dates, n_built;
@@ -149,7 +156,8 @@ struct source *source_of(const struct data *data, int system, const char *name);
 const char *plain(struct pool *pool, const char *version);
 const char *upstream(struct pool *pool, const char *version);
 struct bytes read_file(struct pool *pool, const char *path); /* also packed with gzip */
-const char *try_read_file(struct pool *pool, const char *path, struct bytes *to); /* NULL, or why not */
+/* NULL, or why not */
+const char *try_read_file(struct pool *pool, const char *path, struct bytes *to);
 bool update_data(const char *url, const char *path);
 int compare_versions(const char *a, const char *b); /* the way dpkg does */
 #define older(a, b) (compare_versions(a, b) < 0)
@@ -167,7 +175,8 @@ struct answer {
 	bool has_closed;
 	struct bytes *parts;
 	size_t n;
-	const struct json *host; /* not an answer, but what is known about the whole computer: see write_host() */
+	/* not an answer, but what is known about the whole computer: see write_host() */
+	const struct json *host;
 };
 
 struct answer *read_answers_file(struct pool *pool, const char *path, size_t *n);
@@ -217,7 +226,8 @@ void check_rules(void);
 
 int same_server(int port); /* the port without TLS that the same server has, or 0 */
 int plain_port(int port); /* the port without TLS of the same service, or the port itself */
-int main_port(int port); /* the port of the service that the program is known for, or the port itself */
+/* the port of the service that the program is known for, or the port itself */
+int main_port(int port);
 
 /* ---- ask/: what is asked ---- */
 
@@ -264,15 +274,18 @@ struct host {
 	bool alive, single; /* single: the user named it, and not only its network */
 	int level; /* of the questions; 0: not known */
 	bool unsure; /* only for kept answers: nobody wrote down whether everything was asked */
-	bool endless; /* more open ports than any computer has: something before it answers for all */
+	/* more open ports than any computer has: something before it answers for all */
+	bool endless;
 	int *open; /* the open TCP ports */
-	size_t n_open, silent, silent_udp, untried; /* silent: ports without an answer; untried: ports that were left out after them */
+	/* silent: ports without an answer; untried: ports that were left out after them */
+	size_t n_open, silent, silent_udp, untried;
 	const char *unfinished; /* NULL: everything was asked */
 };
 
 extern volatile bool stop_all; /* somebody pressed Ctrl-C, or the results cannot be written */
 void start_net(void);
-void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports, size_t n_udp, const struct options *options);
+void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports, size_t n_udp,
+	     const struct options *options);
 
 /* ---- output/: what the user gets ---- */
 
@@ -285,7 +298,8 @@ struct result {
 };
 
 struct totals {
-	size_t certain, likely, inferred, maybe, fixed, alive, silent, unfinished, unknown, cut; /* silent: no answer; cut: silent, and not every port was tried */
+	/* silent: no answer; cut: silent, and not every port was tried */
+	size_t certain, likely, inferred, maybe, fixed, alive, silent, unfinished, unknown, cut;
 };
 
 void count_result(const struct result *result, struct totals *totals);
@@ -293,7 +307,8 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 void print_totals(FILE *to, const struct totals *totals);
 /* "hosts" is a second file for the part that comes last */
 void write_json_start(FILE *to, const char *data_date, int level);
-void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings, size_t number, bool knows_attacks);
+void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings,
+		       size_t number, bool knows_attacks);
 void write_json_end(FILE *to, FILE *hosts, bool complete);
 
 #endif

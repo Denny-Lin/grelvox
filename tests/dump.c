@@ -1,5 +1,5 @@
-/* Prints everything that the rules tell about saved answers, for same.py, or what the files of the systems mean to the
- * program, for releases.py
+/* Prints everything that the rules tell about saved answers, for same.py, or what the files of the
+ * systems mean to the program, for releases.py
  *
  *   tests/dump PATCHES RAW.json...
  *   tests/dump */
@@ -24,9 +24,12 @@ static void print_list(const char *name, struct list list)
 		printf("%c%s", i ? ',' : '=', list.in[i]);
 }
 
-static void print_level(struct pool *pool, const struct verdict *verdict, const char *name, int level, int guess)
+static void print_level(struct pool *pool, const struct verdict *verdict, const char *name,
+			int level, int guess)
 {
-	struct list out = {take(pool, (verdict->about ? verdict->about->n_fixes : 0) * sizeof(char *) + 1), 0};
+	struct list out = {
+		take(pool, (verdict->about ? verdict->about->n_fixes : 0) * sizeof(char *) + 1), 0
+	};
 
 	for (size_t i = 0; verdict->about && i < verdict->about->n_fixes; i++)
 		if (level ? verdict->level[i] == level : verdict->guess[i] == guess)
@@ -39,28 +42,35 @@ static void print_systems(void)
 	for (size_t i = 0; i < n_marks; i++)
 		printf("rule %d %s %s\n", (int)marks[i].border, marks[i].source, marks[i].question);
 	for (size_t i = 0; i < n_libraries; i++)
-		printf("rule %d %s %s\n", (int)libraries[i].border, libraries[i].source, libraries[i].question);
+		printf("rule %d %s %s\n", (int)libraries[i].border, libraries[i].source,
+		       libraries[i].question);
 	for (int port = 1; port < 65536; port++)
 		if (same_server(port) || plain_port(port) != port || main_port(port) != port)
-			printf("port %d %d %d %d\n", port, same_server(port), plain_port(port), main_port(port));
+			printf("port %d %d %d %d\n", port, same_server(port), plain_port(port),
+			       main_port(port));
 	for (int i = 0; i < SYSTEMS; i++) {
 		const struct system *s = &systems[i];
 		struct tm last;
 		time_t over = read_day(s->until, &last) ? timegm(&last) + 86400 : 0;
 
-		printf("%s\n%s\n%s\n%s\n%s\n%s\n", s->name, s->family, s->number, s->code, s->released, s->until);
-		printf("%s\n%s\n%s\n%s\n%s\n%d\n", s->backport, s->ssh_end, s->ssh, s->mark, s->greeting, s->own_postfix);
-		printf("ended %d %d, at least %zu repairs\n", has_ended(s, (double)over - 1), has_ended(s, (double)over), s->repairs);
+		printf("%s\n%s\n%s\n%s\n%s\n%s\n", s->name, s->family, s->number, s->code,
+		       s->released, s->until);
+		printf("%s\n%s\n%s\n%s\n%s\n%d\n", s->backport, s->ssh_end, s->ssh, s->mark,
+		       s->greeting, s->own_postfix);
+		printf("ended %d %d, at least %zu repairs\n", has_ended(s, (double)over - 1),
+		       has_ended(s, (double)over), s->repairs);
 		for (int k = 0; k < BORDERS; k++)
 			if (s->borders[k].last)
-				printf("border %d %s %s\n", k, s->borders[k].last, s->borders[k].first);
+				printf("border %d %s %s\n", k, s->borders[k].last,
+				       s->borders[k].first);
 	}
 }
 
 int main(int argc, char **argv)
 {
-	static const char *const kinds[] = {"none", "upstream", "exact", "unlisted", "foreign", "unsure", "release"};
-	struct data data = {0};
+	static const char *const kinds[] = { "none",	"upstream", "exact",  "unlisted",
+					     "foreign", "unsure",   "release" };
+	struct data data = { 0 };
 
 	check_rules();
 	if (argc < 3) {
@@ -69,7 +79,7 @@ int main(int argc, char **argv)
 	}
 	load_data(&data, argv[1]);
 	for (int file = 2; file < argc; file++) {
-		struct pool pool = {0};
+		struct pool pool = { 0 };
 		size_t n;
 		struct answer *all = read_answers_file(&pool, argv[file], &n);
 		bool *used = take(&pool, n + 1);
@@ -77,7 +87,7 @@ int main(int argc, char **argv)
 		printf("== %s\n", argv[file]);
 		for (size_t i = 0; i < n; i++) {
 			struct answer *mine = take(&pool, n * sizeof(*mine));
-			struct pool own = {0};
+			struct pool own = { 0 };
 			struct report report;
 			size_t n_mine = 0;
 
@@ -92,7 +102,10 @@ int main(int argc, char **argv)
 			for (size_t k = 0; k < report.n; k++) {
 				struct verdict *s = &report.verdicts[k];
 
-				printf("%s %d %s %s %s [%s] %s%s", all[i].ip, s->port, s->source, s->system < 0 ? "-" : systems[s->system].code, kinds[s->kind], s->version, s->how ? s->how : "-", s->through ? " through" : "");
+				printf("%s %d %s %s %s [%s] %s%s", all[i].ip, s->port, s->source,
+				       s->system < 0 ? "-" : systems[s->system].code,
+				       kinds[s->kind], s->version, s->how ? s->how : "-",
+				       s->through ? " through" : "");
 				print_level(&own, s, "certain", CERTAIN, 0);
 				print_level(&own, s, "likely", LIKELY, 0);
 				print_level(&own, s, "maybe", MAYBE, 0);

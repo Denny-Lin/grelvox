@@ -1,4 +1,5 @@
-/* Gets new patch data. It is written beside the old and then takes its place, so nothing that breaks off changes the old. */
+/* Gets new patch data. It is written beside the old and then takes its place, so nothing that
+ * breaks off changes the old. */
 #include "../systems.h"
 
 #include <curl/curl.h>
@@ -10,9 +11,10 @@ bool read_day(const char *from, struct tm *to)
 {
 	int y, m, d;
 
-	if (!from || sscanf(from, "%4d-%2d-%2d", &y, &m, &d) != 3 || y < 2000 || m < 1 || m > 12 || d < 1 || d > 31)
+	if (!from || sscanf(from, "%4d-%2d-%2d", &y, &m, &d) != 3 || y < 2000 || m < 1 || m > 12 ||
+	    d < 1 || d > 31)
 		return false;
-	*to = (struct tm){.tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d};
+	*to = (struct tm){ .tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d };
 	return true;
 }
 
@@ -55,7 +57,10 @@ static bool download(const char *url, const char *path)
 	result = get(url, file, error);
 	if (!fclose(file) && result == CURLE_OK)
 		return true;
-	fprintf(stderr, "grelvox: %s: %s\n", url, *error ? error : result ? curl_easy_strerror(result) : "cannot write the file");
+	fprintf(stderr, "grelvox: %s: %s\n", url,
+		*error ? error :
+		result ? curl_easy_strerror(result) :
+			 "cannot write the file");
 	unlink(path);
 	return false;
 }
@@ -69,7 +74,7 @@ struct earlier {
 /* A file that is broken has nothing, so that a good one can take its place. */
 static struct earlier read_earlier(struct pool *pool, const char *path)
 {
-	struct earlier out = {0};
+	struct earlier out = { 0 };
 	struct bytes file;
 	const struct json *all;
 	const char *why;
@@ -96,8 +101,8 @@ static time_t start_of(const char *date)
 	return read_day(date, &day) ? timegm(&day) : 0;
 }
 
-/* Ends the program if the new data is older than what is there, or of a day that is still to come: then nobody would be
- * told any more that it is old. */
+/* Ends the program if the new data is older than what is there, or of a day that is still to come:
+ * then nobody would be told any more that it is old. */
 static void check_date(const struct data *data, const char *url, const struct earlier *earlier)
 {
 	time_t now = start_of(data->date), before = start_of(earlier->date);
@@ -106,9 +111,11 @@ static void check_date(const struct data *data, const char *url, const struct ea
 	if (!now)
 		die("%s: it does not say how old it is, so the old data stays", url);
 	if (now > soon)
-		die("%s: it is of %s, which is still to come, so the old data stays", url, data->date);
+		die("%s: it is of %s, which is still to come, so the old data stays", url,
+		    data->date);
 	if (now < before && before <= soon)
-		die("%s: it is of %s, and the one here of %s, so the old data stays", url, data->date, earlier->date);
+		die("%s: it is of %s, and the one here of %s, so the old data stays", url,
+		    data->date, earlier->date);
 }
 
 /* Ends the program if the new data is worse than what is there */
@@ -118,19 +125,21 @@ static void check_data(const struct data *data, const char *url, const struct ea
 		size_t fixes = 0;
 
 		if (!data->n_sources[system] && earlier->has[system])
-			die("%s: it has nothing about %s, so the old data stays", url, systems[system].name);
+			die("%s: it has nothing about %s, so the old data stays", url,
+			    systems[system].name);
 		for (size_t i = 0; i < data->n_sources[system]; i++)
 			fixes += data->sources[system][i].n_fixes;
 		if (data->n_sources[system] && fixes < systems[system].repairs / 10)
-			die("%s: almost no repairs for %s, so the old data stays", url, systems[system].name);
+			die("%s: almost no repairs for %s, so the old data stays", url,
+			    systems[system].name);
 	}
 	check_date(data, url, earlier);
 }
 
 bool update_data(const char *url, const char *path)
 {
-	struct pool pool = {0};
-	struct data data = {0};
+	struct pool pool = { 0 };
+	struct data data = { 0 };
 	struct earlier earlier;
 	char *part = words(&pool, "%s.part", path);
 

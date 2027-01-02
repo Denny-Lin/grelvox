@@ -3,6 +3,7 @@ tests/same.py then shows whether the program and the lab treat them alike.
 
   python3 -I tests/mix.py OUT RAW.json...
 """
+
 import json
 import random
 import sys

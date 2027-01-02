@@ -6,13 +6,13 @@
 #include <string.h>
 #include <zlib.h>
 
-const char *const severity_word[SEVERITIES] = {"critical", "high", "medium", "low", "negligible"};
+const char *const severity_word[SEVERITIES] = { "critical", "high", "medium", "low", "negligible" };
 
 /* Reads a file, also one packed with gzip. NULL, or why it cannot be read */
 const char *try_read_file(struct pool *pool, const char *path, struct bytes *to)
 {
 	gzFile file = gzopen(path, "rb");
-	struct text out = {.pool = pool};
+	struct text out = { .pool = pool };
 	char *piece = take(pool, 1 << 18);
 	const char *why = NULL;
 	int n, error;
@@ -55,7 +55,8 @@ static struct version *read_versions(struct pool *pool, const struct json *from,
 		if (from->in[i].kind == WORDS) {
 			const char *name = from->in[i].words.p;
 
-			out[(*n)++] = (struct version){name, plain(pool, name), upstream(pool, name)};
+			out[(*n)++] =
+				(struct version){ name, plain(pool, name), upstream(pool, name) };
 		}
 	return out;
 }
@@ -63,7 +64,9 @@ static struct version *read_versions(struct pool *pool, const struct json *from,
 /* Seconds since 1970, or 0 for anything that is no usual time */
 int64_t time_of(const struct json *number)
 {
-	return number && number->kind == NUMBER && number->number > 0 && number->number < 1e11 ? (int64_t)number->number : 0;
+	return number && number->kind == NUMBER && number->number > 0 && number->number < 1e11 ?
+		       (int64_t)number->number :
+		       0;
 }
 
 /* {version: time} */
@@ -77,7 +80,7 @@ static struct day *read_days(struct pool *pool, const struct json *from, size_t 
 	out = take(pool, from->n * sizeof(*out));
 	for (size_t i = 0; i < from->n; i++)
 		if (from->in[i].kind == NUMBER || from->in[i].kind == NOTHING)
-			out[(*n)++] = (struct day){from->names[i].p, time_of(&from->in[i])};
+			out[(*n)++] = (struct day){ from->names[i].p, time_of(&from->in[i]) };
 	return out;
 }
 
@@ -115,29 +118,36 @@ static void read_ratings(struct pool *pool, const struct json *all, struct ratin
 	if (severity && severity->kind == OBJECT) {
 		out->severity = take(pool, severity->n * sizeof(*out->severity));
 		for (size_t i = 0; i < severity->n; i++)
-			out->severity[out->n_severity++] = (struct rating){severity->names[i].p, &severity->in[i]};
+			out->severity[out->n_severity++] =
+				(struct rating){ severity->names[i].p, &severity->in[i] };
 		qsort(out->severity, out->n_severity, sizeof(*out->severity), by_rated);
 	}
 	if (attacks && attacks->kind == LIST) {
 		out->attacks = take(pool, attacks->n * sizeof(*out->attacks));
 		for (size_t i = 0; i < attacks->n; i++)
 			if (attacks->in[i].kind == WORDS)
-				out->attacks[out->n_attacks++] = (struct rating){attacks->in[i].words.p, NULL};
+				out->attacks[out->n_attacks++] =
+					(struct rating){ attacks->in[i].words.p, NULL };
 		qsort(out->attacks, out->n_attacks, sizeof(*out->attacks), by_rated);
 	}
 }
 
-/* Ubuntu gives each CVE a word of its own, which fits how Ubuntu builds the program. Debian does not, so there the word comes
-   from the score, like everybody reads it. Each of them stands in for the other. */
+/* Ubuntu gives each CVE a word of its own, which fits how Ubuntu builds the program. Debian does
+   not, so there the word comes from the score, like everybody reads it. Each of them stands in for
+   the other. */
 static void rate(struct fix *fix, const struct ratings *ratings, bool ubuntu)
 {
-	struct rating key = {fix->cve, NULL};
-	const struct rating *found = ratings->n_severity ? bsearch(&key, ratings->severity, ratings->n_severity, sizeof(key), by_rated) : NULL;
+	struct rating key = { fix->cve, NULL };
+	const struct rating *found = ratings->n_severity ?
+					     bsearch(&key, ratings->severity, ratings->n_severity,
+						     sizeof(key), by_rated) :
+					     NULL;
 	const struct json *about = found ? found->about : NULL;
 	int word = UNRATED, scored = UNRATED;
 
 	fix->cvss = -1;
-	fix->exploited = ratings->n_attacks && bsearch(&key, ratings->attacks, ratings->n_attacks, sizeof(key), by_rated);
+	fix->exploited = ratings->n_attacks &&
+			 bsearch(&key, ratings->attacks, ratings->n_attacks, sizeof(key), by_rated);
 	if (about && about->kind == LIST && about->n == 2) {
 		const struct json *given = &about->in[0], *score = &about->in[1];
 
@@ -146,16 +156,22 @@ static void rate(struct fix *fix, const struct ratings *ratings, bool ubuntu)
 				word = i;
 		if (score->kind == NUMBER && score->number >= 0 && score->number <= 10) {
 			fix->cvss = score->number;
-			scored = fix->cvss >= 9 ? 0 : fix->cvss >= 7 ? 1 : fix->cvss >= 4 ? 2 : fix->cvss > 0 ? 3 : 4;
+			scored = fix->cvss >= 9 ? 0 :
+				 fix->cvss >= 7 ? 1 :
+				 fix->cvss >= 4 ? 2 :
+				 fix->cvss > 0	? 3 :
+						  4;
 		}
 	}
 	fix->by_ubuntu = word != UNRATED && (ubuntu || scored == UNRATED);
 	fix->severity = !ratings->severity ? NO_RATINGS : fix->by_ubuntu ? word : scored;
 }
 
-static void read_source(struct pool *pool, const struct json *from, struct source *out, const struct ratings *ratings)
+static void read_source(struct pool *pool, const struct json *from, struct source *out,
+			const struct ratings *ratings)
 {
-	const struct json *fixed = at(from, "fixed"), *pro = at(from, "pro"), *dates = at(from, "dates"), *built = at(from, "built");
+	const struct json *fixed = at(from, "fixed"), *pro = at(from, "pro"),
+			  *dates = at(from, "dates"), *built = at(from, "built");
 
 	if (fixed && fixed->kind == OBJECT) {
 		out->fixes = take(pool, fixed->n * sizeof(*out->fixes));
@@ -163,7 +179,9 @@ static void read_source(struct pool *pool, const struct json *from, struct sourc
 			if (fixed->in[i].kind == WORDS) {
 				struct fix *fix = &out->fixes[out->n_fixes++];
 
-				*fix = (struct fix){.cve = fixed->names[i].p, .version = fixed->in[i].words.p, .pro = words_at(pro, fixed->names[i].p)};
+				*fix = (struct fix){ .cve = fixed->names[i].p,
+						     .version = fixed->in[i].words.p,
+						     .pro = words_at(pro, fixed->names[i].p) };
 				rate(fix, ratings, !strcmp(systems[out->system].family, "Ubuntu"));
 			}
 		qsort(out->fixes, out->n_fixes, sizeof(*out->fixes), by_cve);
@@ -177,7 +195,9 @@ static void read_source(struct pool *pool, const struct json *from, struct sourc
 		out->dates = take(pool, dates->n * sizeof(*out->dates));
 		for (size_t i = 0; i < dates->n; i++)
 			if (dates->in[i].kind == WORDS)
-				out->dates[out->n_dates++] = (struct day){dates->in[i].words.p, strtoll(dates->names[i].p, NULL, 10)};
+				out->dates[out->n_dates++] =
+					(struct day){ dates->in[i].words.p,
+						      strtoll(dates->names[i].p, NULL, 10) };
 	}
 	if (built && built->kind == OBJECT) { /* {build number: version} */
 		out->built = take(pool, built->n * sizeof(*out->built));
@@ -190,7 +210,8 @@ static void read_source(struct pool *pool, const struct json *from, struct sourc
 	}
 }
 
-static void load_system(struct data *data, int system, const struct json *from, const struct ratings *ratings)
+static void load_system(struct data *data, int system, const struct json *from,
+			const struct ratings *ratings)
 {
 	struct source *out = take(&data->pool, from->n * sizeof(*out));
 
@@ -204,7 +225,8 @@ static void load_system(struct data *data, int system, const struct json *from, 
 	data->n_sources[system] = from->n;
 }
 
-/* {main version: {line: [version]}}: the line of its source code that an error names, for each version of PostgreSQL */
+/* {main version: {line: [version]}}: the line of its source code that an error names, for each
+ * version of PostgreSQL */
 static void load_postgres_lines(struct data *data, const struct json *all)
 {
 	size_t n = 0;
@@ -221,7 +243,11 @@ static void load_postgres_lines(struct data *data, const struct json *all)
 			const struct json *versions = &lines->in[k];
 			struct line_of_postgres *out = &data->lines[data->n_lines++];
 
-			*out = (struct line_of_postgres){.main = all->names[i].p, .line = lines->names[k].p, .versions = take(&data->pool, versions->n * sizeof(*out->versions))};
+			*out = (struct line_of_postgres){
+				.main = all->names[i].p,
+				.line = lines->names[k].p,
+				.versions = take(&data->pool, versions->n * sizeof(*out->versions))
+			};
 			for (size_t v = 0; versions->kind == LIST && v < versions->n; v++)
 				if (versions->in[v].kind == WORDS)
 					out->versions[out->n++] = versions->in[v].words.p;
@@ -233,7 +259,7 @@ void load_data(struct data *data, const char *path)
 {
 	const char *why = NULL;
 	struct json *all = read_json(&data->pool, read_file(&data->pool, path), &why);
-	struct ratings ratings = {0};
+	struct ratings ratings = { 0 };
 	bool any = false;
 
 	if (!all)
@@ -256,17 +282,20 @@ void load_data(struct data *data, const char *path)
 	data->date = words_at(at(all, "about"), "date");
 }
 
-/* Older data than the program: a computer with a release that it lacks can look like one of the next release */
+/* Older data than the program: a computer with a release that it lacks can look like one of the
+ * next release */
 void warn_if_less(const struct data *data)
 {
 	for (int system = 0; system < SYSTEMS; system++)
 		if (!data->n_sources[system])
-			fprintf(stderr, "grelvox: the patch data has nothing about %s, so such a computer can be taken for another one: grelvox --update\n", systems[system].name);
+			fprintf(stderr,
+				"grelvox: the patch data has nothing about %s, so such a computer can be taken for another one: grelvox --update\n",
+				systems[system].name);
 }
 
 struct source *source_of(const struct data *data, int system, const char *name)
 {
-	struct source key = {.name = name};
+	struct source key = { .name = name };
 
 	if (system < 0 || !data->n_sources[system])
 		return NULL;

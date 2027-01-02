@@ -43,7 +43,9 @@ static bool read_network(const char *from, struct network *out)
 			return false;
 		out->bits = (int)bits;
 	}
-	if (out->family == AF_INET6 && out->bits >= 96 && !memcmp(out->address, "\0\0\0\0\0\0\0\0\0\0\377\377", 12)) { /* ::ffff:192.0.2.1 is 192.0.2.1 */
+	/* ::ffff:192.0.2.1 is 192.0.2.1 */
+	if (out->family == AF_INET6 && out->bits >= 96 &&
+	    !memcmp(out->address, "\0\0\0\0\0\0\0\0\0\0\377\377", 12)) {
 		out->family = AF_INET;
 		out->bits -= 96;
 		memmove(out->address, out->address + 12, 4);
@@ -65,7 +67,9 @@ static void add_target(struct targets *t, struct target one)
 static void add_range(struct targets *t, uint32_t first, uint32_t last)
 {
 	for (uint32_t i = first;; i++) {
-		add_target(t, (struct target){.ip = words(&t->pool, "%u.%u.%u.%u", i >> 24, i >> 16 & 255, i >> 8 & 255, i & 255), .single = first == last});
+		add_target(t, (struct target){ .ip = words(&t->pool, "%u.%u.%u.%u", i >> 24,
+							   i >> 16 & 255, i >> 8 & 255, i & 255),
+					       .single = first == last });
 		if (i == last)
 			break;
 	}
@@ -74,7 +78,8 @@ static void add_range(struct targets *t, uint32_t first, uint32_t last)
 /* 0.0.0.0/8 and ::, which some systems take for themselves */
 static bool is_nobody(const struct network *one)
 {
-	return !memcmp(one->address, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", one->family == AF_INET ? 1 : 16);
+	return !memcmp(one->address, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+		       one->family == AF_INET ? 1 : 16);
 }
 
 /* "192.0.2.0/24" */
@@ -106,7 +111,7 @@ static void add_address(struct targets *t, const struct network *network, const 
 	if (strchr(from, '/') && network->bits < 128)
 		die("%s: networks are only possible with IPv4", from);
 	inet_ntop(network->family, network->address, ip, sizeof(ip));
-	add_target(t, (struct target){.ip = words(&t->pool, "%s", ip), .single = true});
+	add_target(t, (struct target){ .ip = words(&t->pool, "%s", ip), .single = true });
 }
 
 /* "192.0.2.10-20" */
@@ -115,7 +120,8 @@ static bool add_written_range(struct targets *t, const char *from)
 	unsigned a, b, c, d, e;
 	char end;
 
-	if (sscanf(from, "%3u.%3u.%3u.%3u-%3u%c", &a, &b, &c, &d, &e, &end) != 5 || a > 255 || b > 255 || c > 255 || d > e || e > 255)
+	if (sscanf(from, "%3u.%3u.%3u.%3u-%3u%c", &a, &b, &c, &d, &e, &end) != 5 || a > 255 ||
+	    b > 255 || c > 255 || d > e || e > 255)
 		return false;
 	if (!a)
 		die("%s is no address of a computer", from);
@@ -140,17 +146,25 @@ static void add_found(struct targets *t, const char *name, const struct addrinfo
 		inet_ntop(network.family, network.address, ip, sizeof(ip));
 	if (problem)
 		fprintf(stderr, "grelvox: %s: %s: %s\n", name, ip, problem);
-	add_target(t, (struct target){.ip = words(&t->pool, "%s", ip), .name = name, .problem = problem, .single = true});
+	add_target(t, (struct target){ .ip = words(&t->pool, "%s", ip),
+				       .name = name,
+				       .problem = problem,
+				       .single = true });
 }
 
 static void add_name(struct targets *t, const char *name)
 {
-	struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *found;
+	struct addrinfo hints = { .ai_socktype = SOCK_STREAM }, *found;
 	int error = getaddrinfo(name, NULL, &hints, &found);
 
 	if (error) { /* the others can still be looked at */
 		fprintf(stderr, "grelvox: %s: %s\n", name, gai_strerror(error));
-		add_target(t, (struct target){.ip = name, .name = name, .problem = words(&t->pool, "the name has no address: %s", gai_strerror(error)), .single = true});
+		add_target(t, (struct target){ .ip = name,
+					       .name = name,
+					       .problem = words(&t->pool,
+								"the name has no address: %s",
+								gai_strerror(error)),
+					       .single = true });
 		return;
 	}
 	for (const struct addrinfo *one = found; one; one = one->ai_next)
@@ -163,7 +177,8 @@ void read_target(struct targets *t, const char *from)
 	struct network network;
 
 	from = copy(&t->pool, from, strlen(from)).p;
-	clean((char *)from); /* it can stand in a list of somebody else, and comes onto the screen */
+	/* it can stand in a list of somebody else, and comes onto the screen */
+	clean((char *)from);
 	if (strchr(from, '%'))
 		die("%s: an address with a zone is not possible", from);
 	if (read_network(from, &network))
@@ -183,11 +198,12 @@ void add_not(struct targets *t, const char *from)
 	if (!read_network(from, &one))
 		die("--exclude: %s is no address or network", from);
 	t->not = more(&t->pool, t->not, t->n_not * sizeof(one), (t->n_not + 1) * sizeof(one));
-	t->not[t->n_not++] = one;
+	t->not [t->n_not++] = one;
 }
 
 /* Calls "what" for each word of a file; # begins a remark */
-void read_words_of(struct targets *t, const char *path, void (*what)(struct targets *, const char *))
+void read_words_of(struct targets *t, const char *path,
+		   void (*what)(struct targets *, const char *))
 {
 	FILE *file = strcmp(path, "-") ? fopen(path, "r") : stdin;
 	char line[1024];
@@ -219,7 +235,7 @@ void read_list(struct targets *t, const char *list, void (*what)(struct targets 
 static bool is_excluded(const struct targets *t, const char *ip)
 {
 	for (size_t i = 0; i < t->n_not; i++)
-		if (inside(&t->not[i], ip))
+		if (inside(&t->not [i], ip))
 			return true;
 	return false;
 }
@@ -234,7 +250,8 @@ static void leave_out(struct targets *t, const char *name)
 	t->n = left;
 }
 
-/* A name that leads to an address that must not be touched is left out with all its addresses: they are often the same computer. */
+/* A name that leads to an address that must not be touched is left out with all its addresses: they
+ * are often the same computer. */
 static void leave_out_names(struct targets *t)
 {
 	size_t i = 0;
@@ -246,7 +263,8 @@ static void leave_out_names(struct targets *t)
 			i++;
 			continue;
 		}
-		fprintf(stderr, "grelvox: %s is left out, because its address %s is excluded\n", name, t->in[i].ip);
+		fprintf(stderr, "grelvox: %s is left out, because its address %s is excluded\n",
+			name, t->in[i].ip);
 		leave_out(t, name);
 		i = 0; /* from the start again */
 	}
@@ -261,7 +279,8 @@ static int by_ip(const void *a, const void *b)
 void tidy_targets(struct targets *t)
 {
 	const char **all = take(&t->pool, (t->n + 1) * sizeof(*all));
-	size_t *first = take(&t->pool, (t->n + 1) * sizeof(*first)); /* where it stands in the new list, plus 1 */
+	/* where it stands in the new list, plus 1 */
+	size_t *first = take(&t->pool, (t->n + 1) * sizeof(*first));
 	size_t kept = 0;
 
 	leave_out_names(t);
@@ -306,7 +325,8 @@ int *read_ports(struct pool *pool, const char *from, size_t *n)
 				die("-p: %s is no list of ports", from);
 			last = strtol(end + 1, &end, 10);
 		}
-		if (first < 1 || last > 65535 || last < first || (*end && *end != ',') || (*end == ',' && !end[1]))
+		if (first < 1 || last > 65535 || last < first || (*end && *end != ',') ||
+		    (*end == ',' && !end[1]))
 			die("-p: %s is no list of ports", from);
 		for (; first <= last; first++)
 			wanted[first] = true;

@@ -9,6 +9,7 @@ up to seven times as much for most things, so that most of what a distribution r
 still must not bring back an older state either: then the newest versions of the packages go back, and after three days
 only one package for each release may do that together with its repairs. What is still refused needs "accept" by hand.
 """
+
 import datetime
 import functools
 import gzip
@@ -22,10 +23,12 @@ import systems  # noqa: E402
 from order import older  # noqa: E402
 
 SYSTEMS = systems.load()
-RATED = {"Ubuntu": (0.5, 0.5), "Debian": (0, 0.5)}  # how many of the repairs have at least a word of Ubuntu, and a score
+# how many of the repairs have at least a word of Ubuntu, and a score
+RATED = {"Ubuntu": (0.5, 0.5), "Debian": (0, 0.5)}
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
 PARTS = (*NEEDED, "pro", "dates", "built")  # the program does not read the others
-BACK = 5  # so many repairs of a package may name an older version, and twice as many in a release: the sites of Debian differ so much
+# so many repairs of a package may name an older version, and twice as many in a release: the sites of Debian differ so much
+BACK = 5
 
 
 def entries(about, part):
@@ -46,7 +49,9 @@ def compare(name, now, before, real, days):
         fault = "%s: %d of %d are gone" % (name, lost, len(before))
     elif odd > max(5, len(before) // 10) * days:
         fault = "%s: %d of %d are different" % (name, odd, len(before))
-    elif " linux " not in name and len(now) - len(before) > max(100, len(before) // 2) * days:  # one version of it repairs hundreds
+    elif (
+        " linux " not in name and len(now) - len(before) > max(100, len(before) // 2) * days
+    ):  # one version of it repairs hundreds
         fault = "%s: %d, and only %d before" % (name, len(now), len(before))
     elif back > max(BACK, 2 * days):
         fault = "%s: %d of %d went back to an older version" % (name, back, len(before))
@@ -91,30 +96,49 @@ def days_of_entries(new, old, today):
         last, before = last_entry(new, name), last_entry(old, name)
         if last > (today + datetime.timedelta(days=1)).isoformat():
             yield "the last entry from %s is of %r, which is still to come" % (name, last)
-        if last < (today - datetime.timedelta(days=30)).isoformat():  # around New Year up to 20 days without news are usual
+        # around New Year up to 20 days without news are usual
+        if last < (today - datetime.timedelta(days=30)).isoformat():
             yield "the last entry from %s is of %r" % (name, last)
-        elif before and before <= today.isoformat() and last < (datetime.date.fromisoformat(before) - datetime.timedelta(days=3)).isoformat():  # sites can differ by some days
+        elif (
+            before
+            and before <= today.isoformat()
+            and last < (datetime.date.fromisoformat(before) - datetime.timedelta(days=3)).isoformat()
+        ):  # sites can differ by some days
             yield "the last entry from %s is of %r, and was of %r before" % (name, last, before)
 
 
 def went_back(now, before):
     """The packages whose newest version is older than it was"""
-    return [source for source in before.keys() & now.keys() if older(newest(now[source].get("past") or ()), newest(before[source].get("past") or ()))]
+    return [
+        source
+        for source in before.keys() & now.keys()
+        if older(newest(now[source].get("past") or ()), newest(before[source].get("past") or ()))
+    ]
 
 
 def open_holes(system, now, before):
     """Half of the holes without a repair do not vanish at once"""
     was = [(source, cve) for source, about in before.items() for cve in about.get("open") or ()]
-    known = {source: {*(about.get("open") or ()), *about["fixed"], *(about.get("pro") or ())} for source, about in now.items()}
+    known = {
+        source: {*(about.get("open") or ()), *about["fixed"], *(about.get("pro") or ())}
+        for source, about in now.items()
+    }
     lost = sum(cve not in known.get(source, ()) for source, cve in was)
     if lost > len(was) / 2:
         yield "%s: %d of %d holes that had no repair are not named any more" % (system, lost, len(was))
 
 
 def days_to_come(system, now, today):
-    soon = datetime.datetime.combine(today + datetime.timedelta(days=2), datetime.time(), datetime.timezone.utc).timestamp()
+    soon = datetime.datetime.combine(
+        today + datetime.timedelta(days=2), datetime.time(), datetime.timezone.utc
+    ).timestamp()
     for source, about in sorted(now.items()):
-        late = [version for part in ("made", "times", "secure") for version, when in entries(about, part).items() if when and when > soon]
+        late = [
+            version
+            for part in ("made", "times", "secure")
+            for version, when in entries(about, part).items()
+            if when and when > soon
+        ]
         if late:
             yield "%s %s: the day of version %s is still to come" % (system, source, late[0])
 
@@ -142,7 +166,11 @@ def size(system, now):
 
 
 def packages_gone(system, now, before, days):
-    gone = sorted((len(before[source]["fixed"]), source) for source in before if source not in now and (before[source]["fixed"] or before[source].get("past")))
+    gone = sorted(
+        (len(before[source]["fixed"]), source)
+        for source in before
+        if source not in now and (before[source]["fixed"] or before[source].get("past"))
+    )
     if days > 3 and gone and gone[0][0] <= 1:  # its only CVE can have been taken back
         del gone[0]
     yield from ("%s %s: is gone" % (system, source) for _, source in gone)
@@ -153,7 +181,9 @@ def one_part(system, part, now, before, behind, days):
     all_lost = few_lost = all_other = all_back = 0
     for source in before.keys() & now.keys():
         real = {*now[source].get("versions", ()), *now[source].get("past", ())} if part == "fixed" else ()
-        fault, lost, other, back = compare("%s %s %s" % (system, source, part), entries(now[source], part), entries(before[source], part), real, days)
+        fault, lost, other, back = compare(
+            "%s %s %s" % (system, source, part), entries(now[source], part), entries(before[source], part), real, days
+        )
         if fault:
             yield fault
         elif source in behind and back > 2 * days:
@@ -174,10 +204,16 @@ def one_release(system, new, old, today):
     now, before, family = new.get(system, {}), old.get(system, {}), SYSTEMS[system].family
     days, behind = days_between(new, old, today), went_back(now, before)
     was = last_entry(old, family)
-    is_earlier = was <= today.isoformat() and last_entry(new, family) < was  # a wrong day must not stop all files that come later
+    # a wrong day must not stop all files that come later
+    is_earlier = was <= today.isoformat() and last_entry(new, family) < was
     if len(behind) > (0 if is_earlier else 2 if days <= 3 else 3):
         yield "%s: the newest version of %s is gone" % (system, ", ".join(sorted(behind)[:5]))
-    zero = [cve for about in now.values() for cve, version in about["fixed"].items() if version.split(":", 1)[-1] in ("", "0")]
+    zero = [
+        cve
+        for about in now.values()
+        for cve, version in about["fixed"].items()
+        if version.split(":", 1)[-1] in ("", "0")
+    ]
     if zero:
         yield "%s: %s is repaired by nothing" % (system, zero[0])
     yield from open_holes(system, now, before)
@@ -196,7 +232,8 @@ def severities(new, old, days):
         for i, name in enumerate(("word", "score")):
             if sum(severity.get(cve, (None, None))[i] is not None for cve in cves) < RATED[its.family][i] * len(cves):
                 yield "%s: too few CVEs have a %s for their severity" % (system, name)
-    pairs = [list(zip(before[cve], severity.get(cve, (None, None)))) for cve in before]  # (before, now) of the word and of the score
+    # (before, now) of the word and of the score
+    pairs = [list(zip(before[cve], severity.get(cve, (None, None)))) for cve in before]
     gone = sum(any(was is not None and now is None for was, now in both) for both in pairs)
     if gone > 50 + len(before) // 50:
         yield "%d of %d severities are gone" % (gone, len(before))
@@ -210,7 +247,10 @@ def famous_holes(new):
     word, score = new.get("severity", {}).get("CVE-2024-6387", (None, None))
     is_used = "CVE-2023-44487" in new.get("exploited", [])
     if word not in ("critical", "high") or not 7 <= (score or 0) <= 10 or not is_used:
-        yield "the severity of CVE-2024-6387 is %r, and CVE-2023-44487 is %sin the list of attacks" % ([word, score], "" if is_used else "not ")
+        yield "the severity of CVE-2024-6387 is %r, and CVE-2023-44487 is %sin the list of attacks" % (
+            [word, score],
+            "" if is_used else "not ",
+        )
 
 
 def attacks(new, old, days):
@@ -250,7 +290,9 @@ def postgres_lines(new, old):
             yield "PostgreSQL %s: its lines are gone, and no version is new" % major
     for major, was in before.items():
         now = lines.get(major)
-        if now != {} and any(version not in (now or {}).get(line, ()) for line, versions in was.items() for version in versions):
+        if now != {} and any(
+            version not in (now or {}).get(line, ()) for line, versions in was.items() for version in versions
+        ):
             yield "PostgreSQL %s: a version is gone from its line" % major
 
 
@@ -286,7 +328,15 @@ def main():
         print(change)
     for fault in found[:40]:
         print("WRONG:", fault)
-    print(len(found), "faults.", {system: "%d packages, %d repairs" % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values())) for system in SYSTEMS})
+    print(
+        len(found),
+        "faults.",
+        {
+            system: "%d packages, %d repairs"
+            % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values()))
+            for system in SYSTEMS
+        },
+    )
     sys.exit(bool(found))
 
 

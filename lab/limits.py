@@ -3,6 +3,7 @@ ask.py: it reads what the service shows and never logs in.
 
   python3 lab/limits.py HOST SECONDS-BETWEEN-VISITS VISITS
 """
+
 import base64
 import concurrent.futures
 import subprocess
@@ -49,11 +50,26 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(len(ports)) as pool:
         for port, result in zip(ports, pool.map(lambda p: visit(ip, p, gap, visits), ports)):
             if result:
-                print("%s port %d, every %gs: %d of %d visits answered%s" % (
-                    host, port, gap, result[0], visits, ", first other answer at visit %d: %r" % (result[1], result[2][:90]) if result[1] else ""))
+                print(
+                    "%s port %d, every %gs: %d of %d visits answered%s"
+                    % (
+                        host,
+                        port,
+                        gap,
+                        result[0],
+                        visits,
+                        ", first other answer at visit %d: %r" % (result[1], result[2][:90]) if result[1] else "",
+                    )
+                )
     status = "for j in $(fail2ban-client status | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ,); do echo $j $(fail2ban-client status $j | sed -n 's/.*Total banned:[[:space:]]*//p'); done"
-    print(host, "bans so far (sshd 1 is the made-up one):", subprocess.run(["docker", "exec", host, "bash", "-c", status], capture_output=True, text=True).stdout.split())
-    banned = subprocess.run(["docker", "exec", host, "fail2ban-client", "banned"], capture_output=True, text=True).stdout.strip()
+    print(
+        host,
+        "bans so far (sshd 1 is the made-up one):",
+        subprocess.run(["docker", "exec", host, "bash", "-c", status], capture_output=True, text=True).stdout.split(),
+    )
+    banned = subprocess.run(
+        ["docker", "exec", host, "fail2ban-client", "banned"], capture_output=True, text=True
+    ).stdout.strip()
     # 203.0.113.7 is the made-up address of guard.sh.
     print(host, "fail2ban blocks us now:", "172.30.0.1'" in banned, banned.replace("'", "")[:400])
     # The proof that a block would have been seen: made-up failed logins of our own address, then one more visit.

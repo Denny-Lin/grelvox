@@ -5,6 +5,7 @@
 With PATCHES (from patches.py) it gets the data of Ubuntu from there and does not ask ubuntu.com. A CVE
 that Ubuntu does not list for a package counts as "not affected", which is the best case for Ragnar.
 """
+
 import json
 import os
 import re
@@ -26,7 +27,9 @@ if len(sys.argv) > 3:
         for system, sources in patches.items():
             for source, about in sources.items():
                 fix = about["fixed"].get(cve)
-                packages.setdefault(source, {})[system] = ["released", fix] if fix else ["needed" if cve in about["open"] else "not-affected", ""]
+                packages.setdefault(source, {})[system] = (
+                    ["released", fix] if fix else ["needed" if cve in about["open"] else "not-affected", ""]
+                )
         enricher.ubuntu._load()[cve] = {"t": time.time() + 86400, "p": packages}
 out = []
 for host in ET.parse(sys.argv[2]).getroot().iter("host"):

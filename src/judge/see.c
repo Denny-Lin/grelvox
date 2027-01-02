@@ -1,15 +1,17 @@
 /* What can be told about the installed packages from the raw answers alone, without a login?
  *
- * For each program: the source package, the version that it shows, and whether that is the exact package (EXACT),
- * only the version of the project (UPSTREAM), a package for which no fix is known or whose system is not known
- * (UNLISTED), a package that the distribution never had (FOREIGN), or a program that shows no version (RELEASE): then
- * every package of the release that the other services of the computer name is possible, less those that answer in
- * another way. UNSURE is a package that only the date of a file names, where no other service confirms the release.
+ * For each program: the source package, the version that it shows, and whether that is the exact
+ * package (EXACT), only the version of the project (UPSTREAM), a package for which no fix is known
+ * or whose system is not known (UNLISTED), a package that the distribution never had (FOREIGN), or
+ * a program that shows no version (RELEASE): then every package of the release that the other
+ * services of the computer name is possible, less those that answer in another way. UNSURE is a
+ * package that only the date of a file names, where no other service confirms the release.
  *
- * Every missing fix is then CERTAIN (the exact package is known and misses it), LIKELY (each package that is possible
- * misses it, but the program may come from elsewhere, such as a container) or MAYBE (some of them miss it, or only a
- * word and a version of the project name the release). "guess" parts MAYBE: what holds if the whole computer was last
- * updated at one time, which its exact packages tell. People can hold back single packages, so it stays a guess. */
+ * Every missing fix is then CERTAIN (the exact package is known and misses it), LIKELY (each
+ * package that is possible misses it, but the program may come from elsewhere, such as a container)
+ * or MAYBE (some of them miss it, or only a word and a version of the project name the release).
+ * "guess" parts MAYBE: what holds if the whole computer was last updated at one time, which its
+ * exact packages tell. People can hold back single packages, so it stays a guess. */
 #include "judge.h"
 
 #include <string.h>
@@ -20,7 +22,8 @@ static bool has_own_port(const struct state *s, int port, const struct shown *sh
 	for (size_t i = 0; i < s->n_seen; i++) {
 		int other = s->seen[i].answer->port;
 
-		if (other != port && on_port(s->tomcats, s->n_tomcats, other) && is_shown(&s->seen[i], shown->source, shown->version))
+		if (other != port && on_port(s->tomcats, s->n_tomcats, other) &&
+		    is_shown(&s->seen[i], shown->source, shown->version))
 			return true;
 	}
 	return false;
@@ -30,19 +33,21 @@ static bool has_own_port(const struct state *s, int port, const struct shown *sh
 static void judge_shown(struct state *s, const struct seen *seen, const struct shown *shown)
 {
 	int port = seen->answer->port;
-	bool behind = starts_with(shown->source, "tomcat") && !on_port(s->tomcats, s->n_tomcats, port);
+	bool behind = starts_with(shown->source, "tomcat") &&
+		      !on_port(s->tomcats, s->n_tomcats, port);
 	bool foreign = !strchr(shown->version, '-') && has(OTHERS, seen->text);
 	struct verdict verdict;
 
 	if (behind && has_own_port(s, port, shown))
 		return;
-	verdict = judge_version(s->pool, s->data, foreign ? -1 : s->report.system, shown->source, package_name(s->pool, shown->version), NULL, 0);
+	verdict = judge_version(s->pool, s->data, foreign ? -1 : s->report.system, shown->source,
+				package_name(s->pool, shown->version), NULL, 0);
 	if (verdict.kind == UPSTREAM)
 		never_certain(&verdict);
 	verdict.through = is_passed_on(s->pool, seen, shown->source);
 	if (behind) { /* it can run on another computer */
 		lower_certainty(&verdict, MAYBE, MAYBE);
-		verdict.group = (struct list){0};
+		verdict.group = (struct list){ 0 };
 		verdict.has_group = true;
 	}
 	set_verdict(s, port, seen->answer->udp, shown->source, verdict);
@@ -69,7 +74,7 @@ static bool agrees(struct pool *pool, const struct seen *seen, const struct date
 /* How many releases have a package of this program with one of the dates */
 static int count_releases(const struct dated *dates, size_t n, const char *source)
 {
-	bool in[SYSTEMS] = {false};
+	bool in[SYSTEMS] = { false };
 	int count = 0;
 
 	for (size_t i = 0; i < n; i++)
@@ -80,7 +85,8 @@ static int count_releases(const struct dated *dates, size_t n, const char *sourc
 	return count;
 }
 
-/* The date of a file names the package exactly. Where the server also shows a version, both must agree. */
+/* The date of a file names the package exactly. Where the server also shows a version, both must
+ * agree. */
 static void judge_dates(struct state *s, const struct seen *seen)
 {
 	size_t n;
@@ -94,7 +100,8 @@ static void judge_dates(struct state *s, const struct seen *seen)
 		if (dates[i].system != s->report.system || !agrees(s->pool, seen, &dates[i]))
 			continue;
 		releases = count_releases(dates, n, source);
-		verdict = judge_version(s->pool, s->data, s->report.system, source, dates[i].version, NULL, 0);
+		verdict = judge_version(s->pool, s->data, s->report.system, source,
+					dates[i].version, NULL, 0);
 		verdict.how = "date";
 		if (!s->confirmed || releases != 1) { /* other releases can have this date */
 			never_certain(&verdict);
@@ -108,7 +115,8 @@ static void judge_dates(struct state *s, const struct seen *seen)
 /* The build number of Redis and Valkey names the package exactly */
 static void judge_build(struct state *s, const struct seen *seen, const char *source)
 {
-	const char *version = built_package(s->pool, source_of(s->data, s->report.system, source), seen);
+	const char *version =
+		built_package(s->pool, source_of(s->data, s->report.system, source), seen);
 	struct verdict verdict;
 
 	if (!version || !is_shown(seen, source, upstream(s->pool, version)))
@@ -133,12 +141,14 @@ static void judge_line(struct state *s, const struct seen *seen)
 	number = group(s->pool, seen->text, &match, 1);
 	for (size_t i = 0; i < s->data->n_lines; i++) {
 		const struct line_of_postgres *line = &s->data->lines[i];
-		const struct source *about = source_of(s->data, s->report.system, words(s->pool, "postgresql-%s", line->main));
+		const struct source *about = source_of(s->data, s->report.system,
+						       words(s->pool, "postgresql-%s", line->main));
 		struct verdict verdict;
 
 		if (!about || !line->n || !same_words(line->line, number))
 			continue;
-		verdict = judge_version(s->pool, s->data, s->report.system, about->name, line->versions[0], line->versions + 1, line->n - 1);
+		verdict = judge_version(s->pool, s->data, s->report.system, about->name,
+					line->versions[0], line->versions + 1, line->n - 1);
 		never_certain(&verdict);
 		verdict.how = "line";
 		set_verdict(s, seen->answer->port, seen->answer->udp, about->name, verdict);
@@ -154,12 +164,14 @@ static void judge_hidden_php(struct state *s, int port)
 		struct source *about = &s->data->sources[s->report.system][i];
 		struct verdict verdict;
 
-		if (has("\\Aphp\\d\\.\\d\\z", bytes(about->name)) && !has_family(s, port, "php") && judge_release(s->pool, about, NULL, NULL, &verdict))
+		if (has("\\Aphp\\d\\.\\d\\z", bytes(about->name)) && !has_family(s, port, "php") &&
+		    judge_release(s->pool, about, NULL, NULL, &verdict))
 			set_verdict(s, port, false, about->name, verdict);
 	}
 }
 
-/* What needs the release: each step leaves fewer packages than the one before, or finds more programs. */
+/* What needs the release: each step leaves fewer packages than the one before, or finds more
+ * programs. */
 static void judge_by_release(struct state *s)
 {
 	for (size_t i = 0; i < s->n_seen; i++) {
@@ -185,7 +197,9 @@ static void lower_doubtful(struct state *s, bool proof)
 	for (size_t i = 0; i < s->report.n; i++) {
 		struct verdict *verdict = &s->report.verdicts[i];
 
-		if (!s->confirmed || s->report.apart) /* an exact package may be in a container: it says nothing about the other services */
+		/* an exact package may be in a container: it says nothing about the other services
+		 */
+		if (!s->confirmed || s->report.apart)
 			for (size_t f = 0; verdict->about && f < verdict->about->n_fixes; f++)
 				if (verdict->level[f] == LIKELY)
 					verdict->level[f] = MAYBE;
@@ -204,8 +218,8 @@ static bool has_voice(const struct voice *voices, size_t n, int port)
 	return false;
 }
 
-/* Without SSH everything can be in containers. Two programs that name this release speak for the computer, one only for
- * its own port. */
+/* Without SSH everything can be in containers. Two programs that name this release speak for the
+ * computer, one only for its own port. */
 static void guess_rest(struct state *s, bool proof)
 {
 	const struct voice *voices = s->votes.voices[s->report.system];
@@ -215,11 +229,12 @@ static void guess_rest(struct state *s, bool proof)
 
 	if (!n_voices)
 		return;
-	/* Debian often makes an update for two releases in the same second. If another release shows itself, a date can be of
-	 * that one. */
+	/* Debian often makes an update for two releases in the same second. If another release
+	 * shows itself, a date can be of that one. */
 	if (s->report.apart && !proof)
 		return;
-	whole = !s->report.apart && ((proof && s->confirmed) || are_apart(s->pool, voices, n_voices));
+	whole = !s->report.apart &&
+		((proof && s->confirmed) || are_apart(s->pool, voices, n_voices));
 	list = take(s->pool, s->report.n * sizeof(*list));
 	for (size_t i = 0; i < s->report.n; i++)
 		if (whole || has_voice(voices, n_voices, s->report.verdicts[i].port))
@@ -229,7 +244,7 @@ static void guess_rest(struct state *s, bool proof)
 
 struct report see(struct pool *pool, const struct data *data, struct answer *answers, size_t n)
 {
-	struct state s = {.pool = pool, .data = data};
+	struct state s = { .pool = pool, .data = data };
 	bool proof;
 
 	s.seen = read_answers(pool, answers, n, &s.n_seen);
@@ -242,7 +257,8 @@ struct report see(struct pool *pool, const struct data *data, struct answer *ans
 			judge_shown(&s, &s.seen[i], &s.seen[i].shown[k]);
 	if (s.report.system >= 0)
 		judge_by_release(&s);
-	proof = s.report.system >= 0 && (s.votes.proof[s.report.system] || (s.confirmed && s.votes.dates[s.report.system]));
+	proof = s.report.system >= 0 &&
+		(s.votes.proof[s.report.system] || (s.confirmed && s.votes.dates[s.report.system]));
 	lower_doubtful(&s, proof);
 	if (s.report.system >= 0)
 		guess_rest(&s, proof);

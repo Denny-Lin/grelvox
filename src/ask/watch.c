@@ -3,13 +3,19 @@
 
 static struct bytes snmp(struct pool *pool)
 {
-	static const struct bytes names[] = {/* description, kind, version of net-snmp, first installed package */
-		{(char *)"\x2b\6\1\2\1\1\1\0", 8}, {(char *)"\x2b\6\1\2\1\1\2\0", 8}, {(char *)"\x2b\6\1\4\1\x8f\x65\x64\2\0", 10}, {(char *)"\x2b\6\1\2\1\x19\6\3\1\2\1", 11}};
+	/* description, kind, version of net-snmp, first installed package */
+	static const struct bytes names[] = { { (char *)"\x2b\6\1\2\1\1\1\0", 8 },
+					      { (char *)"\x2b\6\1\2\1\1\2\0", 8 },
+					      { (char *)"\x2b\6\1\4\1\x8f\x65\x64\2\0", 10 },
+					      { (char *)"\x2b\6\1\2\1\x19\6\3\1\2\1", 11 } };
 	struct bytes zero = BYTES("\0"), all = BYTES("");
 
 	for (int i = 0; i < 4; i++)
-		all = JOIN(pool, all, DER(pool, 0x30, der(pool, 6, names[i]), der(pool, 5, BYTES(""))));
-	return DER(pool, 0x30, der(pool, 2, BYTES("\1")), der(pool, 4, BYTES("public")), DER(pool, 0xa0, der(pool, 2, BYTES("\1")), der(pool, 2, zero), der(pool, 2, zero), der(pool, 0x30, all)));
+		all = JOIN(pool, all,
+			   DER(pool, 0x30, der(pool, 6, names[i]), der(pool, 5, BYTES(""))));
+	return DER(pool, 0x30, der(pool, 2, BYTES("\1")), der(pool, 4, BYTES("public")),
+		   DER(pool, 0xa0, der(pool, 2, BYTES("\1")), der(pool, 2, zero),
+		       der(pool, 2, zero), der(pool, 0x30, all)));
 }
 
 void ask_snmp(struct maker *m)
@@ -21,7 +27,8 @@ void ask_snmp(struct maker *m)
 /* Asks for the version, which NRPE tells every address that may ask */
 static struct bytes nrpe(struct pool *pool)
 {
-	char body[1036] = "\0\2\0\1\0\0\0\0\0\0_NRPE_CHECK"; /* 10 bytes of head, 1024 of text and 2 more */
+	/* 10 bytes of head, 1024 of text and 2 more */
+	char body[1036] = "\0\2\0\1\0\0\0\0\0\0_NRPE_CHECK";
 	uint32_t crc = 0xffffffff;
 
 	for (size_t i = 0; i < sizeof(body); i++) {

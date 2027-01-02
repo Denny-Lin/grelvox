@@ -8,7 +8,9 @@
 #include <unistd.h>
 
 #define KEPT 32 /* open connections of one computer that wait for their first question */
-#define DEAD 1000 /* silent ports of a computer that never answered, after which it is left alone on every level */
+#define DEAD                                                                                    \
+	1000 /* silent ports of a computer that never answered, after which it is left alone on \
+		every level */
 
 struct search {
 	struct host *host;
@@ -27,7 +29,8 @@ struct search {
 /* Errors of this computer: they say nothing about the other one. */
 static bool is_ours(int error)
 {
-	return error == ENETUNREACH || error == ENETDOWN || error == EADDRNOTAVAIL || error == EACCES || error == EPERM || error == EAFNOSUPPORT || error == EINVAL;
+	return error == ENETUNREACH || error == ENETDOWN || error == EADDRNOTAVAIL ||
+	       error == EACCES || error == EPERM || error == EAFNOSUPPORT || error == EINVAL;
 }
 
 static void note_error(struct search *s, int error)
@@ -70,14 +73,15 @@ static size_t try_ports(struct search *s, const int *ports, size_t n)
 		int fd = begin(s->host->ip, ports[next], SOCK_STREAM, s->options);
 
 		if (fd < 0 && no_room(errno)) {
-			if (!s->n_waits) { /* then the kept ones have to go, or nothing would ever move */
+			/* then the kept ones have to go, or nothing would ever move */
+			if (!s->n_waits) {
 				let_go(s);
 				rest(0.2);
 			}
 			break;
 		}
 		if (fd >= 0) {
-			s->polls[s->n_waits] = (struct pollfd){fd, POLLOUT, 0};
+			s->polls[s->n_waits] = (struct pollfd){ fd, POLLOUT, 0 };
 			s->waits[s->n_waits].port = ports[next];
 			s->waits[s->n_waits++].end = now() + s->options->timeout;
 		} else {
@@ -93,7 +97,8 @@ static size_t try_ports(struct search *s, const int *ports, size_t n)
 static void note_answer(struct search *s, size_t i)
 {
 	int fd = s->polls[i].fd, error = s->polls[i].revents ? finish_connect(fd) : ETIMEDOUT;
-	bool is_open = !error || error == ECONNRESET; /* with the second it was open, and hung up at once */
+	/* with the second it was open, and hung up at once */
+	bool is_open = !error || error == ECONNRESET;
 	bool keep = !error && s->n_kept < KEPT;
 
 	if (!keep)
@@ -104,7 +109,9 @@ static void note_answer(struct search *s, size_t i)
 	}
 	s->host->alive = true;
 	s->n_kept += keep;
-	s->found[s->n_found++] = (struct open_port){.port = s->waits[i].port, .fd = keep ? fd : -1, .since = now()};
+	s->found[s->n_found++] = (struct open_port){ .port = s->waits[i].port,
+						     .fd = keep ? fd : -1,
+						     .since = now() };
 }
 
 /* Waits for the next answer or the end of a time limit */
@@ -115,7 +122,8 @@ static void wait_for_answers(struct search *s)
 	for (size_t i = 0; i < s->n_waits; i++)
 		first = s->waits[i].end < first ? s->waits[i].end : first;
 	first -= now();
-	if (poll(s->polls, (nfds_t)s->n_waits, first > 0 ? (int)(first * 1000) + 1 : 0) < 0 && errno != EINTR)
+	if (poll(s->polls, (nfds_t)s->n_waits, first > 0 ? (int)(first * 1000) + 1 : 0) < 0 &&
+	    errno != EINTR)
 		die("cannot wait for answers: %s", strerror(errno));
 	for (size_t i = s->n_waits; i-- > 0;) {
 		if (!s->polls[i].revents && now() < s->waits[i].end)
@@ -128,9 +136,10 @@ static void wait_for_answers(struct search *s)
 }
 
 /* Puts the open ports into "found", and tells how many */
-size_t find_open_ports(struct host *host, const int *ports, size_t n, const struct options *options, struct open_port *found)
+size_t find_open_ports(struct host *host, const int *ports, size_t n, const struct options *options,
+		       struct open_port *found)
 {
-	struct search s = {.host = host, .options = options, .found = found};
+	struct search s = { .host = host, .options = options, .found = found };
 	size_t next = 0;
 
 	while ((next < n || s.n_waits) && !stop_all && !s.ours && s.n_found < MANY) {
@@ -145,6 +154,7 @@ size_t find_open_ports(struct host *host, const int *ports, size_t n, const stru
 		close(s.polls[--s.n_waits].fd);
 	host->endless = s.n_found >= MANY && host->untried;
 	if (s.ours)
-		host->unfinished = words(&host->pool, "this computer cannot reach it: %s", strerror(s.ours));
+		host->unfinished =
+			words(&host->pool, "this computer cannot reach it: %s", strerror(s.ours));
 	return s.n_found;
 }

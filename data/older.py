@@ -4,6 +4,7 @@
 
 It must take the file, and for each system it must not find much less in the same answers than with the file before.
 """
+
 import collections
 import json
 import os
@@ -16,8 +17,11 @@ def findings(program, answers, data):
     """{system: how many the program finds}, or nothing if it refuses the data"""
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "result.json")
-        done = subprocess.run([program, "-q", "--data", data, "--recheck", answers, "-o", out], stdout=subprocess.DEVNULL)
-        if done.returncode not in (0, 3) or not os.path.exists(out):  # 3: some computers of old answers were not finished
+        done = subprocess.run(
+            [program, "-q", "--data", data, "--recheck", answers, "-o", out], stdout=subprocess.DEVNULL
+        )
+        # 3: some computers of old answers were not finished
+        if done.returncode not in (0, 3) or not os.path.exists(out):
             return {}
         with open(out) as file:
             result = json.load(file)

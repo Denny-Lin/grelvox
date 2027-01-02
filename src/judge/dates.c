@@ -8,17 +8,18 @@
 
 #define MANY_DATES 10 /* no page of one package has so many */
 
-const char *const build_sources[] = {"redis", "valkey"};
+const char *const build_sources[] = { "redis", "valkey" };
 
 static bool read_date(struct bytes from, int64_t *out)
 {
 	static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
 	struct match match;
 	char date[40];
-	struct tm tm = {0};
+	struct tm tm = { 0 };
 	const char *month;
 
-	if (!find("\\A(?:\\w{3}, )?(\\d{1,2}) (\\w{3}) (\\d{4}) (\\d\\d):(\\d\\d):(\\d\\d) (?:GMT|UTC|[+-]0000)", from, 0, &match))
+	if (!find("\\A(?:\\w{3}, )?(\\d{1,2}) (\\w{3}) (\\d{4}) (\\d\\d):(\\d\\d):(\\d\\d) (?:GMT|UTC|[+-]0000)",
+		  from, 0, &match))
 		return false;
 	memcpy(date, from.p + match.from[2], 3);
 	date[3] = 0;
@@ -42,14 +43,17 @@ static int by_time(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-/* The times of the files that a web server sent, each once and sorted. None if there are too many. */
+/* The times of the files that a web server sent, each once and sorted. None if there are too many.
+ */
 static size_t read_stamps(struct pool *pool, struct bytes text, int64_t stamps[MANY_DATES])
 {
-	struct list dates = {0};
+	struct list dates = { 0 };
 	struct match match;
 	size_t n = 0;
 
-	for (size_t at = 0; dates.n < MANY_DATES && find("Last-Modified: ([^\\r\\n]{1,99})", text, at, &match); at = match.to[0])
+	for (size_t at = 0;
+	     dates.n < MANY_DATES && find("Last-Modified: ([^\\r\\n]{1,99})", text, at, &match);
+	     at = match.to[0])
 		add_word(pool, &dates, group(pool, text, &match, 1));
 	if (dates.n == MANY_DATES)
 		return 0;
@@ -88,7 +92,8 @@ struct dated *dated_packages(const struct state *s, const struct seen *seen, siz
 	int64_t stamps[MANY_DATES];
 	struct dated *out = NULL;
 	const char *server = server_name(s->pool, seen->spoken);
-	size_t n_stamps = has(CACHE, seen->spoken) ? 0 : read_stamps(s->pool, seen->spoken, stamps); /* the file behind a cache may come from another computer */
+	/* the file behind a cache may come from another computer */
+	size_t n_stamps = has(CACHE, seen->spoken) ? 0 : read_stamps(s->pool, seen->spoken, stamps);
 
 	*n = 0;
 	for (size_t i = 0; i < n_stamps; i++)
@@ -97,9 +102,13 @@ struct dated *dated_packages(const struct state *s, const struct seen *seen, siz
 				const struct source *about = &s->data->sources[system][k];
 
 				for (size_t day = 0; day < about->n_dates; day++)
-					if (about->dates[day].time == stamps[i] && (!server || strstr(about->name, server))) {
-						out = more(s->pool, out, *n * sizeof(*out), (*n + 1) * sizeof(*out));
-						out[(*n)++] = (struct dated){system, about->name, about->dates[day].version};
+					if (about->dates[day].time == stamps[i] &&
+					    (!server || strstr(about->name, server))) {
+						out = more(s->pool, out, *n * sizeof(*out),
+							   (*n + 1) * sizeof(*out));
+						out[(*n)++] =
+							(struct dated){ system, about->name,
+									about->dates[day].version };
 					}
 			}
 	return out;
@@ -110,7 +119,8 @@ const char *built_package(struct pool *pool, const struct source *about, const s
 {
 	struct match match;
 
-	if (about && about->n_built && find("\\nredis_build_id:([0-9a-f]{8,16})\\r", seen->text, 0, &match)) {
+	if (about && about->n_built &&
+	    find("\\nredis_build_id:([0-9a-f]{8,16})\\r", seen->text, 0, &match)) {
 		const char *number = group(pool, seen->text, &match, 1);
 
 		for (size_t i = 0; i < about->n_built; i++)

@@ -4,7 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A file without the entries about the computers, for example from before: what answered was open. */
+/* A file without the entries about the computers, for example from before: what answered was open.
+ */
 static void list_open(struct host *host)
 {
 	host->open = take(&host->pool, (host->n + 1) * sizeof(*host->open));
@@ -40,7 +41,7 @@ static int by_number(const void *a, const void *b)
 
 static void recheck_one(struct work *w, const struct place *from, size_t n)
 {
-	struct host host = {.ip = from->answer->ip, .alive = true, .unsure = true};
+	struct host host = { .ip = from->answer->ip, .alive = true, .unsure = true };
 	const struct json *about = NULL;
 
 	host.answers = take(&host.pool, n * sizeof(*host.answers));
@@ -53,7 +54,8 @@ static void recheck_one(struct work *w, const struct place *from, size_t n)
 		}
 		host.answers[host.n++] = *answer;
 		if (answer->error && !host.unfinished)
-			host.unfinished = words(&host.pool, "port %d %s", answer->port, answer->error);
+			host.unfinished =
+				words(&host.pool, "port %d %s", answer->port, answer->error);
 	}
 	if (about) {
 		host.alive = host.n > 0;
@@ -61,20 +63,22 @@ static void recheck_one(struct work *w, const struct place *from, size_t n)
 	} else {
 		list_open(&host);
 	}
-	finish(w, &host, host.n ? see(&host.pool, &w->data, host.answers, host.n) : (struct report){.system = -1});
+	finish(w, &host,
+	       host.n ? see(&host.pool, &w->data, host.answers, host.n) :
+			(struct report){ .system = -1 });
 	drop(&host.pool);
 }
 
 /* The computers come in the order of the file. */
 void recheck(struct work *w, const struct answer *all, size_t n)
 {
-	struct pool pool = {0};
+	struct pool pool = { 0 };
 	struct place *places = take(&pool, (n + 1) * sizeof(*places));
 	const struct place **first = take(&pool, (n + 1) * sizeof(*first));
 	size_t n_first = 0;
 
 	for (size_t i = 0; i < n; i++)
-		places[i] = (struct place){&all[i], i};
+		places[i] = (struct place){ &all[i], i };
 	qsort(places, n, sizeof(*places), by_computer);
 	for (size_t i = 0; i < n; i++)
 		if (!i || strcmp(places[i].answer->ip, places[i - 1].answer->ip))
@@ -83,7 +87,8 @@ void recheck(struct work *w, const struct answer *all, size_t n)
 	for (size_t i = 0; i < n_first && !stop_all; i++) {
 		size_t same = 1;
 
-		while (first[i] + same < places + n && !strcmp(first[i][same].answer->ip, first[i]->answer->ip))
+		while (first[i] + same < places + n &&
+		       !strcmp(first[i][same].answer->ip, first[i]->answer->ip))
 			same++;
 		if (same > 10000) /* no computer has so many */
 			die("too many answers of one computer in the file");

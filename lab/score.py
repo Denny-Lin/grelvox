@@ -10,6 +10,7 @@ counted apart ("no fix").
 and they cannot show mistakes in the data of the distributions. Only TCP services are in the table, because
 the other scanners got no UDP ports. vulners does not say how sure it is; all that it names is "maybe".
 """
+
 import collections
 import glob
 import json
@@ -23,26 +24,82 @@ import ask
 import see
 from order import older
 
-CODENAMES = {about.family[0].lower() + about.number[:2]: code for code, about in see.SYSTEMS.items()}  # {"u22": "jammy"}: how the computers of the lab are called
+# {"u22": "jammy"}: how the computers of the lab are called
+CODENAMES = {about.family[0].lower() + about.number[:2]: code for code, about in see.SYSTEMS.items()}
 # Port: name of the protocol and the source packages behind it, by role of the computer ("" is all).
 TOMCATS = ["tomcat9", "tomcat10", "tomcat11"]
 PORTS = {
-    21: ("FTP", {"": "vsftpd", "m": "proftpd-dfsg"}), 2121: ("FTP", {"": "pure-ftpd"}), 22: ("SSH", {"": "openssh"}), 2222: ("SSH", {"": "dropbear"}),
-    23: ("Telnet", {"": "inetutils"}), 25: ("SMTP", {"m": "postfix", "r": "exim4"}), 53: ("DNS", {"": "bind9", "r": "dnsmasq"}),
-    5301: ("DNS", {"": "unbound"}), 853: ("DNS", {"": "unbound"}), 5302: ("DNS", {"": "pdns"}), 80: ("HTTP", {"": "apache2 php*", "r": "lighttpd"}), 8080: ("HTTP", {"": "nginx", "r": "tomcat*"}),
-    88: ("Kerberos", {"": "krb5"}), 143: ("IMAP and POP3", {"": "dovecot"}), 111: ("RPC", {"": "rpcbind"}), 119: ("NNTP", {"": "inn2"}),
-    389: ("LDAP", {"": "openldap"}), 445: ("SMB", {"": "samba"}), 631: ("IPP", {"": "cups"}), 783: ("spamd", {"": "spamassassin"}), 873: ("rsync", {"": "rsync"}),
-    1883: ("MQTT", {"": "mosquitto"}), 2181: ("ZooKeeper", {"": "zookeeper"}), 2379: ("etcd", {"": "etcd"}), 3050: ("Firebird", {"": "firebird*"}),
-    3128: ("Proxy", {"": "squid"}), 3260: ("iSCSI", {"": "tgt"}), 3306: ("MySQL", {"": "mysql-* mariadb mariadb-*"}), 3389: ("RDP", {"": "xrdp"}),
-    3493: ("NUT", {"": "nut"}), 3551: ("apcupsd", {"": "apcupsd"}), 3632: ("distcc", {"": "distcc"}), 3690: ("SVN", {"": "subversion"}), 4222: ("NATS", {"": "nats-server"}),
-    4730: ("Gearman", {"": "gearmand"}), 4949: ("Munin", {"": "munin"}), 5000: ("Registry", {"": "docker-registry"}), 5070: ("SIP", {"": "kamailio"}), 5060: ("SIP", {"": "asterisk"}),
-    5222: ("XMPP", {"": "prosody"}), 5432: ("PostgreSQL", {"": "postgresql-*"}), 5666: ("NRPE", {"": "nagios-nrpe"}), 5672: ("AMQP", {"": "rabbitmq-server"}),
-    5901: ("VNC", {"": "tigervnc"}), 6081: ("HTTP", {"": "varnish"}), 6379: ("Redis", {"": "redis valkey"}), 6432: ("PgBouncer", {"": "pgbouncer"}), 6600: ("MPD", {"": "mpd"}),
-    6667: ("IRC", {"": "ngircd"}), 8000: ("Icecast", {"": "icecast2"}), 8086: ("InfluxDB", {"": "influxdb"}), 8118: ("Proxy", {"": "privoxy"}), 8200: ("DLNA", {"": "minidlna"}),
-    8404: ("HTTP", {"": "haproxy"}), 8888: ("Proxy", {"": "tinyproxy"}), 9090: ("Prometheus", {"": "prometheus"}), 9092: ("Transmission", {"": "transmission"}),
-    9095: ("Cockpit", {"": "cockpit"}), 9100: ("node_exporter", {"": "prometheus-node-exporter"}), 9102: ("Bacula", {"": "bacula"}), 9418: ("Git", {"": "git"}),
-    10050: ("Zabbix", {"": "zabbix"}), 11211: ("Memcached", {"": "memcached"}), 11300: ("Beanstalk", {"": "beanstalkd"}), 64738: ("Mumble", {"": "mumble"}),
-    161: ("SNMP", {"": "net-snmp"}), 123: ("NTP", {"": "ntpsec"}), 69: ("TFTP", {"": "tftp-hpa"}), 1812: ("RADIUS", {"": "freeradius"}), 3478: ("STUN", {"": "coturn"}), 3310: ("ClamAV", {"": "clamav"}),
+    21: ("FTP", {"": "vsftpd", "m": "proftpd-dfsg"}),
+    2121: ("FTP", {"": "pure-ftpd"}),
+    22: ("SSH", {"": "openssh"}),
+    2222: ("SSH", {"": "dropbear"}),
+    23: ("Telnet", {"": "inetutils"}),
+    25: ("SMTP", {"m": "postfix", "r": "exim4"}),
+    53: ("DNS", {"": "bind9", "r": "dnsmasq"}),
+    5301: ("DNS", {"": "unbound"}),
+    853: ("DNS", {"": "unbound"}),
+    5302: ("DNS", {"": "pdns"}),
+    80: ("HTTP", {"": "apache2 php*", "r": "lighttpd"}),
+    8080: ("HTTP", {"": "nginx", "r": "tomcat*"}),
+    88: ("Kerberos", {"": "krb5"}),
+    143: ("IMAP and POP3", {"": "dovecot"}),
+    111: ("RPC", {"": "rpcbind"}),
+    119: ("NNTP", {"": "inn2"}),
+    389: ("LDAP", {"": "openldap"}),
+    445: ("SMB", {"": "samba"}),
+    631: ("IPP", {"": "cups"}),
+    783: ("spamd", {"": "spamassassin"}),
+    873: ("rsync", {"": "rsync"}),
+    1883: ("MQTT", {"": "mosquitto"}),
+    2181: ("ZooKeeper", {"": "zookeeper"}),
+    2379: ("etcd", {"": "etcd"}),
+    3050: ("Firebird", {"": "firebird*"}),
+    3128: ("Proxy", {"": "squid"}),
+    3260: ("iSCSI", {"": "tgt"}),
+    3306: ("MySQL", {"": "mysql-* mariadb mariadb-*"}),
+    3389: ("RDP", {"": "xrdp"}),
+    3493: ("NUT", {"": "nut"}),
+    3551: ("apcupsd", {"": "apcupsd"}),
+    3632: ("distcc", {"": "distcc"}),
+    3690: ("SVN", {"": "subversion"}),
+    4222: ("NATS", {"": "nats-server"}),
+    4730: ("Gearman", {"": "gearmand"}),
+    4949: ("Munin", {"": "munin"}),
+    5000: ("Registry", {"": "docker-registry"}),
+    5070: ("SIP", {"": "kamailio"}),
+    5060: ("SIP", {"": "asterisk"}),
+    5222: ("XMPP", {"": "prosody"}),
+    5432: ("PostgreSQL", {"": "postgresql-*"}),
+    5666: ("NRPE", {"": "nagios-nrpe"}),
+    5672: ("AMQP", {"": "rabbitmq-server"}),
+    5901: ("VNC", {"": "tigervnc"}),
+    6081: ("HTTP", {"": "varnish"}),
+    6379: ("Redis", {"": "redis valkey"}),
+    6432: ("PgBouncer", {"": "pgbouncer"}),
+    6600: ("MPD", {"": "mpd"}),
+    6667: ("IRC", {"": "ngircd"}),
+    8000: ("Icecast", {"": "icecast2"}),
+    8086: ("InfluxDB", {"": "influxdb"}),
+    8118: ("Proxy", {"": "privoxy"}),
+    8200: ("DLNA", {"": "minidlna"}),
+    8404: ("HTTP", {"": "haproxy"}),
+    8888: ("Proxy", {"": "tinyproxy"}),
+    9090: ("Prometheus", {"": "prometheus"}),
+    9092: ("Transmission", {"": "transmission"}),
+    9095: ("Cockpit", {"": "cockpit"}),
+    9100: ("node_exporter", {"": "prometheus-node-exporter"}),
+    9102: ("Bacula", {"": "bacula"}),
+    9418: ("Git", {"": "git"}),
+    10050: ("Zabbix", {"": "zabbix"}),
+    11211: ("Memcached", {"": "memcached"}),
+    11300: ("Beanstalk", {"": "beanstalkd"}),
+    64738: ("Mumble", {"": "mumble"}),
+    161: ("SNMP", {"": "net-snmp"}),
+    123: ("NTP", {"": "ntpsec"}),
+    69: ("TFTP", {"": "tftp-hpa"}),
+    1812: ("RADIUS", {"": "freeradius"}),
+    3478: ("STUN", {"": "coturn"}),
+    3310: ("ClamAV", {"": "clamav"}),
 }
 
 UDP = {161, 123, 69, 1812, 3478, 5060}
@@ -56,7 +113,9 @@ def fits(source, wanted):
 
 
 def within(version, least, below):
-    return (least is None or not older(see.upstream(version), least)) and (below is None or older(see.upstream(version), below))
+    return (least is None or not older(see.upstream(version), least)) and (
+        below is None or older(see.upstream(version), below)
+    )
 
 
 def read_json(path):
@@ -92,17 +151,24 @@ def behind_port(port, role, packages):
     """The source packages that answer at this port"""
     _, wanted = PORTS[port]
     for source in packages:
-        newer = TOMCATS[TOMCATS.index(source) + 1:] if source in TOMCATS else ()
-        if fits(source, wanted.get(role, wanted.get("", ""))) and not any(one in packages for one in newer):  # the newest one has the port
+        newer = TOMCATS[TOMCATS.index(source) + 1 :] if source in TOMCATS else ()
+        # the newest one has the port
+        if fits(source, wanted.get(role, wanted.get("", ""))) and not any(one in packages for one in newer):
             yield source
 
 
 def truth_of(about, version, family):
     """(version, missing, unclear, all CVEs with a fix or without) of one package"""
     first = {c for c in about["fixed"] if see.misses(about, c, version)}
-    second = {c for c, v in about["notices"].items() if "esm" not in v and older(version, v)} if family == "Ubuntu" else first
+    second = (
+        {c for c, v in about["notices"].items() if "esm" not in v and older(version, v)}
+        if family == "Ubuntu"
+        else first
+    )
     # A notice is only a second opinion where it speaks about the CVE at all.
-    unclear = {c for c in first ^ second if c in about["notices"] and c in about["fixed"]} | (second - set(about["fixed"]))
+    unclear = {c for c in first ^ second if c in about["notices"] and c in about["fixed"]} | (
+        second - set(about["fixed"])
+    )
     only_pro = {c for c, v in about.get("pro", {}).items() if c not in about["fixed"] and older(version, v)}
     return version, first - unclear, unclear, set(about["open"]) | only_pro
 
@@ -130,6 +196,7 @@ def add(said, cve, kind):
 # Each of these reads the answers of one scanner into out[(host, port)]: {CVE: "open", "likely", "maybe" or "fixed"}.
 # "path" is its file, "names" has the name of each address.
 
+
 def read_vulners(path, names, out):
     for host in ET.parse(path).getroot().iter("host"):
         ip = host.find("address").get("addr")
@@ -143,7 +210,9 @@ def read_ragnar(path, names, out):
         return
     kinds = {"distro-open": "open", "distro-deferred": "open", "distro-fixed": "fixed", "distro-not-affected": "fixed"}
     for one in read_json(path):
-        out[names[one["ip"]], one["port"]] = {t["cve"]: kinds.get(t["status"], "maybe") for t in one["tags"].values() if t.get("cve")}
+        out[names[one["ip"]], one["port"]] = {
+            t["cve"]: kinds.get(t["status"], "maybe") for t in one["tags"].values() if t.get("cve")
+        }
 
 
 def read_cvengine(path, names, out):
@@ -153,7 +222,7 @@ def read_cvengine(path, names, out):
 
 
 def read_zond(path, names, out):
-    """"probable" is the highest level that it gives to a version."""
+    """The highest level that it gives to a version is "probable"."""
     for host in read_json(path)["hosts"]:
         for port in host.get("ports", []):
             said = out[names.get(host["primary_ip"]), port["port"]] if port["protocol"] == "tcp" else {}
@@ -164,12 +233,16 @@ def read_zond(path, names, out):
 
 
 def read_findjector(folder, names, out):
-    """"unpatched" is its highest level. What the distribution does not list comes last there, so it does not count."""
+    """Its highest level is "unpatched". What the distribution does not list comes last there, so it does not count."""
     kinds = {"unpatched": "open", "not_listed": None}
     for path in glob.glob(os.path.join(folder, "*", "*.json")):
         report = read_json(path)
-        found = [(s["port"], t) for a in report["ports"] for s in a.get("services", []) for t in s.get("technologies", [])]
-        found += [(urllib.parse.urlsplit(h["origin"]).port or 80, t) for h in report["hosts"] for t in h["technologies"]]
+        found = [
+            (s["port"], t) for a in report["ports"] for s in a.get("services", []) for t in s.get("technologies", [])
+        ]
+        found += [
+            (urllib.parse.urlsplit(h["origin"]).port or 80, t) for h in report["hosts"] for t in h["technologies"]
+        ]
         for port, one in found:
             said = out[names.get(os.path.basename(os.path.dirname(path))), port]
             for finding in one.get("findings", []):
@@ -203,9 +276,15 @@ def read_ours(verdicts, names, hints, guesses, out):
 
 
 # {scanner: (its file, what reads it)}. ragnar-full has the data of Ubuntu from patches.py.
-READERS = {"vulners": ("nmap.xml", read_vulners), "ragnar": ("ragnar.json", read_ragnar), "ragnar-full": ("ragnar-full.json", read_ragnar),
-           "cvengine": ("cvengine.json", read_cvengine), "zond": ("zond.json", read_zond), "findjector": ("findjector", read_findjector),
-           "babylon": ("babylon.json", read_babylon)}
+READERS = {
+    "vulners": ("nmap.xml", read_vulners),
+    "ragnar": ("ragnar.json", read_ragnar),
+    "ragnar-full": ("ragnar-full.json", read_ragnar),
+    "cvengine": ("cvengine.json", read_cvengine),
+    "zond": ("zond.json", read_zond),
+    "findjector": ("findjector", read_findjector),
+    "babylon": ("babylon.json", read_babylon),
+}
 
 
 def answers(work, patches):
@@ -235,7 +314,9 @@ def is_right(said, version, system):
         return real in {see.plain(v) for v in group} and said["system"] == system
     if said["system"] not in (system, None):
         return False
-    if how == "key exchange" and not (any(not older(version, v) for v in group) and any(not older(v, version) for v in group if "-" in v)):
+    if how == "key exchange" and not (
+        any(not older(version, v) for v in group) and any(not older(v, version) for v in group if "-" in v)
+    ):
         return False
     if kind in ("exact", "unlisted"):
         return see.plain(said["version"]) == real
@@ -250,7 +331,11 @@ def named(said, version, system):
     """How a service was recognised, in words"""
     if not said:
         return "none"
-    return said["kind"] + (" (%s)" % said["how"] if "how" in said else "") + ("" if is_right(said, version, system) else " WRONG")
+    return (
+        said["kind"]
+        + (" (%s)" % said["how"] if "how" in said else "")
+        + ("" if is_right(said, version, system) else " WRONG")
+    )
 
 
 WITH_NUMBER = ("bind9", "exim4", "icecast2", "inn2", "krb5", "firebird3.0")  # here the number belongs to the name
@@ -262,10 +347,16 @@ class Score:
     def __init__(self, patches):
         self.patches = patches
         self.table = collections.defaultdict(collections.Counter)  # {(scanner, protocol): {column: number}}
-        self.kinds = collections.defaultdict(collections.Counter)  # {(protocol, source): {how it was recognised: number}}
+        # {(protocol, source): {how it was recognised: number}}
+        self.kinds = collections.defaultdict(collections.Counter)
 
     def add(self, work):
-        truth, found, names, told = truths(work, self.patches), answers(work, self.patches), read_names(work), collections.defaultdict(dict)
+        truth, found, names, told = (
+            truths(work, self.patches),
+            answers(work, self.patches),
+            read_names(work),
+            collections.defaultdict(dict),
+        )
         path = os.path.join(work, "raw.json")
         if os.path.exists(path):
             for (ip, port, source), said in see.read(read_json(path), self.patches).items():
@@ -289,8 +380,10 @@ class Score:
             said = told.get(source) or told.get(re.sub(r"-[\d.]+$", "", source))
             kind = named(said, version, CODENAMES[host[:3]])
             self.kinds[protocol, source if source in WITH_NUMBER else re.sub(r"[\d.]+$", "N", source)][kind] += 1
-            print("%-12s %5d %-12s %-26s %-42s missing %3d  seen: %s %s" % (
-                host, port, protocol, source, version, len(missing), kind, said["version"] if said else ""))
+            print(
+                "%-12s %5d %-12s %-26s %-42s missing %3d  seen: %s %s"
+                % (host, port, protocol, source, version, len(missing), kind, said["version"] if said else "")
+            )
 
     @staticmethod
     def add_row(row, said, sources):
@@ -316,10 +409,23 @@ class Score:
                 elif not source.startswith("linux"):  # the kernel belongs to the computer below
                     about = self.patches[CODENAMES[name[:3]]][source]
                     sure = {c for c in about["fixed"] if see.misses(about, c, version)}
-                    counts = {kind + word: len(cves) for kind in ("likely", "maybe") for word, cves in ((" right", said[kind] & sure), (" wrong", said[kind] - sure))}
+                    counts = {
+                        kind + word: len(cves)
+                        for kind in ("likely", "maybe")
+                        for word, cves in ((" right", said[kind] & sure), (" wrong", said[kind] - sure))
+                    }
                     sums.update(counts)
-                    print("%-12s library %-10s %-28s missing %3d  likely %d right %d wrong, maybe %d right %d wrong, %s" % (
-                        name, source, version, len(sure), *counts.values(), "group right" if see.plain(version) in map(see.plain, said["group"]) else "group WRONG"))
+                    print(
+                        "%-12s library %-10s %-28s missing %3d  likely %d right %d wrong, maybe %d right %d wrong, %s"
+                        % (
+                            name,
+                            source,
+                            version,
+                            len(sure),
+                            *counts.values(),
+                            "group right" if see.plain(version) in map(see.plain, said["group"]) else "group WRONG",
+                        )
+                    )
         print("libraries of all computers: " + ", ".join("%s %d" % x for x in sorted(sums.items())))
 
     @staticmethod
@@ -340,7 +446,16 @@ class Score:
         print("\nWhat a service shows without a login (number of computers)")
         for (protocol, source), count in sorted(self.kinds.items()):
             print("  %-14s %-26s %s" % (protocol, source, ", ".join("%s %d" % x for x in count.items())))
-        columns = ["services", "missing", *(kind + word for kind in ("open", "likely", "maybe") for word in (" right", " wrong", " no fix", " unclear")), "not named"]
+        columns = [
+            "services",
+            "missing",
+            *(
+                kind + word
+                for kind in ("open", "likely", "maybe")
+                for word in (" right", " wrong", " no fix", " unclear")
+            ),
+            "not named",
+        ]
         print("\n%-11s %-13s " % ("", "") + " ".join("%13s" % c for c in columns))
         total = collections.defaultdict(collections.Counter)
         for (scanner, protocol), row in sorted(self.table.items()):

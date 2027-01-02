@@ -1,13 +1,23 @@
 """What belongs to one release of Ubuntu or Debian alone. The program and the scripts read the same files: src/systems/list.h
 says what each line means. A line that this does not know ends it, for a misspelled one must not look like none."""
+
 import os
 import re
 import types
 
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "systems")
 # {word: what its parts are}. Each file has each of these lines once.
-ONCE = {"NAME": ("family", "number", "code"), "RELEASED": ("released",), "UPDATES_UNTIL": ("until",), "REPAIRS": ("repairs",), "BACKPORT": ("backport",),
-        "OWN_SSH": ("ssh_end", "ssh"), "OWN_MARK": ("mark",), "GREETING": ("greeting",), "OWN_POSTFIX": ("own_postfix",)}
+ONCE = {
+    "NAME": ("family", "number", "code"),
+    "RELEASED": ("released",),
+    "UPDATES_UNTIL": ("until",),
+    "REPAIRS": ("repairs",),
+    "BACKPORT": ("backport",),
+    "OWN_SSH": ("ssh_end", "ssh"),
+    "OWN_MARK": ("mark",),
+    "GREETING": ("greeting",),
+    "OWN_POSTFIX": ("own_postfix",),
+}
 PART = r'"(?:[^"\\]|\\\\)*"|\w+'
 LINE = re.compile(r"\t(\w+)\(((?:%s)(?:, (?:%s))*)\)" % (PART, PART))
 
@@ -20,7 +30,11 @@ def lines(name):
 
 def value(part):
     """What the compiler makes of it. The name of a rule stays a name."""
-    return part[1:-1].replace("\\\\", "\\") if part[0] == '"' else int(part) if part.isdigit() else {"true": True, "false": False}.get(part, part)
+    return (
+        part[1:-1].replace("\\\\", "\\")
+        if part[0] == '"'
+        else int(part) if part.isdigit() else {"true": True, "false": False}.get(part, part)
+    )
 
 
 def read(name):

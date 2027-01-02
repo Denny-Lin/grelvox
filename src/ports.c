@@ -11,12 +11,12 @@ static const struct {
 	int port, main;
 	enum relation relation;
 } pairs[] = {
-	{993, 143, SAME_SERVER}, /* IMAP */
-	{995, 110, SAME_SERVER}, /* POP3 */
-	{465, 25, SAME_SERVER}, /* SMTP */
-	{636, 389, SAME_SERVICE}, /* LDAP */
-	{15672, 5672, SAME_PROGRAM}, /* the web pages of RabbitMQ */
-	{749, 88, SAME_PROGRAM}, /* the administration of Kerberos */
+	{ 993, 143, SAME_SERVER }, /* IMAP */
+	{ 995, 110, SAME_SERVER }, /* POP3 */
+	{ 465, 25, SAME_SERVER }, /* SMTP */
+	{ 636, 389, SAME_SERVICE }, /* LDAP */
+	{ 15672, 5672, SAME_PROGRAM }, /* the web pages of RabbitMQ */
+	{ 749, 88, SAME_PROGRAM }, /* the administration of Kerberos */
 };
 
 /* The main port for one with this relation, or 0 */

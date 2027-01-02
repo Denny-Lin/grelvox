@@ -3,7 +3,7 @@
 
 static void imap(struct maker *m, bool tls)
 {
-	struct text deep = {.pool = m->pool};
+	struct text deep = { .pool = m->pool };
 
 	put_words(&deep, "e NOOP ");
 	for (int i = 0; i < 300; i++)

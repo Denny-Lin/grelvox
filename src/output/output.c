@@ -13,7 +13,9 @@ int word_of(const struct verdict *verdict, size_t fix)
 	case LIKELY:
 		return W_LIKELY;
 	case MAYBE:
-		return verdict->guess[fix] == GUESS_MISSING ? W_INFERRED : verdict->guess[fix] == GUESS_FIXED ? W_FIXED : W_MAYBE;
+		return verdict->guess[fix] == GUESS_MISSING ? W_INFERRED :
+		       verdict->guess[fix] == GUESS_FIXED   ? W_FIXED :
+							      W_MAYBE;
 	}
 	return -1;
 }
@@ -33,19 +35,24 @@ void day(char *to, size_t size, double time, bool exact)
 	time_t seconds = time > 0 && time < 1e11 ? (time_t)time : 0;
 	struct tm tm;
 
-	if (!gmtime_r(&seconds, &tm) || !(exact ? strftime(to, size, "%Y-%m-%dT%H:%M:%SZ", &tm) : strftime(to, size, "%Y-%m-%d", &tm)))
+	if (!gmtime_r(&seconds, &tm) || !(exact ? strftime(to, size, "%Y-%m-%dT%H:%M:%SZ", &tm) :
+						  strftime(to, size, "%Y-%m-%d", &tm)))
 		snprintf(to, size, "?");
 }
 
 const char *link_of(const struct verdict *verdict)
 {
-	return verdict->system >= 0 && !strcmp(systems[verdict->system].family, "Debian") ? "https://security-tracker.debian.org/tracker/" : "https://ubuntu.com/security/";
+	return verdict->system >= 0 && !strcmp(systems[verdict->system].family, "Debian") ?
+		       "https://security-tracker.debian.org/tracker/" :
+		       "https://ubuntu.com/security/";
 }
 
-/* An address of a network where nobody answers. Most of them belong to no computer, so this is no fault. */
+/* An address of a network where nobody answers. Most of them belong to no computer, so this is no
+ * fault. */
 bool is_empty(const struct host *host)
 {
-	return !host->alive && !host->single && (!host->unfinished || starts_with(host->unfinished, "no answer"));
+	return !host->alive && !host->single &&
+	       (!host->unfinished || starts_with(host->unfinished, "no answer"));
 }
 
 /* Whether anything is known about the program behind an open port */
@@ -53,18 +60,23 @@ bool knows_port(const struct report *report, int port)
 {
 	port = main_port(port);
 	for (size_t i = 0; i < report->n; i++)
-		if (!report->verdicts[i].udp && *report->verdicts[i].source != '?' && report->verdicts[i].port && plain_port(report->verdicts[i].port) == plain_port(port))
+		if (!report->verdicts[i].udp && *report->verdicts[i].source != '?' &&
+		    report->verdicts[i].port &&
+		    plain_port(report->verdicts[i].port) == plain_port(port))
 			return true;
 	return false;
 }
 
-/* The surest word for this fix among the programs of the same package, from the first one on. -1: it is not missing. */
+/* The surest word for this fix among the programs of the same package, from the first one on. -1:
+ * it is not missing. */
 static int surest_word(const struct report *report, size_t first, size_t fix)
 {
 	int word = -1;
 
 	for (size_t i = first; i < report->n; i++) {
-		int other = report->verdicts[i].about == report->verdicts[first].about ? word_of(&report->verdicts[i], fix) : -1;
+		int other = report->verdicts[i].about == report->verdicts[first].about ?
+				    word_of(&report->verdicts[i], fix) :
+				    -1;
 
 		if (other >= 0 && (word < 0 || other < word))
 			word = other;
@@ -83,7 +95,7 @@ static bool is_counted(const struct report *report, size_t at)
 /* Each missing fix of a package counts once for each computer, with the surest word. */
 static void count_fixes(const struct report *report, struct totals *totals)
 {
-	size_t n[WORDS_N] = {0};
+	size_t n[WORDS_N] = { 0 };
 
 	for (size_t i = 0; i < report->n; i++) {
 		if (!report->verdicts[i].about || is_counted(report, i))

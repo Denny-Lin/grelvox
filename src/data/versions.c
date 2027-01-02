@@ -52,7 +52,7 @@ static int compare_part(const char *a, const char *a_end, const char *b, const c
 
 int compare_versions(const char *a, const char *b)
 {
-	const char *in[2] = {a, b}, *dash[2], *end[2];
+	const char *in[2] = { a, b }, *dash[2], *end[2];
 	long epoch[2];
 	int out;
 
@@ -69,7 +69,8 @@ int compare_versions(const char *a, const char *b)
 	out = compare_part(in[0], dash[0] ? dash[0] : end[0], in[1], dash[1] ? dash[1] : end[1]);
 	if (out)
 		return out;
-	return compare_part(dash[0] ? dash[0] + 1 : "", dash[0] ? end[0] : NULL, dash[1] ? dash[1] + 1 : "", dash[1] ? end[1] : NULL);
+	return compare_part(dash[0] ? dash[0] + 1 : "", dash[0] ? end[0] : NULL,
+			    dash[1] ? dash[1] + 1 : "", dash[1] ? end[1] : NULL);
 }
 
 static const char *bare(const char *version)
@@ -100,11 +101,12 @@ const char *upstream(struct pool *pool, const char *version)
 	return copy(pool, from, n).p;
 }
 
-/* Without the number before the colon and without "+ds", "+dfsg1": servers show the version of the project, not that mark. */
+/* Without the number before the colon and without "+ds", "+dfsg1": servers show the version of the
+ * project, not that mark. */
 const char *plain(struct pool *pool, const char *version)
 {
 	struct bytes from = bytes(bare(version));
-	struct text out = {.pool = pool};
+	struct text out = { .pool = pool };
 	struct match match;
 	size_t at = 0;
 

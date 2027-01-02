@@ -22,7 +22,8 @@ void add_word(struct pool *pool, struct list *list, const char *word)
 	if (in_list(list, word))
 		return;
 	if (!(list->n & (list->n - 1))) /* grows when it is full: at 0, 1, 2, 4, 8 ... */
-		list->in = more(pool, list->in, list->n * sizeof(*list->in), (list->n ? list->n * 2 : 1) * sizeof(*list->in));
+		list->in = more(pool, list->in, list->n * sizeof(*list->in),
+				(list->n ? list->n * 2 : 1) * sizeof(*list->in));
 	list->in[list->n++] = word;
 }
 
@@ -39,7 +40,8 @@ const char *family_of(struct pool *pool, const char *source)
 {
 	size_t n = strlen(source);
 
-	while (n && (isdigit((unsigned char)source[n - 1]) || source[n - 1] == '-' || source[n - 1] == '.'))
+	while (n && (isdigit((unsigned char)source[n - 1]) || source[n - 1] == '-' ||
+		     source[n - 1] == '.'))
 		n--;
 	return copy(pool, source, n).p;
 }
@@ -57,7 +59,7 @@ const char *replace_all(struct pool *pool, const char *pattern, const char *from
 	struct bytes in = bytes(from);
 	struct match match;
 	size_t at = 0;
-	struct text out = {.pool = pool};
+	struct text out = { .pool = pool };
 
 	while (find(pattern, in, at, &match)) {
 		put(&out, in.p + at, match.from[0] - at);
@@ -72,19 +74,25 @@ const char *replace_all(struct pool *pool, const char *pattern, const char *from
 	return done(&out).p;
 }
 
-/* Turns the shown text into the way packages are named: "8.9p1 Ubuntu-3ubuntu0.1" -> 8.9p1-3ubuntu0.1 */
+/* Turns the shown text into the way packages are named: "8.9p1 Ubuntu-3ubuntu0.1"
+ * -> 8.9p1-3ubuntu0.1 */
 const char *package_name(struct pool *pool, const char *version)
 {
-	version = replace_all(pool, "(-[^-]+)\\+b\\d+$", version, ""); /* built again from the same source */
+	/* built again from the same source */
+	version = replace_all(pool, "(-[^-]+)\\+b\\d+$", version, "");
 	version = replace_all(pool, " (?:Ubuntu|Debian)-|-MariaDB-", version, "-");
 	version = replace_all(pool, "-(?:Ubuntu|Debian)$", version, "");
-	return replace_all(pool, "^10\\.0p2(?=-|$)", version, "10.0p1"); /* Debian names the package of OpenSSH 10.0p2 10.0p1 */
+	/* Debian names the package of OpenSSH 10.0p2 10.0p1 */
+	return replace_all(pool, "^10\\.0p2(?=-|$)", version, "10.0p1");
 }
 
-/* The package without the number of its update: 9.2p1-2+deb12u3 -> 9.2p1-2, 8.9p1-3ubuntu0.6 -> 8.9p1-3ubuntu0 */
+/* The package without the number of its update: 9.2p1-2+deb12u3 -> 9.2p1-2, 8.9p1-3ubuntu0.6
+ * -> 8.9p1-3ubuntu0 */
 const char *without_update(struct pool *pool, const char *version)
 {
-	return replace_all(pool, "\\+deb\\d+u\\d+$|(?<=ubuntu\\d)\\.\\d+$|(?<=ubuntu\\d\\d)\\.\\d+$", plain(pool, version), "");
+	return replace_all(pool,
+			   "\\+deb\\d+u\\d+$|(?<=ubuntu\\d)\\.\\d+$|(?<=ubuntu\\d\\d)\\.\\d+$",
+			   plain(pool, version), "");
 }
 
 const int64_t *day_of(const struct day *days, size_t n, const char *version)

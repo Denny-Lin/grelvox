@@ -32,7 +32,9 @@ static int hex4(struct reader *r)
 		return -1;
 	for (int i = 0; i < 4; i++) {
 		int c = (unsigned char)*r->p++;
-		int v = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
+		int v = c >= '0' && c <= '9'		   ? c - '0' :
+			(c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 :
+							     -1;
 
 		if (v < 0)
 			return -1;
@@ -83,7 +85,9 @@ static int read_letter(struct reader *r)
 	if (v >= 0xd800 && v < 0xdc00 && r->end - r->p > 6 && r->p[0] == '\\' && r->p[1] == 'u') {
 		r->p += 2;
 		low = hex4(r);
-		return low >= 0xdc00 && low < 0xe000 ? 0x10000 + ((v - 0xd800) << 10) + (low - 0xdc00) : -1;
+		return low >= 0xdc00 && low < 0xe000 ?
+			       0x10000 + ((v - 0xd800) << 10) + (low - 0xdc00) :
+			       -1;
 	}
 	return v >= 0xd800 && v < 0xe000 ? -1 : v;
 }
@@ -120,7 +124,8 @@ static bool read_words(struct reader *r, struct bytes *out)
 	close = end_of_words(r);
 	if (!close)
 		return fail(r, "a text does not end");
-	out->p = to = take(r->pool, (size_t)(close - r->p) + 1); /* what stands for a sign is never shorter than the sign */
+	/* what stands for a sign is never shorter than the sign */
+	out->p = to = take(r->pool, (size_t)(close - r->p) + 1);
 	while (r->p < close) {
 		char c = *r->p++;
 
@@ -152,7 +157,7 @@ static bool read_number(struct reader *r, struct json *out)
 /* false, true or null */
 static bool read_name(struct reader *r, struct json *out)
 {
-	static const char *const names[] = {"false", "true", "null"};
+	static const char *const names[] = { "false", "true", "null" };
 
 	for (int i = 0; i < 3; i++) {
 		size_t n = strlen(names[i]);
@@ -185,9 +190,11 @@ static bool read_member(struct reader *r, struct json *out, size_t *room)
 	if (out->n == *room) {
 		size_t wanted = *room ? *room * 2 : 4;
 
-		out->in = more(r->pool, out->in, *room * sizeof(*out->in), wanted * sizeof(*out->in));
+		out->in =
+			more(r->pool, out->in, *room * sizeof(*out->in), wanted * sizeof(*out->in));
 		if (out->kind == OBJECT)
-			out->names = more(r->pool, out->names, *room * sizeof(*out->names), wanted * sizeof(*out->names));
+			out->names = more(r->pool, out->names, *room * sizeof(*out->names),
+					  wanted * sizeof(*out->names));
 		*room = wanted;
 	}
 	skip(r);
@@ -214,7 +221,8 @@ static bool read_members(struct reader *r, struct json *out)
 				return false;
 		} while (passes(r, ','));
 		if (!passes(r, close))
-			return fail(r, r->p < r->end ? "a , was expected" : "the text ends too early");
+			return fail(r,
+				    r->p < r->end ? "a , was expected" : "the text ends too early");
 	}
 	r->depth--;
 	return true;
@@ -237,7 +245,17 @@ static bool read_value(struct reader *r, struct json *out)
 	case '{':
 		out->kind = OBJECT;
 		return read_members(r, out);
-	case '-': case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+	case '-':
+	case '0':
+	case '1':
+	case '2':
+	case '3':
+	case '4':
+	case '5':
+	case '6':
+	case '7':
+	case '8':
+	case '9':
 		return read_number(r, out);
 	default:
 		return read_name(r, out);
@@ -246,7 +264,7 @@ static bool read_value(struct reader *r, struct json *out)
 
 struct json *read_json(struct pool *pool, struct bytes from, const char **why)
 {
-	struct reader r = {pool, from.p, from.p + from.n, NULL, 0, 0};
+	struct reader r = { pool, from.p, from.p + from.n, NULL, 0, 0 };
 	struct json *out = take(pool, sizeof(*out));
 	bool good = read_value(&r, out);
 
@@ -291,7 +309,8 @@ void write_words(FILE *to, const char *from)
 		if (c == '"' || c == '\\')
 			fprintf(to, "\\%c", (int)c);
 		else if (c > 0xffff)
-			fprintf(to, "\\u%04x\\u%04x", 0xd800 + ((c - 0x10000) >> 10), 0xdc00 + ((c - 0x10000) & 0x3ff));
+			fprintf(to, "\\u%04x\\u%04x", 0xd800 + ((c - 0x10000) >> 10),
+				0xdc00 + ((c - 0x10000) & 0x3ff));
 		else if (c < 32 || c > 126)
 			fprintf(to, "\\u%04x", c);
 		else

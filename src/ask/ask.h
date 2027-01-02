@@ -12,15 +12,18 @@ struct maker {
 
 /* ---- question.c: puts questions together ---- */
 
-#define NO_BYTES ((struct bytes){0})
+#define NO_BYTES ((struct bytes){ 0 })
 #define say(m, literal) step(m, SEND, BYTES(literal))
-#define JOIN(pool, ...) join(pool, sizeof((struct bytes[]){__VA_ARGS__}) / sizeof(struct bytes), (struct bytes[]){__VA_ARGS__})
+#define JOIN(pool, ...)                                                            \
+	join(pool, sizeof((struct bytes[]){ __VA_ARGS__ }) / sizeof(struct bytes), \
+	     (struct bytes[]){ __VA_ARGS__ })
 #define DER(pool, tag, ...) der(pool, tag, JOIN(pool, __VA_ARGS__))
 
 void question(struct maker *m, const char *name);
 void step(struct maker *m, enum step_kind kind, struct bytes data);
 void wait_first(struct maker *m);
-void build(struct maker *m, struct bytes (*make)(struct pool *, const char *, const struct bytes *, size_t));
+void build(struct maker *m,
+	   struct bytes (*make)(struct pool *, const char *, const struct bytes *, size_t));
 void zeros(struct text *t, size_t n);
 struct bytes der(struct pool *pool, int tag, struct bytes body);
 struct bytes join(struct pool *pool, size_t n, const struct bytes *parts);

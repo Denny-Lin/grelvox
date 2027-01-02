@@ -48,17 +48,21 @@ static bool is_same(const char *a, const char *b)
 {
 	struct stat x, y;
 
-	return a && b && strcmp(a, "-") && strcmp(b, "-") && (!strcmp(a, b) || (!stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino));
+	return a && b && strcmp(a, "-") && strcmp(b, "-") &&
+	       (!strcmp(a, b) ||
+		(!stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino));
 }
 
-/* Whether what is written there would stand between the lines on the screen. /dev/null and the like take everything. */
+/* Whether what is written there would stand between the lines on the screen. /dev/null and the like
+ * take everything. */
 static bool is_stdout(const char *path)
 {
 	struct stat x, y;
 
 	if (path && (!strcmp(path, "/dev/stdout") || !strcmp(path, "/dev/fd/1")))
 		return true;
-	return path && !stat(path, &x) && !fstat(STDOUT_FILENO, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino && (!S_ISCHR(x.st_mode) || isatty(STDOUT_FILENO));
+	return path && !stat(path, &x) && !fstat(STDOUT_FILENO, &y) && x.st_dev == y.st_dev &&
+	       x.st_ino == y.st_ino && (!S_ISCHR(x.st_mode) || isatty(STDOUT_FILENO));
 }
 
 static void close_written(const struct work *w, FILE *file, const char *path)
@@ -81,7 +85,9 @@ static void warn_if_old(const struct data *data)
 	}
 	days = difftime(time(NULL), timegm(&date)) / 86400;
 	if (days > 7)
-		fprintf(stderr, "grelvox: the patch data is %.0f days old. Newer repairs are not in it: grelvox --update\n", days);
+		fprintf(stderr,
+			"grelvox: the patch data is %.0f days old. Newer repairs are not in it: grelvox --update\n",
+			days);
 }
 
 /* Gets the newest patch data. False: it did not come. */
@@ -101,7 +107,8 @@ static void check_request(struct request *r)
 {
 	if (r->again && r->dry)
 		die("--recheck asks nobody, so there is nothing to show with --dry-run");
-	if (is_same(r->json, r->save) || is_same(r->json, r->again) || is_same(r->save, r->again) || is_same(r->json, r->data) || is_same(r->save, r->data))
+	if (is_same(r->json, r->save) || is_same(r->json, r->again) || is_same(r->save, r->again) ||
+	    is_same(r->json, r->data) || is_same(r->save, r->data))
 		die("-o, --save, --recheck and --data need different files");
 	for (size_t i = 0; i < r->n_lists; i++)
 		if (is_same(r->json, r->lists[i]) || is_same(r->save, r->lists[i]))
@@ -223,8 +230,9 @@ static int run(struct work *w, struct request *r)
 
 int main(int argc, char **argv)
 {
-	struct work w = {.options = {.level = 1, .rate = 200, .timeout = 2.5}, .lock = PTHREAD_MUTEX_INITIALIZER};
-	struct request r = {0};
+	struct work w = { .options = { .level = 1, .rate = 200, .timeout = 2.5 },
+			  .lock = PTHREAD_MUTEX_INITIALIZER };
+	struct request r = { 0 };
 	int end = 0;
 
 	signal(SIGPIPE, SIG_IGN); /* a write then fails, and OpenSSL has no flag against it */

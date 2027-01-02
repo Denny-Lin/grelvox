@@ -10,8 +10,8 @@
 #define PLAIN "\033[0m"
 #define TOO_MANY 20 /* more services or ports than this are only listed with -v */
 
-static const char *const big_words[] = {"CERTAIN", "LIKELY", "INFERRED", "MAYBE", ""};
-static const char *const colors[] = {"\033[1;31m", "\033[31m", "\033[33m", "\033[2m", ""};
+static const char *const big_words[] = { "CERTAIN", "LIKELY", "INFERRED", "MAYBE", "" };
+static const char *const colors[] = { "\033[1;31m", "\033[31m", "\033[33m", "\033[2m", "" };
 
 /* Where to write, and how */
 struct paper {
@@ -21,7 +21,8 @@ struct paper {
 
 /* What was written about one computer so far */
 struct summary {
-	size_t maybe, places, fixed; /* CVEs with MAYBE, the programs that have them, and CVEs that are probably fixed */
+	/* CVEs with MAYBE, the programs that have them, and CVEs that are probably fixed */
+	size_t maybe, places, fixed;
 	bool any, judged; /* whether a row was written, and whether any program could be judged */
 };
 
@@ -53,13 +54,15 @@ static void port_name(char *to, size_t size, const struct verdict *verdict)
 /* The same package behind two ports: a web server with and without TLS, for example */
 static bool is_twin(const struct verdict *a, const struct verdict *b)
 {
-	return a->about && a->about == b->about && a->port && b->port && a->through == b->through && !strcmp(a->version, b->version) && !memcmp(a->level, b->level, a->about->n_fixes)
-		&& !memcmp(a->guess, b->guess, a->about->n_fixes);
+	return a->about && a->about == b->about && a->port && b->port && a->through == b->through &&
+	       !strcmp(a->version, b->version) && !memcmp(a->level, b->level, a->about->n_fixes) &&
+	       !memcmp(a->guess, b->guess, a->about->n_fixes);
 }
 
 static int by_place(const void *a, const void *b)
 {
-	const struct verdict *x = *(const struct verdict *const *)a, *y = *(const struct verdict *const *)b;
+	const struct verdict *x = *(const struct verdict *const *)a,
+			     *y = *(const struct verdict *const *)b;
 
 	return x->port != y->port ? x->port - y->port : strcmp(x->source, y->source);
 }
@@ -70,10 +73,12 @@ static void print_fix(FILE *to, const struct verdict *verdict, const struct fix 
 	print_safe(to, fix->cve);
 	fprintf(to, "%*s ", strlen(fix->cve) < 16 ? 16 - (int)strlen(fix->cve) : 0, "");
 	if (fix->severity != NO_RATINGS)
-		fprintf(to, "%-10s  ", fix->severity < SEVERITIES ? severity_word[fix->severity] : "not rated");
+		fprintf(to, "%-10s  ",
+			fix->severity < SEVERITIES ? severity_word[fix->severity] : "not rated");
 	fputs("fixed in ", to);
 	print_safe(to, fix->version);
-	fprintf(to, "%*s %s", strlen(fix->version) < 32 ? 32 - (int)strlen(fix->version) : 0, "", link_of(verdict));
+	fprintf(to, "%*s %s", strlen(fix->version) < 32 ? 32 - (int)strlen(fix->version) : 0, "",
+		link_of(verdict));
 	print_safe(to, fix->cve);
 	fputs(fix->exploited ? "  USED IN ATTACKS\n" : "\n", to);
 }
@@ -92,7 +97,8 @@ static void print_worst(FILE *to, const size_t rated[NO_RATINGS + 1], size_t att
 			between = ", ";
 		}
 	if (worst < SEVERITIES && (n == 1 || worst > 1)) {
-		fprintf(to, "%s%s%s", between, n > 1 && worst < SEVERITIES - 1 ? "at most " : "", severity_word[worst]);
+		fprintf(to, "%s%s%s", between, n > 1 && worst < SEVERITIES - 1 ? "at most " : "",
+			severity_word[worst]);
 		between = ", ";
 	}
 	if (rated[UNRATED]) {
@@ -113,10 +119,11 @@ static void print_worst(FILE *to, const size_t rated[NO_RATINGS + 1], size_t att
 		fputc(')', to);
 }
 
-static void print_row(FILE *to, const struct verdict *verdict, const char *ports, int word, bool color, bool verbose)
+static void print_row(FILE *to, const struct verdict *verdict, const char *ports, int word,
+		      bool color, bool verbose)
 {
 	const char *newest = NULL;
-	size_t n = 0, attacks = 0, rated[NO_RATINGS + 1] = {0};
+	size_t n = 0, attacks = 0, rated[NO_RATINGS + 1] = { 0 };
 
 	for (size_t f = 0; f < verdict->about->n_fixes; f++)
 		if (word_of(verdict, f) == word) {
@@ -129,7 +136,8 @@ static void print_row(FILE *to, const struct verdict *verdict, const char *ports
 		}
 	if (!n)
 		return;
-	fprintf(to, "  %s%-8s%s  %-11s  ", color ? colors[word] : "", big_words[word], color ? "\033[0m" : "", ports);
+	fprintf(to, "  %s%-8s%s  %-11s  ", color ? colors[word] : "", big_words[word],
+		color ? "\033[0m" : "", ports);
 	print_safe(to, package_of(verdict));
 	fputc(' ', to);
 	if (*verdict->version)
@@ -141,11 +149,13 @@ static void print_row(FILE *to, const struct verdict *verdict, const char *ports
 	fputs(", update to ", to);
 	print_safe(to, newest);
 	fputs(verdict->through ? " (may be a computer behind this one)\n" : "\n", to);
-	for (int i = 0; verbose && i < 2 * (NO_RATINGS + 1); i++) /* first what is used in attacks, and the worst first */
+	/* first what is used in attacks, and the worst first */
+	for (int i = 0; verbose && i < 2 * (NO_RATINGS + 1); i++)
 		for (size_t f = 0; f < verdict->about->n_fixes; f++) {
 			const struct fix *fix = &verdict->about->fixes[f];
 
-			if (word_of(verdict, f) == word && fix->exploited == (i <= NO_RATINGS) && fix->severity == i % (NO_RATINGS + 1))
+			if (word_of(verdict, f) == word && fix->exploited == (i <= NO_RATINGS) &&
+			    fix->severity == i % (NO_RATINGS + 1))
 				print_fix(to, verdict, fix);
 		}
 }
@@ -161,7 +171,8 @@ static void print_reason(FILE *to, const struct host *host, bool color)
 static void print_systems(FILE *to)
 {
 	for (int i = 0; i < SYSTEMS; i++) {
-		bool first = !i || strcmp(systems[i].family, systems[i - 1].family), last = i + 1 == SYSTEMS || strcmp(systems[i].family, systems[i + 1].family);
+		bool first = !i || strcmp(systems[i].family, systems[i - 1].family),
+		     last = i + 1 == SYSTEMS || strcmp(systems[i].family, systems[i + 1].family);
 
 		if (first)
 			fprintf(to, "%s%s", i ? ", " : "", systems[i].name);
@@ -202,7 +213,8 @@ static void print_system(const struct paper *paper, const struct report *report)
 {
 	char from[16], end[16];
 
-	fprintf(paper->to, "  %s", report->system >= 0 ? systems[report->system].name : "system not known");
+	fprintf(paper->to, "  %s",
+		report->system >= 0 ? systems[report->system].name : "system not known");
 	if (report->has_span) {
 		day(from, sizeof(from), report->from, false);
 		day(end, sizeof(end), report->to < INFINITY ? report->to : 0, false);
@@ -236,7 +248,8 @@ static void print_outdated(const struct paper *paper, const struct report *repor
 			may_get_pro = false;
 	if (!has_ended(system, (double)time(NULL)))
 		return;
-	fprintf(paper->to, "  OUTDATED  %s has had no free updates since %s. Holes found later are not listed here: install a newer release%s\n",
+	fprintf(paper->to,
+		"  OUTDATED  %s has had no free updates since %s. Holes found later are not listed here: install a newer release%s\n",
 		system->name, system->until, may_get_pro ? ", or get Ubuntu Pro" : "");
 }
 
@@ -272,9 +285,10 @@ static size_t count_word(const struct verdict *verdict, int word)
 }
 
 /* One row for each program, the surest first */
-static struct summary print_rows(const struct paper *paper, const struct verdict *const *verdicts, size_t n_verdicts)
+static struct summary print_rows(const struct paper *paper, const struct verdict *const *verdicts,
+				 size_t n_verdicts)
 {
-	struct summary out = {0};
+	struct summary out = { 0 };
 
 	for (int word = 0; word < WORDS_N; word++)
 		for (size_t i = 0; i < n_verdicts; i++) {
@@ -295,7 +309,8 @@ static struct summary print_rows(const struct paper *paper, const struct verdict
 				out.places += n > 0;
 			} else if (n) {
 				list_ports(ports, sizeof(ports), verdicts + i, n_verdicts - i);
-				print_row(paper->to, verdicts[i], ports, word, paper->color, paper->verbose);
+				print_row(paper->to, verdicts[i], ports, word, paper->color,
+					  paper->verbose);
 			}
 		}
 	return out;
@@ -304,32 +319,41 @@ static struct summary print_rows(const struct paper *paper, const struct verdict
 static void print_nothing(const struct paper *paper, const struct report *report, bool judged)
 {
 	if (report->system < 0 && !report->torn) {
-		fputs("  Nothing could be judged: its release is not shown or not clear, or is none of ", paper->to);
+		fputs("  Nothing could be judged: its release is not shown or not clear, or is none of ",
+		      paper->to);
 		print_systems(paper->to);
 	} else if (report->system < 0) {
-		fputs("  Nothing could be judged: its services belong to different systems, for example to containers\n", paper->to);
+		fputs("  Nothing could be judged: its services belong to different systems, for example to containers\n",
+		      paper->to);
 	} else if (judged) {
 		fputs("  No missing update found in what could be judged\n", paper->to);
 	} else {
-		fputs("  Nothing could be judged: there is no data for the versions that it shows\n", paper->to);
+		fputs("  Nothing could be judged: there is no data for the versions that it shows\n",
+		      paper->to);
 	}
 }
 
-static void print_summary(const struct paper *paper, const struct report *report, const struct summary *summary)
+static void print_summary(const struct paper *paper, const struct report *report,
+			  const struct summary *summary)
 {
 	if (summary->maybe)
-		fprintf(paper->to, "  %sMAYBE%s     %zu more CVEs in %zu program%s that do not show enough (-v lists them)\n",
-			paper->color ? colors[W_MAYBE] : "", paper->color ? PLAIN : "", summary->maybe, summary->places, summary->places > 1 ? "s" : "");
+		fprintf(paper->to,
+			"  %sMAYBE%s     %zu more CVEs in %zu program%s that do not show enough (-v lists them)\n",
+			paper->color ? colors[W_MAYBE] : "", paper->color ? PLAIN : "",
+			summary->maybe, summary->places, summary->places > 1 ? "s" : "");
 	if (!summary->any)
 		print_nothing(paper, report, summary->judged);
 	if (summary->fixed && (paper->verbose || !summary->any))
 		fprintf(paper->to, "  %zu %sCVE%s probably fixed, if it was updated as a whole\n",
-			summary->fixed, summary->any ? "more " : "", summary->fixed > 1 ? "s are" : " is");
+			summary->fixed, summary->any ? "more " : "",
+			summary->fixed > 1 ? "s are" : " is");
 	if (report->apart)
-		fputs("  A part of it belongs to another release, for example in a container, so less of it can be judged\n", paper->to);
+		fputs("  A part of it belongs to another release, for example in a container, so less of it can be judged\n",
+		      paper->to);
 }
 
-static void print_unjudged(const struct paper *paper, const struct verdict *const *verdicts, size_t n_verdicts, bool any)
+static void print_unjudged(const struct paper *paper, const struct verdict *const *verdicts,
+			   size_t n_verdicts, bool any)
 {
 	FILE *to = paper->to;
 	size_t n = 0;
@@ -351,13 +375,15 @@ static void print_unjudged(const struct paper *paper, const struct verdict *cons
 	if (!n)
 		return;
 	if (!paper->verbose && any)
-		fprintf(to, "  %zu service%s could not be judged (-v lists them)\n", n, n > 1 ? "s" : "");
+		fprintf(to, "  %zu service%s could not be judged (-v lists them)\n", n,
+			n > 1 ? "s" : "");
 	else
 		fputs(n > TOO_MANY && !paper->verbose ? " and more (-v)\n" : "\n", to);
 }
 
 /* The open ports whose program did not say what it is */
-static void print_unknown(const struct paper *paper, const struct host *host, const struct report *report)
+static void print_unknown(const struct paper *paper, const struct host *host,
+			  const struct report *report)
 {
 	size_t n = 0;
 
@@ -368,7 +394,8 @@ static void print_unknown(const struct paper *paper, const struct host *host, co
 			fputs(" and more (-v)", paper->to);
 			break;
 		}
-		fprintf(paper->to, "%s%d", n++ ? ", " : "  Open, but the program is not known: ", host->open[i]);
+		fprintf(paper->to, "%s%d",
+			n++ ? ", " : "  Open, but the program is not known: ", host->open[i]);
 	}
 	if (n)
 		fputc('\n', paper->to);
@@ -377,12 +404,16 @@ static void print_unknown(const struct paper *paper, const struct host *host, co
 static void print_silent_ports(const struct paper *paper, const struct host *host)
 {
 	if (host->silent)
-		fprintf(paper->to, "  No answer at %zu port%s: a firewall drops what comes there\n", host->silent, host->silent == 1 ? "" : "s");
+		fprintf(paper->to, "  No answer at %zu port%s: a firewall drops what comes there\n",
+			host->silent, host->silent == 1 ? "" : "s");
 	if (host->silent_udp && paper->verbose)
-		fprintf(paper->to, "  No answer at %zu port%s with UDP. Closed ports often say nothing there\n", host->silent_udp, host->silent_udp == 1 ? "" : "s");
+		fprintf(paper->to,
+			"  No answer at %zu port%s with UDP. Closed ports often say nothing there\n",
+			host->silent_udp, host->silent_udp == 1 ? "" : "s");
 }
 
-static void print_computer(const struct paper *paper, const struct host *host, const struct report *report, const struct verdict *const *verdicts)
+static void print_computer(const struct paper *paper, const struct host *host,
+			   const struct report *report, const struct verdict *const *verdicts)
 {
 	struct summary summary;
 
@@ -402,7 +433,7 @@ static void print_computer(const struct paper *paper, const struct host *host, c
 
 void print_result(FILE *to, const struct result *result, bool color, bool verbose)
 {
-	struct paper paper = {to, color, verbose};
+	struct paper paper = { to, color, verbose };
 	const struct report *report = &result->report;
 	const struct verdict **verdicts;
 
@@ -425,10 +456,13 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 
 void print_totals(FILE *to, const struct totals *t)
 {
-	fprintf(to, "\n%zu certain, %zu likely, %zu inferred, %zu maybe", t->certain, t->likely, t->inferred, t->maybe);
+	fprintf(to, "\n%zu certain, %zu likely, %zu inferred, %zu maybe", t->certain, t->likely,
+		t->inferred, t->maybe);
 	fprintf(to, " on %zu computer%s", t->alive, t->alive == 1 ? "" : "s");
 	if (t->silent)
-		fprintf(to, " (%zu address%s gave no answer%s)", t->silent, t->silent == 1 ? "" : "es", t->cut ? ", only the most common ports were tried there" : "");
+		fprintf(to, " (%zu address%s gave no answer%s)", t->silent,
+			t->silent == 1 ? "" : "es",
+			t->cut ? ", only the most common ports were tried there" : "");
 	if (t->unknown)
 		fprintf(to, ", %zu with an unknown system", t->unknown);
 	if (t->unfinished)

@@ -25,7 +25,7 @@ void rest(double seconds)
 	double end = now() + seconds, left;
 
 	while (!stop_all && (left = end - now()) > 0) {
-		struct timespec time = {0, left < 0.1 ? (long)(left * 1e9) : 100000000};
+		struct timespec time = { 0, left < 0.1 ? (long)(left * 1e9) : 100000000 };
 
 		nanosleep(&time, NULL);
 	}
@@ -49,7 +49,9 @@ static void pace(double rate)
 
 static bool address(const char *ip, int port, struct sockaddr_storage *out, socklen_t *size)
 {
-	struct addrinfo hints = {.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV, .ai_socktype = SOCK_STREAM}, *found;
+	struct addrinfo hints = { .ai_flags = AI_NUMERICHOST | AI_NUMERICSERV,
+				  .ai_socktype = SOCK_STREAM },
+			*found;
 	char number[8];
 
 	snprintf(number, sizeof(number), "%d", port);
@@ -77,7 +79,8 @@ static int begin_now(const char *ip, int port, int kind)
 #ifdef SO_NOSIGPIPE
 	setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
-	if (fcntl(fd, F_SETFL, O_NONBLOCK) || fcntl(fd, F_SETFD, FD_CLOEXEC) || (connect(fd, (struct sockaddr *)&to, size) && errno != EINPROGRESS)) {
+	if (fcntl(fd, F_SETFL, O_NONBLOCK) || fcntl(fd, F_SETFD, FD_CLOEXEC) ||
+	    (connect(fd, (struct sockaddr *)&to, size) && errno != EINPROGRESS)) {
 		int error = errno;
 
 		close(fd);
@@ -107,11 +110,12 @@ int begin_patiently(const char *ip, int port, int kind, const struct options *op
 
 bool ready(int fd, short events, double end)
 {
-	struct pollfd one = {fd, events, 0};
+	struct pollfd one = { fd, events, 0 };
 
 	for (;;) {
 		double left = end - now();
-		int n = poll(&one, 1, left > 0.2 ? 200 : left > 0 ? (int)(left * 1000) + 1 : 0); /* looks now and then whether the user wants to stop */
+		/* looks now and then whether the user wants to stop */
+		int n = poll(&one, 1, left > 0.2 ? 200 : left > 0 ? (int)(left * 1000) + 1 : 0);
 
 		if (n > 0)
 			return true;
@@ -154,14 +158,15 @@ void hang_up(struct line *line)
 		SSL_free(line->ssl);
 	if (line->fd >= 0)
 		close(line->fd);
-	*line = (struct line){-1, NULL};
+	*line = (struct line){ -1, NULL };
 }
 
 static bool wait_for(struct line *line, int result, double end)
 {
 	int want = SSL_get_error(line->ssl, result);
 
-	return (want == SSL_ERROR_WANT_READ || want == SSL_ERROR_WANT_WRITE) && now() < end && ready(line->fd, want == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, end);
+	return (want == SSL_ERROR_WANT_READ || want == SSL_ERROR_WANT_WRITE) && now() < end &&
+	       ready(line->fd, want == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, end);
 }
 
 /* The bytes of its certificate */
@@ -234,7 +239,8 @@ bool send_all(struct line *line, struct bytes data)
 	return true;
 }
 
-/* How many bytes came, 0 at the end or when the time is over, or less than 0 if it is worth another try */
+/* How many bytes came, 0 at the end or when the time is over, or less than 0 if it is worth another
+ * try */
 ssize_t read_piece(struct line *line, char *piece, size_t size, double end)
 {
 	ssize_t n;

@@ -25,16 +25,18 @@ struct talk {
 /* A service that is full or blocks us says so. */
 static bool refuses(struct bytes answer)
 {
-	struct bytes page = {answer.p, answer.n < 20000 ? answer.n : 20000};
-	struct bytes start = {answer.p, answer.n < 300 ? answer.n : 300};
+	struct bytes page = { answer.p, answer.n < 20000 ? answer.n : 20000 };
+	struct bytes start = { answer.p, answer.n < 300 ? answer.n : 300 };
 
 	return has("(?i)\\AHTTP/1\\.[01] 403 .*(?:crowdsec|too many requests|"
-		   "(?:been|are|is) (?:temporarily )?(?:banned|blocked))", page) ||
+		   "(?:been|are|is) (?:temporarily )?(?:banned|blocked))",
+		   page) ||
 	       has("\\A(?:Not allowed at this time|Exceeded MaxStartups|421[ -]|HTTP/1\\.[01] 429 |"
 		   "-DENIED |-ERR max number of clients)|"
 		   "is blocked because of many connection errors|is not allowed to connect to this |"
 		   "(?i:too many (?:open )?connections|too many security failures|"
-		   "max connections \\(\\d+\\) reached)", start);
+		   "max connections \\(\\d+\\) reached)",
+		   start);
 }
 
 /* Whether the server greets and then answers each line */
@@ -42,12 +44,14 @@ bool is_talk(const struct question *question)
 {
 	size_t i = 0;
 
-	while (i < question->n && (question->steps[i].kind == TLS || question->steps[i].kind == ANONYMOUS_TLS))
+	while (i < question->n &&
+	       (question->steps[i].kind == TLS || question->steps[i].kind == ANONYMOUS_TLS))
 		i++;
 	return i < question->n && question->steps[i].kind == WAIT;
 }
 
-/* An IRC server can be silent while it looks for the name of the visitor, and nobody has to answer the last words. */
+/* An IRC server can be silent while it looks for the name of the visitor, and nobody has to answer
+ * the last words. */
 static bool may_end(int port, const struct question *question, size_t i)
 {
 	return !is_talk(question) || i + 1 >= question->n || port == IRC;
@@ -55,23 +59,32 @@ static bool may_end(int port, const struct question *question, size_t i)
 
 /* NULL, or what is wrong with the answer to step "i". "spoke": something came
  * before, on this connection or for a greeting on the one before. */
-const char *fault_of(int port, const struct question *question, size_t i, const struct heard *heard, bool spoke)
+const char *fault_of(int port, const struct question *question, size_t i, const struct heard *heard,
+		     bool spoke)
 {
 	struct bytes got = heard->text;
 	struct match match;
 
-	if (refuses(got) || (question->steps[i].kind == WAIT && has("\\A(?:[45]\\d\\d[ -]|\\* BYE|-ERR)|\\n(?:421|554)[ -]", got)))
+	if (refuses(got) || (question->steps[i].kind == WAIT &&
+			     has("\\A(?:[45]\\d\\d[ -]|\\* BYE|-ERR)|\\n(?:421|554)[ -]", got)))
 		return "turns us away";
 	if (port == IRC && i + 1 < question->n && has("(?:\\A|\\n)ERROR ", got))
 		return "turns us away";
 	if (stop_all)
 		return NULL;
-	if ((got.n >= ANSWER_LIMIT || (heard->half && heard->flows)) && got.n && starts_with(got.p, "HTTP/") && find("\\r?\\n\\r?\\n", got, 0, &match))
-		return got.n > PAGE_ENOUGH && strcmp(question->name, "http /metrics") && (i + 1 == question->n || question->steps[i + 1].kind == AGAIN) ? NULL : TOO_LONG;
+	if ((got.n >= ANSWER_LIMIT || (heard->half && heard->flows)) && got.n &&
+	    starts_with(got.p, "HTTP/") && find("\\r?\\n\\r?\\n", got, 0, &match))
+		return got.n > PAGE_ENOUGH && strcmp(question->name, "http /metrics") &&
+				       (i + 1 == question->n ||
+					question->steps[i + 1].kind == AGAIN) ?
+			       NULL :
+			       TOO_LONG;
 	if (got.n >= ANSWER_LIMIT)
 		return "sends too much";
 	if (heard->half)
-		return spoke && is_talk(question) && i + 1 == question->n ? NULL : "stopped in the middle of an answer";
+		return spoke && is_talk(question) && i + 1 == question->n ?
+			       NULL :
+			       "stopped in the middle of an answer";
 	return !got.n && spoke && !may_end(port, question, i) ? "no longer answers" : NULL;
 }
 
@@ -114,7 +127,8 @@ static bool send_step(struct talk *t, size_t i, struct bytes data)
 /* Takes the answer to step "i" */
 static bool hear(struct talk *t, size_t i, bool only_head)
 {
-	const struct step *step = &t->question->steps[i], *next = i + 1 < t->question->n ? step + 1 : NULL;
+	const struct step *step = &t->question->steps[i],
+			  *next = i + 1 < t->question->n ? step + 1 : NULL;
 	bool greets = step->kind == WAIT;
 	struct heard heard = listen_to(t->pool, &t->line, only_head, greets);
 
@@ -126,7 +140,8 @@ static bool hear(struct talk *t, size_t i, bool only_head)
 	t->answer->parts[t->answer->n++] = heard.text;
 	if (t->trouble || (heard.half && !(next && next->kind == AGAIN)))
 		return false;
-	/* Who speaks before the greeting looks like a sender of spam. Only IRC waits for the visitor. */
+	/* Who speaks before the greeting looks like a sender of spam. Only IRC waits for the
+	 * visitor. */
 	return !greets || heard.text.n || t->port == IRC;
 }
 
@@ -164,12 +179,23 @@ static int has_closed(const struct line *line)
 }
 
 /* "fd" is a connection that is ready, or -1. NULL, or why the port gets no more questions. */
-const char *ask(struct pool *pool, const char *ip, int port, const struct question *question, int fd, const struct options *options, struct answer *out)
+const char *ask(struct pool *pool, const char *ip, int port, const struct question *question,
+		int fd, const struct options *options, struct answer *out)
 {
-	struct talk talk = {.pool = pool, .ip = ip, .port = port, .question = question, .options = options, .answer = out, .line = {fd, NULL}};
+	struct talk talk = { .pool = pool,
+			     .ip = ip,
+			     .port = port,
+			     .question = question,
+			     .options = options,
+			     .answer = out,
+			     .line = { fd, NULL } };
 	int error = 0;
 
-	*out = (struct answer){.ip = ip, .port = port, .question = question->name, .time = time(NULL), .parts = take(pool, (question->n + 1) * sizeof(*out->parts))};
+	*out = (struct answer){ .ip = ip,
+				.port = port,
+				.question = question->name,
+				.time = time(NULL),
+				.parts = take(pool, (question->n + 1) * sizeof(*out->parts)) };
 	if (fd < 0)
 		talk.line.fd = dial(ip, port, options, &error);
 	if (talk.line.fd < 0) {

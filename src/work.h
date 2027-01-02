@@ -19,7 +19,7 @@ struct targets {
 		bool single; /* not only a part of a network */
 	} *in;
 	size_t n, room;
-	struct network *not;
+	struct network * not ;
 	size_t n_not;
 };
 
@@ -40,7 +40,8 @@ struct work {
 
 /* What the user wants, apart from the targets and how to ask them */
 struct request {
-	const char *data, *json, *save, *again, *ports; /* NULL: not named. "again": answers to judge again */
+	/* NULL: not named. "again": answers to judge again */
+	const char *data, *json, *save, *again, *ports;
 	const char **lists; /* the files with targets that were read */
 	size_t n_lists;
 	bool update, dry, quiet, targets_named;
@@ -51,8 +52,11 @@ struct request {
 
 void read_target(struct targets *t, const char *from);
 void add_not(struct targets *t, const char *from);
-void read_words_of(struct targets *t, const char *path, void (*what)(struct targets *, const char *)); /* the words of a file */
-void read_list(struct targets *t, const char *list, void (*what)(struct targets *, const char *)); /* with commas between */
+/* the words of a file */
+void read_words_of(struct targets *t, const char *path,
+		   void (*what)(struct targets *, const char *));
+/* with commas between */
+void read_list(struct targets *t, const char *list, void (*what)(struct targets *, const char *));
 void tidy_targets(struct targets *t);
 int *read_ports(struct pool *pool, const char *from, size_t *n);
 

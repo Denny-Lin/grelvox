@@ -1,17 +1,20 @@
-/* The library that a service uses for TLS, at port 0. Only services that name this release, or whose exact package is
- * known, count, for a container has its own library; one of the same release looks the same. A service that was not
- * started again still has the old one, so the newest answer counts: this is what runs, not what is installed. */
+/* The library that a service uses for TLS, at port 0. Only services that name this release, or
+ * whose exact package is known, count, for a container has its own library; one of the same release
+ * looks the same. A service that was not started again still has the old one, so the newest answer
+ * counts: this is what runs, not what is installed. */
 #include "judge.h"
 
 /* What the answers to one question show of the library */
-enum library_shown { NO_SIGN = 0, BEFORE = 1, AFTER = 2 }; /* the repair; both if two services differ */
+/* the repair; both if two services differ */
+enum library_shown { NO_SIGN = 0, BEFORE = 1, AFTER = 2 };
 
 /* Whether older releases show this program in the same way */
 static bool is_doubtful(const struct state *s, const struct verdict *verdict)
 {
 	if (verdict->unknown)
 		return true;
-	return same_words(verdict->source, "postfix") && !systems[s->report.system].own_postfix && verdict->has_limits && !verdict->least && !verdict->below;
+	return same_words(verdict->source, "postfix") && !systems[s->report.system].own_postfix &&
+	       verdict->has_limits && !verdict->least && !verdict->below;
 }
 
 /* Whether the program at this port uses the library of this release */
@@ -54,7 +57,8 @@ static unsigned look_at_library(const struct state *s, const struct library *lib
 			continue;
 		last = seen->parts[seen->n_parts - 1];
 		before_last = seen->n_parts > 1 ? seen->parts[seen->n_parts - 2] : BYTES("");
-		if (!has(library->ready, before_last) || !uses_library(s, seen->answer->port, library->users))
+		if (!has(library->ready, before_last) ||
+		    !uses_library(s, seen->answer->port, library->users))
 			continue;
 		if (has(library->old, last))
 			shown |= BEFORE;
@@ -65,9 +69,10 @@ static unsigned look_at_library(const struct state *s, const struct library *lib
 }
 
 /* The packages from after the repair, or those from before it */
-static struct list packages_with(struct pool *pool, const struct list *from, const struct border *border, bool after)
+static struct list packages_with(struct pool *pool, const struct list *from,
+				 const struct border *border, bool after)
 {
-	struct list out = {0};
+	struct list out = { 0 };
 
 	for (size_t i = 0; i < from->n; i++)
 		if (after ? older(border->last, from->in[i]) : older(from->in[i], border->first))
@@ -78,13 +83,14 @@ static struct list packages_with(struct pool *pool, const struct list *from, con
 void find_libraries(struct state *s)
 {
 	struct source *about = source_of(s->data, s->report.system, "openssl");
-	struct list kept = {0};
+	struct list kept = { 0 };
 	struct verdict whole;
 
 	if (!about || !judge_release(s->pool, about, NULL, NULL, &whole))
 		return;
 	for (size_t i = 0; i < n_libraries; i++) {
-		const struct border *border = &systems[s->report.system].borders[libraries[i].border];
+		const struct border *border =
+			&systems[s->report.system].borders[libraries[i].border];
 		const struct list *known = kept.n ? &kept : &whole.group;
 		unsigned shown = border->last ? look_at_library(s, &libraries[i]) : NO_SIGN;
 		struct list same;

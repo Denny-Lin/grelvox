@@ -1,4 +1,5 @@
 """Compares two package versions the way dpkg does."""
+
 import functools
 import re
 
@@ -31,6 +32,7 @@ def older(a, b):
         epoch, _, rest = v.partition(":") if ":" in v else ("0", "", v)
         upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "0")
         return int(epoch), upstream, revision
+
     a, b = split(a), split(b)
     if a[0] != b[0]:
         return a[0] < b[0]

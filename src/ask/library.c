@@ -10,7 +10,7 @@ static void extension(struct text *t, int kind, struct bytes body)
 
 static struct bytes greeting(struct pool *pool, struct bytes ciphers, struct bytes extensions)
 {
-	struct text body = {.pool = pool}, t = {.pool = pool};
+	struct text body = { .pool = pool }, t = { .pool = pool };
 	struct bytes all;
 
 	put(&body, "\3\3", 2);
@@ -31,11 +31,12 @@ static struct bytes greeting(struct pool *pool, struct bytes ciphers, struct byt
 	return done(&t);
 }
 
-/* After the first answer of the server comes a message that is too short. It is refused before anything is decrypted; a
- * fix of OpenSSL changed the way to refuse it. */
+/* After the first answer of the server comes a message that is too short. It is refused before
+ * anything is decrypted; a fix of OpenSSL changed the way to refuse it. */
 void ask_library(struct maker *m, bool mail)
 {
-	struct text old = {.pool = m->pool}, zero = {.pool = m->pool}, key = {.pool = m->pool};
+	struct text old = { .pool = m->pool }, zero = { .pool = m->pool },
+		    key = { .pool = m->pool };
 
 	extension(&old, 10, BYTES("\0\2\0\x17"));
 	extension(&old, 11, BYTES("\1\0"));
@@ -58,11 +59,14 @@ void ask_library(struct maker *m, bool mail)
 			say(m, "STARTTLS\r\n");
 		}
 		if (i == 0) {
-			step(m, SEND, greeting(m->pool, BYTES("\xc0\x2f\xc0\x2b\xc0\x30\xc0\x2c"), done(&old)));
-			say(m, "\x16\3\3\0\x46\x10\0\0\x42\x41" /* the base point of P-256 */
-				"\x04\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96"
-				"\x4f\xe3\x42\xe2\xfe\x1a\x7f\x9b\x8e\xe7\xeb\x4a\x7c\x0f\x9e\x16\x2b\xce\x33\x57\x6b\x31\x5e\xce\xcb\xb6\x40\x68\x37\xbf\x51\xf5"
-				"\x14\3\3\0\1\1\x16\3\3\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+			step(m, SEND,
+			     greeting(m->pool, BYTES("\xc0\x2f\xc0\x2b\xc0\x30\xc0\x2c"),
+				      done(&old)));
+			say(m,
+			    "\x16\3\3\0\x46\x10\0\0\x42\x41" /* the base point of P-256 */
+			    "\x04\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96"
+			    "\x4f\xe3\x42\xe2\xfe\x1a\x7f\x9b\x8e\xe7\xeb\x4a\x7c\x0f\x9e\x16\x2b\xce\x33\x57\x6b\x31\x5e\xce\xcb\xb6\x40\x68\x37\xbf\x51\xf5"
+			    "\x14\3\3\0\1\1\x16\3\3\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
 		} else if (i == 1) {
 			step(m, SEND, greeting(m->pool, BYTES("\x13\1\x13\2\x13\3"), done(&zero)));
 		} else { /* a greeting without any TLS */

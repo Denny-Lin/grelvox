@@ -7,7 +7,10 @@ static struct bytes get(struct pool *pool, const char *ip, const char *path)
 {
 	bool six = strchr(ip, ':') != NULL;
 
-	return bytes(words(pool, "GET %s HTTP/1.1\r\nHost: %s%s%s\r\nUser-Agent: grelvox\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, six ? "[" : "", ip, six ? "]" : ""));
+	return bytes(words(
+		pool,
+		"GET %s HTTP/1.1\r\nHost: %s%s%s\r\nUser-Agent: grelvox\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+		path, six ? "[" : "", ip, six ? "]" : ""));
 }
 
 static void page(struct maker *m, const char *path, bool tls)
@@ -20,9 +23,9 @@ static void page(struct maker *m, const char *path, bool tls)
 
 #define HOST "\r\nHost: lab.invalid\r\nUser-Agent: grelvox\r\nConnection: close\r\n"
 
-/* Apache itself answers OPTIONS for any name; PHP inside it says that the file is not there. With Max-Forwards PHP-FPM is
- * not asked. Before 2.4.28 the answer could hold a piece of memory (CVE-2017-9798), so it is asked only where a newer
- * version shows: see is_needed(). */
+/* Apache itself answers OPTIONS for any name; PHP inside it says that the file is not there. With
+ * Max-Forwards PHP-FPM is not asked. Before 2.4.28 the answer could hold a piece of memory
+ * (CVE-2017-9798), so it is asked only where a newer version shows: see is_needed(). */
 static void allowed(struct maker *m)
 {
 	question(m, "allowed");
@@ -32,12 +35,13 @@ static void allowed(struct maker *m)
 }
 
 /* A fixed nginx writes one line about a bad request for it, which is far from what a guard blocks.
- * Two requests of the same size: few long lines, then a thousand short ones. Each has its own name, for a program in
- * front can make one line of many with the same name. "TE" has a meaning. For Squid a name that cannot exist. */
+ * Two requests of the same size: few long lines, then a thousand short ones. Each has its own name,
+ * for a program in front can make one line of many with the same name. "TE" has a meaning. For
+ * Squid a name that cannot exist. */
 static void heads(struct maker *m)
 {
 	static const char signs[] = "abcdefghijklmnopqrstuvwxyz0123456789";
-	struct text few = {.pool = m->pool}, many = {.pool = m->pool};
+	struct text few = { .pool = m->pool }, many = { .pool = m->pool };
 	int n = 0;
 
 	put_words(&few, "GET / HTTP/1.1" HOST);
@@ -64,7 +68,8 @@ static void heads(struct maker *m)
 	step(m, SEND, done(&many));
 }
 
-/* Three pairs for Tomcat: a body in pieces with HTTP/1.0, HEAD without a version of HTTP, and a part of a page for HEAD. */
+/* Three pairs for Tomcat: a body in pieces with HTTP/1.0, HEAD without a version of HTTP, and a
+ * part of a page for HEAD. */
 static void tomcat(struct maker *m)
 {
 	question(m, "chunked");
@@ -111,26 +116,28 @@ struct paths {
 };
 
 static const struct paths pages[] = {
-	{80, {"/", "/lab-not-there", "/lab.phps", "/icons/README.html", "/icons/ubuntu-logo.png", "/icons/openlogo-75.png"}},
-	{631, {"/", "/cups.css"}},
-	{2379, {"/version"}},
-	{3128, {"/", "/squid-internal-static/icons/SN.png"}},
-	{5000, {"/v2/"}},
-	{8000, {"/status-json.xsl", "/style.css"}},
-	{8080, {"/", "/lab-not-there", "/lab.phps"}},
-	{8086, {"/ping"}},
-	{8118, {"http://config.privoxy.org/"}},
-	{9090, {"/version", "/", "/cockpit/static/login.css", "/cockpit/login"}},
-	{9091, {"/transmission/rpc", "/transmission/web/index.html"}},
-	{9092, {"/transmission/rpc", "/transmission/web/index.html"}},
-	{9095, {"/", "/cockpit/static/login.css", "/cockpit/login"}},
-	{9100, {"/metrics"}},
-	{15672, {"/", "/js/tmpl/connection.ejs", "/js/tmpl/overview.ejs"}},
-	{6081, {"/"}},
-	{8200, {"/"}},
-	{8222, {"/"}},
-	{8404, {"/"}},
-	{8888, {"/"}},
+	{ 80,
+	  { "/", "/lab-not-there", "/lab.phps", "/icons/README.html", "/icons/ubuntu-logo.png",
+	    "/icons/openlogo-75.png" } },
+	{ 631, { "/", "/cups.css" } },
+	{ 2379, { "/version" } },
+	{ 3128, { "/", "/squid-internal-static/icons/SN.png" } },
+	{ 5000, { "/v2/" } },
+	{ 8000, { "/status-json.xsl", "/style.css" } },
+	{ 8080, { "/", "/lab-not-there", "/lab.phps" } },
+	{ 8086, { "/ping" } },
+	{ 8118, { "http://config.privoxy.org/" } },
+	{ 9090, { "/version", "/", "/cockpit/static/login.css", "/cockpit/login" } },
+	{ 9091, { "/transmission/rpc", "/transmission/web/index.html" } },
+	{ 9092, { "/transmission/rpc", "/transmission/web/index.html" } },
+	{ 9095, { "/", "/cockpit/static/login.css", "/cockpit/login" } },
+	{ 9100, { "/metrics" } },
+	{ 15672, { "/", "/js/tmpl/connection.ejs", "/js/tmpl/overview.ejs" } },
+	{ 6081, { "/" } },
+	{ 8200, { "/" } },
+	{ 8222, { "/" } },
+	{ 8404, { "/" } },
+	{ 8888, { "/" } },
 };
 
 void ask_pages(struct maker *m, int port)
@@ -166,7 +173,8 @@ void ask_squid(struct maker *m)
 
 void ask_web_tls(struct maker *m)
 {
-	static const char *const paths[] = {"/", "/lab-not-there", "/icons/README.html", "/icons/ubuntu-logo.png", "/icons/openlogo-75.png"};
+	static const char *const paths[] = { "/", "/lab-not-there", "/icons/README.html",
+					     "/icons/ubuntu-logo.png", "/icons/openlogo-75.png" };
 
 	for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); i++)
 		page(m, paths[i], true);

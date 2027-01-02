@@ -54,10 +54,19 @@ static const char *known_elsewhere(const char *option)
 	static const struct {
 		const char *start, *says;
 	} known[] = {
-		{"-sV", "it always looks at the versions, so leave -sV out"}, {"-A", "it always looks at the versions and the system, so leave -A out"}, {"-Pn", "it never needs a ping, so leave -Pn out"},
-		{"-sn", "it has no mode that only looks who is there"}, {"-sS", "it connects in the normal way and needs no root, so leave -sS out"}, {"-sT", "it always connects this way, so leave -sT out"},
-		{"-T", "please use --rate N"}, {"--script", "it has no scripts, all questions are built in: see --dry-run"}, {"-oX", "it writes JSON: -o FILE"}, {"-oN", "it writes JSON: -o FILE"},
-		{"-oG", "it writes JSON: -o FILE"}, {"-oA", "it writes JSON: -o FILE"}, {"-F", "only common ports are the default, so leave -F out"},
+		{ "-sV", "it always looks at the versions, so leave -sV out" },
+		{ "-A", "it always looks at the versions and the system, so leave -A out" },
+		{ "-Pn", "it never needs a ping, so leave -Pn out" },
+		{ "-sn", "it has no mode that only looks who is there" },
+		{ "-sS", "it connects in the normal way and needs no root, so leave -sS out" },
+		{ "-sT", "it always connects this way, so leave -sT out" },
+		{ "-T", "please use --rate N" },
+		{ "--script", "it has no scripts, all questions are built in: see --dry-run" },
+		{ "-oX", "it writes JSON: -o FILE" },
+		{ "-oN", "it writes JSON: -o FILE" },
+		{ "-oG", "it writes JSON: -o FILE" },
+		{ "-oA", "it writes JSON: -o FILE" },
+		{ "-F", "only common ports are the default, so leave -F out" },
 	};
 
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++)
@@ -69,7 +78,9 @@ static const char *known_elsewhere(const char *option)
 static bool needs_value(const char *option)
 {
 	static const char *const with_value[] = {
-		"-p", "-iL", "--exclude", "--excludefile", "--level", "--rate", "--timeout", "-o", "--output", "--exit-code", "--data", "--save", "--recheck",
+		"-p",	  "-iL",       "--exclude", "--excludefile", "--level",
+		"--rate", "--timeout", "-o",	    "--output",	     "--exit-code",
+		"--data", "--save",    "--recheck",
 	};
 
 	for (size_t i = 0; i < sizeof(with_value) / sizeof(*with_value); i++)

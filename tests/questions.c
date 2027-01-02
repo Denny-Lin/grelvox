@@ -6,7 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Answers as they could come, so that the later steps have something to read. questions.py has the same. */
+/* Answers as they could come, so that the later steps have something to read. questions.py has the
+ * same. */
 static size_t sample(struct pool *pool, int port, struct bytes *got)
 {
 	size_t n = 0;
@@ -18,8 +19,9 @@ static size_t sample(struct pool *pool, int port, struct bytes *got)
 		got[n++] = BYTES("hello\n@RSYNCD: OK\n");
 		return n;
 	}
-	for (int command = 0; command < 6; command++) { /* of SMB: command, number of the share, number of the session */
-		struct text t = {.pool = pool};
+	/* of SMB: command, number of the share, number of the session */
+	for (int command = 0; command < 6; command++) {
+		struct text t = { .pool = pool };
 
 		put(&t, "\0\0\0\0\xfeSMB\0\0\0\0\0\0\0\0", 16);
 		put_number(&t, (uint64_t)command, 2, false);
@@ -35,7 +37,7 @@ static size_t sample(struct pool *pool, int port, struct bytes *got)
 
 static void print_step(struct pool *pool, const struct step *step, const char *ip, int port)
 {
-	static const char *const kinds[] = {"send", "wait", "again", "tls", "anonymous", "send"};
+	static const char *const kinds[] = { "send", "wait", "again", "tls", "anonymous", "send" };
 	struct bytes got[8], data = step->data;
 
 	if (step->kind == BUILD)
@@ -47,7 +49,7 @@ static void print_step(struct pool *pool, const struct step *step, const char *i
 
 int main(int argc, char **argv)
 {
-	struct pool pool = {0};
+	struct pool pool = { 0 };
 
 	for (int i = 2; i < argc; i++) {
 		int port = atoi(argv[i]);
@@ -55,13 +57,15 @@ int main(int argc, char **argv)
 		struct question udp;
 
 		for (size_t q = 0; q < all.n; q++) {
-			printf("tcp %d%s %s |", port, is_careful(port, all.in[q].name) ? " careful" : "", all.in[q].name);
+			printf("tcp %d%s %s |", port,
+			       is_careful(port, all.in[q].name) ? " careful" : "", all.in[q].name);
 			for (size_t k = 0; k < all.in[q].n; k++)
 				print_step(&pool, &all.in[q].steps[k], argv[1], port);
 			putchar('\n');
 		}
 		if (question_for_udp(&pool, port, &udp)) {
-			printf("udp %d%s %s |", port, is_careful(port, udp.name) ? " careful" : "", udp.name);
+			printf("udp %d%s %s |", port, is_careful(port, udp.name) ? " careful" : "",
+			       udp.name);
 			for (size_t k = 0; k < udp.n; k++)
 				print_step(&pool, &udp.steps[k], argv[1], port);
 			putchar('\n');

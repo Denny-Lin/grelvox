@@ -4,8 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The ports where Tomcat itself answers. It takes the oldest form of a question, without a version, and most servers
- * that could stand before it do not. An nginx that was told to hide its name does, and nothing shows that. */
+/* The ports where Tomcat itself answers. It takes the oldest form of a question, without a version,
+ * and most servers that could stand before it do not. An nginx that was told to hide its name does,
+ * and nothing shows that. */
 int *direct_ports(struct state *s, size_t *n)
 {
 	int *out = take(s->pool, (s->n_seen + 1) * sizeof(*out));
@@ -15,14 +16,17 @@ int *direct_ports(struct state *s, size_t *n)
 	for (size_t i = 0; i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
 
-		if (same_words(seen->answer->question, "short") && seen->n_parts && has("\\A(?i)<!doctype html.*?HTTP Status 4", seen->parts[0]) && !on_port(out, *n, seen->answer->port))
+		if (same_words(seen->answer->question, "short") && seen->n_parts &&
+		    has("\\A(?i)<!doctype html.*?HTTP Status 4", seen->parts[0]) &&
+		    !on_port(out, *n, seen->answer->port))
 			out[(*n)++] = seen->answer->port;
 	}
 	for (size_t i = 0; i < *n; i++) {
 		bool passed = false;
 
 		for (size_t k = 0; k < s->n_seen; k++)
-			passed = passed || (s->seen[k].answer->port == out[i] && has(PASSED, s->seen[k].head));
+			passed = passed || (s->seen[k].answer->port == out[i] &&
+					    has(PASSED, s->seen[k].head));
 		if (!passed)
 			out[kept++] = out[i];
 	}
@@ -30,9 +34,10 @@ int *direct_ports(struct state *s, size_t *n)
 	return out;
 }
 
-/* Ports of an Apache with PHP that no page shows. The packages of PHP forbid names that end in .phps, whether the file is
- * there or not. They also give it the names that end in .phar: inside Apache it says that such a file is not there, where
- * Apache itself answers OPTIONS for any name, and for PHP-FPM the list of what is allowed is empty. */
+/* Ports of an Apache with PHP that no page shows. The packages of PHP forbid names that end in
+ * .phps, whether the file is there or not. They also give it the names that end in .phar: inside
+ * Apache it says that such a file is not there, where Apache itself answers OPTIONS for any name,
+ * and for PHP-FPM the list of what is allowed is empty. */
 bool is_behind(struct state *s, int port)
 {
 	int forbidden = 0, missing = 0;
@@ -45,7 +50,8 @@ bool is_behind(struct state *s, int port)
 
 		if (seen->answer->port != port)
 			continue;
-		if (has("\\nServer: Apache", seen->spoken) && find("\\A\\nHTTP/1\\.\\d (\\d+)", seen->text, 0, &match)) {
+		if (has("\\nServer: Apache", seen->spoken) &&
+		    find("\\A\\nHTTP/1\\.\\d (\\d+)", seen->text, 0, &match)) {
 			int status = atoi(seen->text.p + match.from[1]);
 
 			if (same_words(seen->answer->question, "http /lab.phps"))
@@ -56,15 +62,18 @@ bool is_behind(struct state *s, int port)
 		if (!same_words(seen->answer->question, "allowed") || seen->n_parts != 2)
 			continue;
 		for (int k = 0; k < 2; k++) {
-			struct text head = {.pool = s->pool};
-			size_t n = find("\\r?\\n\\r?\\n", seen->parts[k], 0, &match) ? match.from[0] : seen->parts[k].n;
+			struct text head = { .pool = s->pool };
+			size_t n = find("\\r?\\n\\r?\\n", seen->parts[k], 0, &match) ?
+					   match.from[0] :
+					   seen->parts[k].n;
 
 			put(&head, seen->parts[k].p, n);
 			put(&head, "\r", 1);
 			part[k] = done(&head);
 			apache = apache && has("\\nServer: Apache", part[k]);
 		}
-		if (apache && has("\\AHTTP/1\\.1 200 .*?\\nAllow: [A-Z]", part[0]) && has("\\AHTTP/1\\.1 (?:404 |200 .*?\\nAllow: *\\r)", part[1]))
+		if (apache && has("\\AHTTP/1\\.1 200 .*?\\nAllow: [A-Z]", part[0]) &&
+		    has("\\AHTTP/1\\.1 (?:404 |200 .*?\\nAllow: *\\r)", part[1]))
 			return true;
 	}
 	return forbidden && missing;
@@ -74,17 +83,19 @@ bool is_behind(struct state *s, int port)
 void judge_hints(struct state *s, const struct seen *seen)
 {
 	const struct answer *answer = seen->answer;
-	struct list found = {0};
+	struct list found = { 0 };
 	int system = s->report.system;
 
 	for (size_t i = 0; i < n_hints; i++) {
 		const struct hint *hint = &hints[i];
 		struct bytes in = seen->text;
 
-		if (in_list(&found, hint->source) || (hint->ports[0] ? !on_port(hint->ports, 6, plain_port(answer->port)) : answer->udp))
+		if (in_list(&found, hint->source) ||
+		    (hint->ports[0] ? !on_port(hint->ports, 6, plain_port(answer->port)) :
+				      answer->udp))
 			continue;
 		if (!hint->ports[0] && strstr(hint->pattern, "Server")) {
-			struct text head = {.pool = s->pool};
+			struct text head = { .pool = s->pool };
 
 			put(&head, seen->spoken.p, seen->spoken.n);
 			put(&head, "\r", 1);
@@ -97,11 +108,15 @@ void judge_hints(struct state *s, const struct seen *seen)
 			struct source *about = &s->data->sources[system][k];
 			struct verdict verdict;
 
-			if (!same_words(about->name, hint->source) && !(same_words(hint->source, "postgresql") && same_words(family_of(s->pool, about->name), "postgresql")))
+			if (!same_words(about->name, hint->source) &&
+			    !(same_words(hint->source, "postgresql") &&
+			      same_words(family_of(s->pool, about->name), "postgresql")))
 				continue;
-			if (starts_with(about->name, "tomcat") && !on_port(s->tomcats, s->n_tomcats, answer->port))
+			if (starts_with(about->name, "tomcat") &&
+			    !on_port(s->tomcats, s->n_tomcats, answer->port))
 				continue;
-			if (!has_family(s, answer->port, family_of(s->pool, about->name)) && judge_release(s->pool, about, hint->least, hint->below, &verdict))
+			if (!has_family(s, answer->port, family_of(s->pool, about->name)) &&
+			    judge_release(s->pool, about, hint->least, hint->below, &verdict))
 				set_verdict(s, answer->port, answer->udp, about->name, verdict);
 		}
 	}
@@ -112,10 +127,12 @@ static bool offers_whole_list(struct bytes text)
 {
 	struct match match;
 
-	return find("diffie-hellman|mlkem", text, 0, &match) && find("rsa-sha2|ssh-ed25519|ecdsa-sha2", text, match.to[0], NULL);
+	return find("diffie-hellman|mlkem", text, 0, &match) &&
+	       find("rsa-sha2|ssh-ed25519|ecdsa-sha2", text, match.to[0], NULL);
 }
 
-/* A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages of one version of OpenSSH. */
+/* A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages
+ * of one version of OpenSSH. */
 void apply_terrapin(struct state *s)
 {
 	struct source *about = source_of(s->data, s->report.system, "openssh");
@@ -127,14 +144,17 @@ void apply_terrapin(struct state *s)
 	for (size_t i = 0; fix && i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
 		struct verdict *verdict = verdict_of(s, seen->answer->port, "openssh");
-		struct list same = {0}, group = {0};
+		struct list same = { 0 }, group = { 0 };
 		bool strict;
 
-		if (!verdict || verdict->kind != UPSTREAM || !verdict->has_group || !same_words(seen->answer->question, "key exchange") || !offers_whole_list(seen->text))
+		if (!verdict || verdict->kind != UPSTREAM || !verdict->has_group ||
+		    !same_words(seen->answer->question, "key exchange") ||
+		    !offers_whole_list(seen->text))
 			continue;
 		strict = has("kex-strict-s", seen->text);
 		for (size_t k = 0; k < verdict->group.n; k++)
-			if (is_known(about, verdict->group.in[k]) && older(verdict->group.in[k], fix) != strict)
+			if (is_known(about, verdict->group.in[k]) &&
+			    older(verdict->group.in[k], fix) != strict)
 				add_word(s->pool, &same, verdict->group.in[k]);
 		if (!same.n)
 			continue;
@@ -147,7 +167,8 @@ void apply_terrapin(struct state *s)
 	}
 }
 
-/* The part of the answers that the rule looks at. An empty one only counts if the server kept the connection open. */
+/* The part of the answers that the rule looks at. An empty one only counts if the server kept the
+ * connection open. */
 static bool get_part(const struct mark *mark, const struct seen *seen, struct bytes *part)
 {
 	const struct answer *answer = seen->answer;
@@ -156,7 +177,9 @@ static bool get_part(const struct mark *mark, const struct seen *seen, struct by
 	if (mark->number == ALL_ANSWERS)
 		*part = seen->text;
 	else if (mark->number == HUNG_UP)
-		*part = is_open ? BYTES("open") : answer->has_closed && answer->closed > 0 ? BYTES("closed") : BYTES("");
+		*part = is_open					 ? BYTES("open") :
+			answer->has_closed && answer->closed > 0 ? BYTES("closed") :
+								   BYTES("");
 	else if ((size_t)mark->number < seen->n_parts)
 		*part = seen->parts[mark->number];
 	else
@@ -195,7 +218,7 @@ static bool is_sure(const struct state *s, const struct mark *mark, int port)
 static struct list on_one_side(struct state *s, const struct source *about, const struct list *from,
 			       const struct border *border, bool before)
 {
-	struct list same = {0};
+	struct list same = { 0 };
 
 	for (size_t i = 0; i < from->n; i++) {
 		const char *version = from->in[i];
@@ -232,7 +255,9 @@ static void apply_mark(struct state *s, const struct mark *mark, const struct se
 	if (before == has(mark->new, part))
 		return; /* neither, or both */
 	sure = is_sure(s, mark, port);
-	same = on_one_side(s, verdict->about, !sure && verdict->has_weak ? &verdict->weak : &verdict->group, border, before);
+	same = on_one_side(s, verdict->about,
+			   !sure && verdict->has_weak ? &verdict->weak : &verdict->group, border,
+			   before);
 	if (!same.n)
 		return;
 	if (!sure) {
@@ -256,8 +281,9 @@ void apply_marks(struct state *s)
 	}
 }
 
-/* When the program started, if it tells how long it runs. What came out later cannot be in it. 0: not known.
- * Only programs that count with a clock that nobody can set. Redis and beanstalkd subtract two times of the day. */
+/* When the program started, if it tells how long it runs. What came out later cannot be in it. 0:
+ * not known. Only programs that count with a clock that nobody can set. Redis and beanstalkd
+ * subtract two times of the day. */
 static int64_t start_time(const struct seen *seen, const char *source, const struct source *about)
 {
 	struct match match;
@@ -266,10 +292,14 @@ static int64_t start_time(const struct seen *seen, const char *source, const str
 
 	if (!seen->answer->time || !about->n_made)
 		return 0;
-	if (same_words(source, "mosquitto") && !starts_with(text.p, "\nHTTP/") && find("\\0\\x12\\$SYS/broker/uptime(\\d{1,12}) seconds", text, 0, &match))
+	if (same_words(source, "mosquitto") && !starts_with(text.p, "\nHTTP/") &&
+	    find("\\0\\x12\\$SYS/broker/uptime(\\d{1,12}) seconds", text, 0, &match))
 		begun = atoll(text.p + match.from[1]);
-	else if (same_words(source, "haproxy") && has(page_of("haproxy"), text) && find("<b>uptime = </b> (\\d{1,9})d (\\d{1,9})h(\\d{1,9})m(\\d{1,9})s", text, 0, &match))
-		begun = atoll(text.p + match.from[1]) * DAY + atoll(text.p + match.from[2]) * 3600 + atoll(text.p + match.from[3]) * 60 + atoll(text.p + match.from[4]);
+	else if (same_words(source, "haproxy") && has(page_of("haproxy"), text) &&
+		 find("<b>uptime = </b> (\\d{1,9})d (\\d{1,9})h(\\d{1,9})m(\\d{1,9})s", text, 0,
+		      &match))
+		begun = atoll(text.p + match.from[1]) * DAY + atoll(text.p + match.from[2]) * 3600 +
+			atoll(text.p + match.from[3]) * 60 + atoll(text.p + match.from[4]);
 	else
 		return 0;
 	begun = seen->answer->time - begun;
@@ -287,13 +317,17 @@ void find_started(struct state *s)
 			const struct source *about = verdict->about;
 			int64_t begun;
 
-			if (verdict->port != s->seen[i].answer->port || verdict->kind != UPSTREAM || !verdict->has_group || !about || !same_words(about->name, verdict->source))
+			if (verdict->port != s->seen[i].answer->port || verdict->kind != UPSTREAM ||
+			    !verdict->has_group || !about ||
+			    !same_words(about->name, verdict->source))
 				continue;
 			begun = start_time(&s->seen[i], verdict->source, about);
 			for (size_t f = 0; begun && f < about->n_fixes; f++) {
-				const int64_t *made = day_of(about->made, about->n_made, about->fixes[f].version);
+				const int64_t *made =
+					day_of(about->made, about->n_made, about->fixes[f].version);
 
-				if (verdict->level[f] == MAYBE && made && *made > begun) /* some get it before its day */
+				/* some get it before its day */
+				if (verdict->level[f] == MAYBE && made && *made > begun)
 					verdict->level[f] = LIKELY;
 			}
 		}

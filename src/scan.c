@@ -29,7 +29,7 @@ static void save_answers(struct work *w, const struct host *host)
 /* Writes down what was found at one computer */
 void finish(struct work *w, struct host *host, struct report report)
 {
-	struct result result = {host, report};
+	struct result result = { host, report };
 
 	pthread_mutex_lock(&w->lock);
 	w->finished++;
@@ -41,7 +41,8 @@ void finish(struct work *w, struct host *host, struct report report)
 		flush(w, w->table);
 	}
 	if (w->json) {
-		write_json_result(w->json, w->json_hosts, &result, &w->findings, w->written++, w->data.knows_attacks);
+		write_json_result(w->json, w->json_hosts, &result, &w->findings, w->written++,
+				  w->data.knows_attacks);
 		flush(w, w->json);
 		flush(w, w->json_hosts);
 	}
@@ -56,8 +57,11 @@ void finish(struct work *w, struct host *host, struct report report)
 
 static void look_at_target(struct work *w, const struct target *target)
 {
-	struct host host = {.ip = target->ip, .name = target->name, .single = target->single, .level = w->options.level};
-	struct report report = {.system = -1};
+	struct host host = { .ip = target->ip,
+			     .name = target->name,
+			     .single = target->single,
+			     .level = w->options.level };
+	struct report report = { .system = -1 };
 
 	if (target->problem)
 		host.unfinished = target->problem;

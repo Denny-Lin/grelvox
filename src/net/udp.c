@@ -1,5 +1,6 @@
-/* Questions with UDP. Each has only one packet. On level 1, those without an answer count together with the silent ports
- * with TCP, whether the same port is open there or not: a firewall counts them too. */
+/* Questions with UDP. Each has only one packet. On level 1, those without an answer count together
+ * with the silent ports with TCP, whether the same port is open there or not: a firewall counts
+ * them too. */
 #include "net.h"
 
 #include <errno.h>
@@ -24,7 +25,8 @@ struct visit {
 
 static bool may_ask(const struct visit *r, int port, struct question *question)
 {
-	return question_for_udp(&r->host->pool, port, question) && (r->options->level > 1 || !is_careful(port, question->name));
+	return question_for_udp(&r->host->pool, port, question) &&
+	       (r->options->level > 1 || !is_careful(port, question->name));
 }
 
 static bool may_ask_more(const struct visit *r)
@@ -47,7 +49,11 @@ static void send_question(struct visit *r, int port, const struct question *ques
 		return;
 	}
 	one = &r->all[r->n++];
-	*one = (struct sent){.fd = fd, .port = port, .name = question->name, .text.pool = &r->host->pool, .last = now() + 3};
+	*one = (struct sent){ .fd = fd,
+			      .port = port,
+			      .name = question->name,
+			      .text.pool = &r->host->pool,
+			      .last = now() + 3 };
 	one->end = one->last;
 	r->open[r->n_open++] = one;
 }
@@ -60,7 +66,9 @@ static bool take_reply(struct visit *r, struct sent *one)
 
 	if (n >= 0) {
 		put(&one->text, piece, (size_t)n);
-		one->end = one->text.n > ANSWER_LIMIT ? 0 : now() + 0.7 < one->last ? now() + 0.7 : one->last;
+		one->end = one->text.n > ANSWER_LIMIT ? 0 :
+			   now() + 0.7 < one->last    ? now() + 0.7 :
+							one->last;
 	} else if (errno == ECONNREFUSED) {
 		r->host->alive = true;
 		return false;
@@ -77,7 +85,7 @@ static void wait_for_answers(struct visit *r)
 	double first = now() + 1;
 
 	for (size_t i = 0; i < r->n_open; i++) {
-		polls[i] = (struct pollfd){r->open[i]->fd, POLLIN, 0};
+		polls[i] = (struct pollfd){ r->open[i]->fd, POLLIN, 0 };
 		first = r->open[i]->end < first ? r->open[i]->end : first;
 	}
 	first -= now();
@@ -107,7 +115,14 @@ static void keep_answers(struct visit *r)
 			continue;
 		host->alive = true;
 		host->n++;
-		*answer = (struct answer){.ip = host->ip, .port = one->port, .udp = true, .question = one->name, .time = time(NULL), .closed = -1, .parts = take(&host->pool, sizeof(struct bytes)), .n = 1};
+		*answer = (struct answer){ .ip = host->ip,
+					   .port = one->port,
+					   .udp = true,
+					   .question = one->name,
+					   .time = time(NULL),
+					   .closed = -1,
+					   .parts = take(&host->pool, sizeof(struct bytes)),
+					   .n = 1 };
 		answer->parts[0] = done(&one->text);
 	}
 }
@@ -115,7 +130,9 @@ static void keep_answers(struct visit *r)
 /* Tells how many questions were left out */
 size_t ask_udp(struct host *host, const int *ports, size_t n, const struct options *options)
 {
-	struct visit r = {.host = host, .options = options, .all = take(&host->pool, n * sizeof(*r.all))};
+	struct visit r = { .host = host,
+			   .options = options,
+			   .all = take(&host->pool, n * sizeof(*r.all)) };
 	struct question question;
 	size_t next = 0;
 

@@ -14,8 +14,9 @@ void step(struct maker *m, enum step_kind kind, struct bytes data)
 {
 	struct question *last = &m->out.in[m->out.n - 1];
 
-	last->steps = more(m->pool, last->steps, last->n * sizeof(*last->steps), (last->n + 1) * sizeof(*last->steps));
-	last->steps[last->n++] = (struct step){.kind = kind, .data = data};
+	last->steps = more(m->pool, last->steps, last->n * sizeof(*last->steps),
+			   (last->n + 1) * sizeof(*last->steps));
+	last->steps[last->n++] = (struct step){ .kind = kind, .data = data };
 }
 
 void wait_first(struct maker *m)
@@ -23,7 +24,8 @@ void wait_first(struct maker *m)
 	step(m, WAIT, NO_BYTES);
 }
 
-void build(struct maker *m, struct bytes (*make)(struct pool *, const char *, const struct bytes *, size_t))
+void build(struct maker *m,
+	   struct bytes (*make)(struct pool *, const char *, const struct bytes *, size_t))
 {
 	step(m, BUILD, NO_BYTES);
 	m->out.in[m->out.n - 1].steps[m->out.in[m->out.n - 1].n - 1].build = make;
@@ -38,7 +40,7 @@ void zeros(struct text *t, size_t n)
 /* One value as in X.509, LDAP and Kerberos: kind, length, content */
 struct bytes der(struct pool *pool, int tag, struct bytes body)
 {
-	struct text t = {.pool = pool};
+	struct text t = { .pool = pool };
 
 	put_number(&t, (uint64_t)tag, 1, true);
 	if (body.n >= 256)
@@ -53,7 +55,7 @@ struct bytes der(struct pool *pool, int tag, struct bytes body)
 
 struct bytes join(struct pool *pool, size_t n, const struct bytes *parts)
 {
-	struct text t = {.pool = pool};
+	struct text t = { .pool = pool };
 
 	for (size_t i = 0; i < n; i++)
 		put(&t, parts[i].p, parts[i].n);
@@ -62,7 +64,7 @@ struct bytes join(struct pool *pool, size_t n, const struct bytes *parts)
 
 struct bytes with_size(struct pool *pool, int size, struct bytes body)
 {
-	struct text t = {.pool = pool};
+	struct text t = { .pool = pool };
 
 	put_number(&t, body.n, size, true);
 	put(&t, body.p, body.n);

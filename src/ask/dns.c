@@ -5,7 +5,7 @@
 
 static struct bytes dns(struct pool *pool, const char *name, struct bytes kind, bool tcp)
 {
-	struct text t = {.pool = pool};
+	struct text t = { .pool = pool };
 
 	put(&t, "\x12\x34\0\0\0\1\0\0\0\0\0\0", 12);
 	while (*name) {
@@ -22,10 +22,11 @@ static struct bytes dns(struct pool *pool, const char *name, struct bytes kind, 
 
 #define TEXT_CH BYTES("\0\x10\0\3")
 
-/* They are about a name in the class CH, which BIND answers to everybody, so it never writes down that it refused a stranger. */
+/* They are about a name in the class CH, which BIND answers to everybody, so it never writes down
+ * that it refused a stranger. */
 static struct bytes authors(struct pool *pool, int records, struct bytes rest)
 {
-	struct text t = {.pool = pool};
+	struct text t = { .pool = pool };
 
 	put(&t, "\x12\x34\0\0\0\1\0\0\0\0", 10);
 	put_number(&t, (uint64_t)records, 2, true);
@@ -36,8 +37,8 @@ static struct bytes authors(struct pool *pool, int records, struct bytes rest)
 
 static void odd_names(struct maker *m)
 {
-	struct text chain = {.pool = m->pool};
-	static const int places[] = {12, 30, 46, 62}; /* each name points to the one before */
+	struct text chain = { .pool = m->pool };
+	static const int places[] = { 12, 30, 46, 62 }; /* each name points to the one before */
 	struct bytes all;
 
 	for (int i = 0; i < 4; i++) {
@@ -46,11 +47,11 @@ static void odd_names(struct maker *m)
 	}
 	all = done(&chain);
 	question(m, "chain");
-	step(m, SEND, authors(m->pool, 3, (struct bytes){all.p, all.n / 4 * 3}));
+	step(m, SEND, authors(m->pool, 3, (struct bytes){ all.p, all.n / 4 * 3 }));
 	step(m, SEND, authors(m->pool, 4, all));
 	question(m, "labels");
 	for (int labels = 1; labels >= 0; labels--) {
-		struct text t = {.pool = m->pool};
+		struct text t = { .pool = m->pool };
 
 		put(&t, "\0\0\x2e\0\3\0\0\0\0\0\x55\0\x10\x0d", 14);
 		put_number(&t, (uint64_t)labels, 1, true);
@@ -60,10 +61,11 @@ static void odd_names(struct maker *m)
 	}
 }
 
-/* Asks for the address of localhost, with empty options and then the wish for an answer of even length (RFC 7830) */
+/* Asks for the address of localhost, with empty options and then the wish for an answer of even
+ * length (RFC 7830) */
 static struct bytes padded(struct pool *pool, int number, int before, bool wish)
 {
-	struct text t = {.pool = pool};
+	struct text t = { .pool = pool };
 
 	put_number(&t, (uint64_t)number, 2, true);
 	put(&t, "\1\0\0\1\0\0\0\0\0\1\x09localhost\0\0\1\0\1\0\0\x29\x04\xd0\0\0\0\0", 34);
@@ -75,20 +77,24 @@ static struct bytes padded(struct pool *pool, int number, int before, bool wish)
 	return with_size(pool, 2, done(&t));
 }
 
-/* A fixed Unbound reads only the first 100 options (CVE-2026-41292). The wish stands at place 100, then at 101. Before that
- * comes the version, in the same connection, so that most often one server answers all, and a question without the wish:
- * some programs make every answer even. */
+/* A fixed Unbound reads only the first 100 options (CVE-2026-41292). The wish stands at place 100,
+ * then at 101. Before that comes the version, in the same connection, so that most often one server
+ * answers all, and a question without the wish: some programs make every answer even. */
 static void padding(struct maker *m)
 {
 	question(m, "padding");
 	step(m, TLS, NO_BYTES);
-	step(m, SEND, JOIN(m->pool, dns(m->pool, "version.bind", TEXT_CH, true), padded(m->pool, 0x1235, 0, false), padded(m->pool, 0x1236, 99, true), padded(m->pool, 0x1237, 100, true)));
+	step(m, SEND,
+	     JOIN(m->pool, dns(m->pool, "version.bind", TEXT_CH, true),
+		  padded(m->pool, 0x1235, 0, false), padded(m->pool, 0x1236, 99, true),
+		  padded(m->pool, 0x1237, 100, true)));
 }
 
-/* Asks for localhost with many empty options, and with one at the end that only servers send. Unbound refuses that one where it reads it. */
+/* Asks for localhost with many empty options, and with one at the end that only servers send.
+ * Unbound refuses that one where it reads it. */
 static struct bytes crowded(struct pool *pool, int number, int before, bool broken)
 {
-	struct text t = {.pool = pool};
+	struct text t = { .pool = pool };
 
 	put_number(&t, (uint64_t)number, 2, true);
 	put(&t, "\1\0\0\1\0\0\0\0\0\1\x09localhost\0\0\1\0\1\0\0\x29\x04\xd0\0\0\0\0", 34);
