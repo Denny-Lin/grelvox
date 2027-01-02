@@ -1,5 +1,4 @@
-/* One computer: finds its open ports, asks them at the same time, and says what stayed unfinished
- */
+/* One computer: finds its open ports, asks them at the same time, and says what is unfinished */
 #include "net.h"
 
 #include <pthread.h>
@@ -9,8 +8,8 @@
 
 #define THREADS 24 /* ports of one computer that are asked at the same time */
 #define HOST_LIMIT 30000000 /* bytes of all answers of one computer */
-#define FRESH 4 /* seconds: a connection that waited longer may be closed by the other side soon \
-		 */
+/* Seconds: a connection that waited longer may be closed by the other side soon */
+#define FRESH 4
 
 struct round {
 	struct host *host;
@@ -176,13 +175,15 @@ static bool ask_port(struct round *r, struct open_port *port, const struct open_
 		if (is_enough(r))
 			break;
 		trouble = ask_patiently(r, port, question, is_first, answer);
+		if (stop_all && !answer->n)
+			break;
 		n++;
 		add_size(r, answer);
 		if (!trouble)
 			trouble = trouble_in(port->port, question, answer, is_first, &mood);
 		mood.overloaded = mood.overloaded || is_overloaded(answer);
 		mood.spoke = mood.spoke || !says_nothing(question, answer);
-		if (!trouble)
+		if (!trouble || stop_all)
 			continue;
 		/* it does want to answer, but a second page would only take time */
 		too_long = !strcmp(trouble, TOO_LONG);
@@ -341,7 +342,10 @@ static const char *why_unfinished(struct round *r, size_t n, size_t left_udp)
 
 	if (untried)
 		put_words(&why, untried);
-	if (left_udp && host->alive && host->untried)
+	if (left_udp && stop_all)
+		add_reason(&why, words(&host->pool, "questions with UDP that were left out: %zu",
+				       left_udp));
+	else if (left_udp && host->alive && host->untried)
 		put_words(&why, words(&host->pool, ", nor %zu questions with UDP", left_udp));
 	else if (left_udp && host->alive)
 		add_reason(

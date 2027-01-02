@@ -93,6 +93,10 @@ static int begin_now(const char *ip, int port, int kind)
 int begin(const char *ip, int port, int kind, const struct options *options)
 {
 	pace(options->rate);
+	if (stop_all) { /* while it waited for its turn */
+		errno = ECANCELED;
+		return -1;
+	}
 	return begin_now(ip, port, kind);
 }
 

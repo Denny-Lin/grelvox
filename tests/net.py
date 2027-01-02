@@ -7,6 +7,7 @@ ADDRESS is 127.0.0.1 or ::1.
 
 import base64
 import concurrent.futures
+import gzip
 import json
 import os
 import resource
@@ -342,6 +343,19 @@ def interrupted(number):
     return time.time() - began, process.returncode, json.load(open(path))
 
 
+def stopped_at_udp():
+    """Ctrl-C after the first of three questions with UDP. Returns why the computer is not finished."""
+    path = os.path.join(FOLDER, "stopped-udp.json")
+    for port in (5070, 64738):
+        udp_silent(port)
+    process = start("--data", os.path.abspath(sys.argv[2]), "-q", "--rate", "1", "-o", path, "-p", "5060,5070,64738", HERE)
+    while not (first := heard()) and process.poll() is None:
+        time.sleep(0.05)
+    process.send_signal(signal.SIGINT)
+    process.communicate(timeout=60)
+    return len(first) == 1 and not heard() and json.load(open(path))["hosts"][0]["not_finished_because"]
+
+
 subprocess.run(
     [
         "openssl",
@@ -411,6 +425,9 @@ for port in RESETS:
     resets(port)
 serve(9092, takes_time)
 serve(6034, dropbear)
+# a page about limits is no refusal: that would stand at the beginning
+manual = b"HTTP/1.1 200 OK\r\nServer: a\r\n\r\n%s<p>MySQL says: Too many connections</p>" % (b"<p>manual</p>" * 30)
+serve(6035, lines(b"", {b"GET": manual}, ends=True))
 serve(3128, endless)
 serve(6667, irc)
 serve(4730, loses)
@@ -450,7 +467,7 @@ with concurrent.futures.ThreadPoolExecutor() as pool:
         "loses": ("-p", "4730"),
         "large": ("-p", "6081"),
         "stream": ("-p", "3128", "--level", "2"),
-        "healthy": ("-p", "6034,6667"),
+        "healthy": ("-p", "6034,6667,6035"),
         "container": ("-p", "2223,6008"),
         "many": ("-p", "%d-%d" % (MANY[0], MANY[-1]), "--level", "2", "--rate", "100000"),
         **{"changes %d" % port: ("-p", str(port)) for port in CHANGES},
@@ -458,7 +475,9 @@ with concurrent.futures.ThreadPoolExecutor() as pool:
     done = {name: pool.submit(run, *options, HERE) for name, options in jobs.items()}
     done["name"] = pool.submit(run, "-p", "9", "münchen.invalid", HERE)
     stopped = [pool.submit(interrupted, s) for s in (signal.SIGINT, signal.SIGTERM)]
+    at_udp = pool.submit(stopped_at_udp)
     done, stopped = {name: one.result() for name, one in done.items()}, [one.result() for one in stopped]
+    at_udp = at_udp.result()
 good, bad = done["good"], done["bad"]
 
 
@@ -758,6 +777,7 @@ WHOLE, LESS = (
     json.dumps({name: one for name, one in whole_data.items() if name != left_out}).encode()
     for left_out in (None, "noble")
 )
+PACKED = gzip.compress(WHOLE, 1)
 EMPTY = json.dumps(
     {**whole_data, "noble": {name: {**one, "fixed": {}} for name, one in whole_data["noble"].items()}}
 ).encode()
@@ -786,6 +806,9 @@ updated |= {
     "another page": update(b"<html>", WHOLE),
     "broken off": update(WHOLE[:-5000], WHOLE),
     "over a broken one": update(WHOLE, b"{"),
+    "over one that is cut off": update(WHOLE, PACKED[: len(PACKED) // 2]),
+    "without its last bytes": update(PACKED[:-4], WHOLE),
+    "packed": update(PACKED, WHOLE),
     "nothing": update(None, WHOLE),
 }
 
@@ -1121,7 +1144,8 @@ tests = {
     and done["loses"]["code"] == 0,
     "healthy servers with odd manners are finished": host(done["healthy"])["finished"]
     and done["healthy"]["code"] == 0
-    and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"]),
+    and any(a["port"] == 6667 and len(a["answers"]) > 1 for a in done["healthy"]["raw"])
+    and any(a["port"] == 6035 and a["answers"] for a in done["healthy"]["raw"]),
     "a server that stops in the middle of the talk": "no longer answers" in why(talks["mute"][0])
     and talks["mute"][1] == b"SYST\r\n"
     and talks["mute"][0]["code"] == 3,
@@ -1169,12 +1193,14 @@ tests = {
             "the next",
             "the first without a release",
             "over a broken one",
+            "over one that is cut off",
+            "packed",
             "over one without the same release",
             "over an older one",
             "over one of a day to come",
         )
     ]
-    == [(0, "new")] * 7,
+    == [(0, "new")] * 9,
     "bad patch data does not": all(
         updated[name][0] in (2, 3) and updated[name][2] == "old"
         for name in (
@@ -1182,6 +1208,7 @@ tests = {
             "without repairs",
             "few repairs",
             "another page",
+            "without its last bytes",
             "broken off",
             "nothing",
             "an older one",
@@ -1298,6 +1325,8 @@ tests = {
         seconds < 3 and code == 3 and not result["complete"] and not result["hosts"][0]["finished"]
         for seconds, code, result in stopped
     ),
+    "stopped between two questions with UDP": at_udp
+    == "stopped by the user; questions with UDP that were left out: 2",
     "excluded": all(
         excluded(*o)
         for o in [

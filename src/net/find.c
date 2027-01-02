@@ -72,6 +72,8 @@ static size_t try_ports(struct search *s, const int *ports, size_t n)
 	while (next < n && may_try_more(s)) {
 		int fd = begin(s->host->ip, ports[next], SOCK_STREAM, s->options);
 
+		if (fd < 0 && stop_all)
+			break;
 		if (fd < 0 && no_room(errno)) {
 			/* then the kept ones have to go, or nothing would ever move */
 			if (!s->n_waits) {
