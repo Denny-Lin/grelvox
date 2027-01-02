@@ -286,6 +286,12 @@ def main():
         entries = [{**entry, "modified": WORLD.iso(), **({"published": WORLD.iso(shift=-20)} if entry["id"] == "USN-1-1" else {})} for entry in PAST.ubuntu()]
         return WORLD.archive({CANONICAL[0]: "xz", "codeload.github.com": "gz"}.get(urllib.parse.urlsplit(url).hostname, "zip"), "x/", entries)
 
+    def late_notices(url, page):
+        """The list of notices, as if the last one came twenty days earlier"""
+        found = {name: one for name, one in json.loads(bz2.decompress(page)).items() if name != "9-9"}
+        late = max(one["timestamp"] for one in found.values()) - datetime.datetime.fromisoformat(WORLD.iso(shift=-20)).timestamp()
+        return bz2.compress(json.dumps({name: {**one, "timestamp": one["timestamp"] - late} for name, one in found.items()}).encode())
+
     def unrated(url, page):
         """Another name for the kinds of severity"""
         return WORLD.archive("xz", "./", [{**entry, "severity": [{"type": "X", "score": "high"}]} for entry in WORLD.ubuntu()])
@@ -318,6 +324,7 @@ def main():
         "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1], "CVE-2024-4": ["medium", None]} and good["exploited"] == ["CVE-2024-2"] and good["about"]["attacks"] == WORLD.iso(shift=-10)[:10],
         "published scores": {vector: patches.score("CVSS:3.%s" % vector) for vector in SCORES} == SCORES and patches.score("CVSS:4.0/AV:N/AC:L") is None and patches.score("AV:N/AC:L/Au:N/C:P/I:P/A:P") is None,
         "other names for the kinds of severity": same(broken={CANONICAL[0]: unrated}),
+        "a score that changed while the word is gone": make({**good, "severity": {"CVE-2024-1": ["high", 9.9], "CVE-2024-2": ["low", 1.0]}})[0]["severity"] == {**good["severity"], "CVE-2024-2": ["low", 6.1]},
         "a list of attacks that is old or short": not refused(patches.attacks, {"dateReleased": WORLD.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 1000}) and refused(patches.attacks, {"dateReleased": PAST.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 1000})
         and refused(patches.attacks, {"dateReleased": WORLD.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 999}),
         "an archive without the last notices": same(broken={CANONICAL[0]: behind}), "no archive with the last notices": make(good, broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], behind))[0]["about"]["newest"] == WORLD.iso(shift=-20)[:10],
@@ -334,6 +341,7 @@ def main():
         "without the advisories": same(out=["salsa.debian.org", GOOGLE]), "without the advisories and no earlier file": make(out=["salsa.debian.org", GOOGLE])[0] is patches.Down,
         "only the notices of Canonical are new": same(broken={CANONICAL[0]: lambda url, page: WORLD.archive("xz", "./", [{**entry, "modified": PAST.iso()} for entry in WORLD.ubuntu()])}),
         "an archive of Ubuntu that is some days behind": make(good, broken={CANONICAL[0]: lambda url, page: WORLD.archive("xz", "./", [{**entry, "modified": WORLD.iso(shift=-20)} for entry in WORLD.ubuntu()])})[0]["about"]["newest"] == WORLD.iso(shift=-20)[:10],
+        "a list of notices that is some days behind": make(good, broken={sites["usn"]: late_notices})[0]["about"]["newest"] == WORLD.iso(shift=-20)[:10],
         "Launchpad gives less than it says": same(broken={"api.launchpad.net": lambda url, page: page if "ws.start" not in url else json.dumps({**json.loads(page), "entries": []}).encode()}),
         "a site that fails now and then is still asked": any("noble" in url and "=squid" in url for url in now_and_then),
         "GitHub comes before Google": make(good, out=[CANONICAL[0]])[1][GOOGLE] == 0, "Debian's OVAL comes before Google": make(good, out=[sites["tracker"]])[1][GOOGLE] == 0,

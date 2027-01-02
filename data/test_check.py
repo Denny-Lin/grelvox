@@ -175,6 +175,35 @@ def some_lost(number, least=3):
     return change
 
 
+def one_each(part, number, value=None, least=60):
+    """So many packages lose the first entry of a part, or have another value there."""
+    def change(data):
+        for about in [about for source, about in sorted(data["bookworm"].items()) if len(about.get(part) or ()) >= least and source != "linux"][:number]:
+            first = min(about[part])
+            if value:  # of the last hole that has another one
+                about[part].update({cve: value(about) for cve in [cve for cve in sorted(about[part]) if about[part][cve] != value(about)][-1:]})
+            elif isinstance(about[part], dict):
+                del about[part][first]
+            else:
+                about[part].remove(first)
+    return change
+
+
+def young(data, version="6.8.0-31.31"):
+    """A new release: one kernel has all repairs."""
+    about = data["noble"]["linux"]
+    about["versions"] = [*about["versions"], version]
+    about["fixed"] = dict.fromkeys(about["fixed"], version)
+
+
+def last_of(about):
+    return check.newest(about.get("past") or about["versions"])
+
+
+def first_of(about):
+    return min(about["versions"], key=functools.cmp_to_key(lambda a, b: check.older(b, a) - check.older(a, b)))
+
+
 def rated(change):
     return lambda data: data.update(severity={cve: change(i, *about) if cve != "CVE-2024-6387" else about for i, (cve, about) in enumerate(data["severity"].items())})
 
@@ -206,7 +235,7 @@ def day(data):
 
 
 GOOD = {"another rating of a known hole": lambda data: data["severity"].update({"CVE-2024-6387": ["critical", 9.1]}), "many kernels of Ubuntu Pro": pro_kernel, "open holes that Ubuntu Pro repairs": paid,
-        "a hundred other ratings": rated(lambda i, word, score: [word, 1.1] if i < 100 else [word, score]), "three repairs less": some_lost(3),
+        "a hundred other ratings": rated(lambda i, word, score: [word, 1.1] if i < 100 else [word, score]), "three repairs less": some_lost(3), "ten repairs of the kernel less": lambda data: [data["bookworm"]["linux"]["fixed"].pop(cve) for cve in sorted(data["bookworm"]["linux"]["fixed"])[:10]],
         "one version withdrawn": before(1, repairs=0), "a kernel that repairs much": kernel, "another kernel in its place": other_kernel, "another site that is a day behind": lambda data: data["about"].update({key: ago(data, key, 1) for key in ("newest", "debian")}),
         "nothing changed": lambda data: None, "a usual day": day, "an update that was replaced": replaced, "new versions of PostgreSQL": minor}
 BROKEN = {
@@ -228,7 +257,7 @@ BROKEN = {
     "two repairs less in some packages": two_each, "four repairs of a package went back": some_back(4, "apache2"), "two repairs in some packages went back": some_back(2, "apache2", "bind9", "openssh", "nginx"),
     "the newest versions of three packages gone": before(3, repairs=0), "one version and a day less": lambda data: before(1, repairs=0, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
-    "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "five repairs less": some_lost(5), "all holes critical": rated(lambda i, word, score: ["critical", score]),
+    "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "five repairs less": some_lost(5), "one version less in forty packages": one_each("versions", 40, least=3), "seven repairs went back": one_each("fixed", 9, first_of, least=3), "all holes critical": rated(lambda i, word, score: ["critical", score]),
     "all scores the same": rated(lambda i, word, score: [word, 5.1]), "every hole used in attacks": lambda data: data.update(exploited=sorted({*data["exploited"], *data["severity"]})),
     "no severity": lambda data: data.pop("severity"), "no list of attacks": lambda data: data.pop("exploited"), "a short list of attacks": lambda data: data.update(exploited=["CVE-2023-44487"]),
     "no words of Ubuntu": lambda data: data.update(severity={**{cve: [None, score] for cve, (_, score) in data["severity"].items()}, "CVE-2024-6387": ["high", 8.1]}),
@@ -267,13 +296,21 @@ def main():
         missed += not right
         print("ok   " if right else "WRONG", "the first file:", name)
     for name, days, change, fine in (("twelve repairs less after five days", 5, some_lost(12), True), ("twelve after two", 2, some_lost(12), False), ("a version withdrawn for four days", 4, before(1, repairs=1), True),
-                                     ("a version withdrawn for three days", 3, before(1, repairs=1), False), ("a file before without a day", None, lambda data: None, True)):
+                                     ("a version withdrawn for three days", 3, before(1, repairs=1), False), ("a file before without a day", None, lambda data: None, True),
+                                     ("seven repairs went back in two days", 2, one_each("fixed", 9, first_of, least=3), True), ("a hundred and ten repairs with other versions in two days", 2, one_each("fixed", 110, last_of, least=1), True),
+                                     ("a hundred and ten in one day", 1, one_each("fixed", 110, last_of, least=1), False)):
         data, old = copy.deepcopy(good), copy.deepcopy(good)
         change(data)
         old["about"] = {**old["about"], "date": ago(good, "date", days)} if days else {}
         found = list(check.faults(data, old, today))
         missed += bool(found) == fine
         print("ok   " if bool(found) != fine else "WRONG", name, "-", found[0] if found else "no fault")
+    data, old = copy.deepcopy(good), copy.deepcopy(good)
+    young(old)
+    young(data, "6.8.0-999.999")
+    if list(check.faults(data, old, today)):
+        missed += 1
+        print("WRONG another kernel for a new release")
     wrong = copy.deepcopy(good)
     wrong["about"]["debian"] = ago(good, "debian", -40)
     right = not list(check.faults(good, wrong, today))
