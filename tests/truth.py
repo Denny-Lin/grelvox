@@ -4,10 +4,9 @@
 
 LEVEL is the folder below each WORK with the results. There are two: with the usual ports, and with all ports of the lab.
 Each of them counts for itself. Ends with 1 if an update counts as certainly or likely missing that is not missing, if more
-than one of a hundred that are inferred or called probably fixed is wrong, if less than half of what is missing is found, less
-than a quarter on one computer or nothing at one port, if a computer was not built, or if one is silent, not finished or
-called mixed. If the packages or open ports of a computer could not be read, or a port is open that is not in its list, nothing
-counts.
+than one of a hundred that are inferred or called probably fixed is wrong, if too little of what is missing is found (see
+is_little() and count_gaps()), if a computer was not built, or if one is silent, not finished or called mixed. If the packages
+or open ports of a computer could not be read, or a port is open that is not in its list, nothing counts.
 """
 
 import base64
@@ -21,9 +20,11 @@ import score  # noqa: E402
 import see  # noqa: E402
 
 FOUND = ("certain", "likely", "inferred")
-MANY = 20  # so many missing repairs of one computer or at one port say something
-# Nobody looks at the second DNS servers by himself, and the remote desktop of Debian 13 does not show what it is.
-UNSEEN = {"usual ports": {5301, 5302, 3389}, "all ports of the lab": {3389}}
+MANY = 50  # so many missing repairs in one place say something: one computer alone can have 25 at a port that nobody can know
+# What runs there does not say enough to know its package, some only in one release. Nothing has to be found there.
+SILENT = {23, 1812, 3050, 3260, 5901, 64738, ("d13", 3389), ("u22", 2222)}
+ASKED_LATER = {161}  # SNMP says enough only with the questions of --level 2
+NOT_USUAL = {5070, 5301, 5302, 9092, 9095}  # nobody looks there without -p
 RESULTS = {"usual ports": "", "all ports of the lab": "-lab"}  # what stands behind "result" in the name of the file
 # The news server turns strangers away, and everybody while the computer has too much to do. The program has to say so.
 BUSY = "port 119 turns us away"
@@ -49,7 +50,12 @@ def is_missing(patches, host, source, version, cve):
     return bool(about and version and see.misses(about, cve, version))
 
 
-def count_findings(patches, work, label, findings, truth):
+def silent_ports(level, label):
+    """Where nothing has to be found: ports, or (release, port)"""
+    return SILENT | (ASKED_LATER if level == "level1" else set()) | (NOT_USUAL if label == "usual ports" else set())
+
+
+def count_findings(patches, work, label, findings, truth, silent):
     """How many repairs are missing, how many of them have each word, and how often each word is said and is wrong"""
     count, said = collections.Counter(), collections.defaultdict(dict)
     packages = {host: score.installed(work, host) for host in {one["host"] for one in findings}}
@@ -68,22 +74,27 @@ def count_findings(patches, work, label, findings, truth):
         for source, (_, missing, _, _) in sources.items():
             count["missing"] += len(missing)
             count.update(said[host, port, source].get(cve, "not named") for cve in missing)
-    return count + count_gaps(label, said, truth)
+    return count + count_gaps(label, said, truth, silent)
 
 
-def count_gaps(label, said, truth):
-    """Single computers and ports with much too little. In the sum of all nobody would see them."""
-    missing, found, count = collections.Counter(), collections.Counter(), collections.Counter()
+def count_gaps(label, said, truth, silent):
+    """Single computers, ports, and ports of one release where less than a quarter is found. In the sum of all nobody would see
+    them. Also the sum itself, without the ports that are silent."""
+    missing, found = collections.Counter(), collections.Counter()
     for (host, port), sources in truth.items():
+        release = host[:3]
+        if port in silent or (release, port) in silent:
+            continue
         for source, (_, cves, _, _) in sources.items():
             mine = said.get((host, port, source), {})
-            for one in (host, port):
-                missing[one] += len(cves)
-                found[one] += sum(mine.get(cve) in FOUND for cve in cves)
-    for one, number in missing.items():
-        least = 1 if isinstance(one, int) else number / 4  # a port has one kind of service, and some show little
-        if number >= MANY and found[one] < least and one not in UNSEEN[label]:
-            print("WRONG", label, one, "misses %d repairs, and %d are found" % (number, found[one]))
+            number = sum(mine.get(cve) in FOUND for cve in cves)
+            for place in ("all", host, "port %d" % port, "port %d of %s" % (port, release)):
+                missing[place] += len(cves)
+                found[place] += number
+    count = collections.Counter({"visible": missing.pop("all", 0), "visible found": found["all"]})
+    for place, number in missing.items():
+        if number >= MANY and found[place] * 4 < number:
+            print("WRONG", label, place, "misses %d repairs, and %d are found" % (number, found[place]))
             count["gaps"] += 1
     return count
 
@@ -130,21 +141,25 @@ def compare(patches, work, level, label, truth):
     result, raw = read(path), read(here, "raw%s.json" % which)
     end = read(here, "code" + which).strip()
     findings = [{**one, "host": names[one["host"]]} for one in result["findings"]]
-    count = count_findings(patches, work, label, findings, truth)
+    count = count_findings(patches, work, label, findings, truth, silent_ports(level, label))
     print(os.path.basename(work), label, dict(count))
     return count + count_computers(work, label, result, raw, end, names)
 
 
+def is_little(count):
+    """Less than three quarters of what can be seen. In January 2027 the lowest group had 86 percent."""
+    return count["visible found"] * 4 < count["visible"] * 3
+
+
 def faults(count):
     """What must not be so, in words"""
-    found = count["certain"] + count["likely"] + count["inferred"]
     checks = {
         "a wrong certain or likely one": count["wrong certain"] + count["wrong likely"],
         "too many wrong inferred ones": count["wrong inferred"] * 100 > count["said inferred"],
         "too many wrong fixed ones": count["wrong fixed"] * 100 > count["said fixed"],
         "no result": count["no file"],
         "nothing to compare": not count["missing"],
-        "finds too little": found * 2 < count["missing"],
+        "finds too little": is_little(count),
         "finds too little on one computer or at one port": count["gaps"],
         "silent or not finished": count["silent or not finished"],
         "the number at the end does not fit": count["wrong end"],
