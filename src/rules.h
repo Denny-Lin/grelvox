@@ -6,7 +6,7 @@
 
 #define FRONT "Via|Age|X-Varnish|X-Cache(?:-[\\w-]+)?|X-Proxy-Cache|CF-Cache-Status|X-Served-By" /* what a server in front adds */
 #define CACHE "(?i)\\n(?:" FRONT "):"
-/* Tomcat sends none of these, so another server stands before it. Some send nothing either: see direct() */
+/* Tomcat sends none of these, so another server stands before it. Some send nothing either: see direct_ports() */
 #define PASSED "(?i)\\n(?:Server|" FRONT "):"
 /* A page that no other server brought */
 #define OWN "(?i)\\A\\nHTTP/1\\.[01] 200 (?=\\r)(?:(?!\\n(?:[S]erver|" FRONT "):|\\r\\n\\r\\n).)*\\r\\n\\r\\n"
