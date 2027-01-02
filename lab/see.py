@@ -634,31 +634,58 @@ MARKS = [
 ]
 
 
+def part_of(answer, text, number):
+    """The part of an answer that a mark looks at, or None if there is none"""
+    if number is None:
+        part = text
+    elif number == "closed":
+        part = {True: b"closed", False: b"open"}.get(answer.get("closed"), b"")
+    else:
+        part = base64.b64decode(answer["answers"][number]) if number < len(answer["answers"]) else None
+    return None if part == b"" and answer.get("closed") is not False else part
+
+
+def sign(mark, answer, text):
+    """Whether a server answers like the packages "before" a repair or "after" it, or None if this tells nothing"""
+    _, _, question, number, whole, old, new, _, *special = mark
+    part = part_of(answer, text, number) if answer["question"] == question else None
+    if part is None or not re.search(whole, text, re.S) or special and "cached" in special[0] and re.search(special[0]["cached"], text):
+        return None
+    before, after = (bool(re.search(pattern, part, re.S)) for pattern in (old, new))
+    return None if before == after else "before" if before else "after"
+
+
+def fitting(patches, system, mark, which, versions):
+    """Those of the versions that answer like this"""
+    last, first = SYSTEMS[system].borders[mark[0]]
+    about = patches[system][mark[1]]
+    real = {*about["versions"], *about.get("past", []), *about["fixed"].values()}
+    return [v for v in versions if v in real and (older(v, first) if which == "before" else older(last, v))]
+
+
+def is_sure(mark, system, answer, answers):
+    """Whether nothing else than the package itself can answer like this"""
+    special = mark[8] if len(mark) > 8 else {}
+    if not mark[7] or special.get("port", answer["port"]) != answer["port"]:
+        return False
+    names = special.get("family")
+    return not names or any(a["port"] == answer["port"] and re.search(names % SYSTEMS[system].family.encode(), text) for a, _, text in answers)
+
+
 def marked(patches, system, ip, answers, out):
     """Takes away the packages that answer in another way than this server did."""
-    for border, source, question, number, whole, old, new, always_sure, *special in MARKS:
-        special = special[0] if special else {}
+    for mark in (mark for mark in MARKS if mark[0] in SYSTEMS[system].borders):
         for answer, _, text in answers:
-            said = out.get((ip, MAIN.get(answer["port"], answer["port"]), source))
-            if answer["question"] != question or border not in SYSTEMS[system].borders or not said or said["kind"] not in ("release", "upstream") or not said.get("group"):
+            said = out.get((ip, MAIN.get(answer["port"], answer["port"]), mark[1]))
+            which = sign(mark, answer, text) if said and said["kind"] in ("release", "upstream") and said.get("group") else None
+            if not which:
                 continue
-            last, first = SYSTEMS[system].borders[border]
-            parts = [base64.b64decode(a) for a in answer["answers"]]
-            part = text if number is None else {True: b"closed", False: b"open"}.get(answer.get("closed"), b"") if number == "closed" else parts[number] if number < len(parts) else None
-            if part is None or part == b"" and answer.get("closed") is not False or not re.search(whole, text, re.S):
-                continue
-            before, after = (re.search(x, part, re.S) for x in (old, new))
-            about = patches[system][source]
-            if "cached" in special and re.search(special["cached"], text):
-                continue
-            sure = always_sure and special.get("port", answer["port"]) == answer["port"]
-            if "family" in special and not any(a["port"] == answer["port"] and re.search(special["family"] % SYSTEMS[system].family.encode(), t) for a, _, t in answers):
-                sure = False
-            same = [v for v in said.get("group" if sure else "weak", said["group"]) if v in {*about["versions"], *about.get("past", []), *about["fixed"].values()} and (older(v, first) if before else older(last, v))]
-            if bool(before) != bool(after) and same:
-                if not sure:
-                    said["weak"] = same
-                    continue
+            sure = is_sure(mark, system, answer, answers)
+            same = fitting(patches, system, mark, which, said.get("group" if sure else "weak", said["group"]))
+            if same and not sure:
+                said["weak"] = same
+            elif same:
+                about = patches[system][mark[1]]
                 missing = {cve: [misses(about, cve, v) for v in same] for cve in about["fixed"]}
                 said.update(how="mark", group=sorted(same), open=set(), likely={c for c, m in missing.items() if all(m)}, maybe={c for c, m in missing.items() if any(m) and not all(m)})
 
@@ -677,24 +704,29 @@ if UNKNOWN:  # a wrong name must not look like a release without this rule
     raise ValueError("src/systems: there is no rule %s" % ", ".join(sorted(UNKNOWN)))
 
 
+def library_sign(rule, answer):
+    """The same for the last answer to a question that the library answers"""
+    _, _, question, _, ready, old, new = rule
+    parts = [b""] + [base64.b64decode(a) for a in answer.get("answers") or ()]
+    if answer["question"] != question or len(parts) < 2 or not re.search(ready, parts[-2]):
+        return None
+    return "before" if re.search(old, parts[-1]) else "after" if re.search(new, parts[-1]) else None
+
+
 def libraries(patches, system, ip, answers, out):
     """The library that a service uses for TLS, at port 0. Only services that name this release, or whose exact
     package is known, count, for a container has its own library; one of the same release looks the same. A service that
     was not started again still has the old one, so the newest answer counts: this is what runs, not what is installed."""
     home, groups = SYSTEMS[system], {}
-    for border, source, question, users, ready, old, new in LIBRARIES:
+    for rule in LIBRARIES:
+        border, source, _, users, *_ = rule
         seen = set()
-        for answer in (a for a, _, _ in answers if a["question"] == question and border in home.borders):
-            parts = [b""] + [base64.b64decode(a) for a in answer["answers"]]
+        for answer in (a for a, _, _ in answers if border in home.borders and library_sign(rule, a)):
             mine = [said for (i, p, s), said in out.items() if i == ip and p == answer["port"] and re.fullmatch(users, s)]
             named = any(said["kind"] == "exact" and not said.get("shared") for said in mine) or any(a["port"] == answer["port"] and re.search(home.greeting.encode(), spoken(a)) for a, _, _ in answers) and not any(said.get("unknown") or said["source"] == "postfix" and not home.own_postfix and said.get("limits") == (None, None) for said in mine)  # older releases have the same name
             named = named and not any(a["port"] == answer["port"] and re.search(CACHE, b"\n" + spoken(a)) for a, _, _ in answers)  # the library is that of the program in front
-            if len(parts) < 2 or not re.search(ready, parts[-2]) or not mine or not named:
-                continue
-            if re.search(old, parts[-1]):
-                seen.add("before")
-            elif re.search(new, parts[-1]):
-                seen.add("after")
+            if mine and named:
+                seen.add(library_sign(rule, answer))
         said = release(patches, system, source, None, None) if seen and source in patches[system] else None
         if said:
             (last, first), known = home.borders[border], groups.get(source, said["group"])
