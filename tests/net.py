@@ -788,6 +788,32 @@ def update(new, old=None):
     )
 
 
+def try_files(*options, keep, usual=False, links=()):
+    """(number at the end, what it says, whether the file "keep" is as before) if the files of a request are the same one.
+    There are patches.gz (with "usual" also where it is if nobody names it), answers.json and list. Nobody is asked."""
+    with tempfile.TemporaryDirectory() as folder:
+        place = os.path.join(folder, "grelvox")
+        os.mkdir(place)
+        files = {"answers.json": b"[]", "list": b"192.0.2.1\n", "patches.gz": PACKED, "grelvox/patches.json.gz": PACKED}
+        for name, content in files.items():
+            if usual or not name.startswith("grelvox/"):
+                with open(os.path.join(folder, name), "wb") as file:
+                    file.write(content)
+        for name, to in links:
+            os.symlink(to, os.path.join(folder, name))
+        with open(os.path.join(folder, "new"), "wb") as file:
+            file.write(WHOLE)
+        done = subprocess.run(
+            [os.path.abspath(sys.argv[1]), "-q", *options],
+            cwd=folder,
+            env={**os.environ, "XDG_DATA_HOME": folder, "GRELVOX_DATA_URL": "file://" + os.path.join(folder, "new")},
+            capture_output=True,
+            timeout=100,
+        )
+        with open(os.path.join(folder, keep), "rb") as file:
+            return done.returncode, done.stderr.decode(), file.read() == files[keep]
+
+
 whole_data = json.load(open(sys.argv[2]))
 WHOLE, LESS = (
     json.dumps({name: one for name, one in whole_data.items() if name != left_out}).encode()
@@ -827,6 +853,30 @@ updated |= {
     "packed": update(PACKED, WHOLE),
     "nothing": update(None, WHOLE),
 }
+USUAL = "grelvox/patches.json.gz"
+NEW_DATA = ("--update", "--data")
+AGAIN = ("--recheck", "answers.json")
+same_files = {
+    "new data into the answers": try_files(*NEW_DATA, "answers.json", *AGAIN, keep="answers.json"),
+    "by another name": try_files(*NEW_DATA, "link", *AGAIN, keep="answers.json", links=[("link", "answers.json")]),
+    "the first part of it into the answers": try_files(
+        *NEW_DATA, "patches.gz", *AGAIN, keep="answers.json", links=[("patches.gz.part", "answers.json")]
+    ),
+    "new data into a list of targets": try_files(*NEW_DATA, "list", "-iL", "list", "--dry-run", keep="list"),
+    "new data into a list without targets": try_files(
+        *NEW_DATA, "list", "--excludefile", "list", "--dry-run", "192.0.2.2", keep="list"
+    ),
+    "the result into the usual data": try_files(*AGAIN, "-o", USUAL, keep=USUAL, usual=True),
+    "the result into new usual data": try_files("--update", *AGAIN, "-o", USUAL, keep=USUAL, usual=True),
+    "answers into the usual data": try_files("-p", "1", "--save", USUAL, "127.0.0.1", keep=USUAL, usual=True),
+    "the result into the named data": try_files(
+        "--data", "patches.gz", *AGAIN, "-o", "./patches.gz", keep="patches.gz"
+    ),
+    "the result into data that is not there yet": try_files(
+        *NEW_DATA, "first.gz", *AGAIN, "-o", "./first.gz", keep="answers.json"
+    ),
+}
+other_files = try_files(*NEW_DATA, "patches.gz", *AGAIN, "-o", "result.json", keep="answers.json")
 
 
 def lacks(system):
@@ -1295,6 +1345,12 @@ tests = {
     and "probably fixed, if" in fixed["text"],
     "services that could not be judged are counted": "1 service could not be judged (-v lists them)" in counted["text"],
     "the dry run with all ports": all(x in everything for x in (b"5985/tcp", b"1433/tcp", b"53/udp", b"other 65")),
+    "no file is read and written": not [
+        name
+        for name, (code, said, is_kept) in same_files.items()
+        if code != 2 or not is_kept or "different files" not in said and "is a list that was read" not in said
+    ],
+    "other files are fine": other_files[0] == 0 and other_files[2],
     "two names of one new file": one_file.returncode == 2 and b"different files" in one_file.stderr,
     "a foreign SSH at another port changes nothing": {
         f["cve"] for f in done["container"]["json"]["findings"] if f["certainty"] == "certain"

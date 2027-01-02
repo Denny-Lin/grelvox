@@ -91,28 +91,47 @@ static void warn_if_old(const struct data *data)
 }
 
 /* Gets the newest patch data. False: it did not come. */
-static bool update(struct request *r, struct pool *pool)
+static bool update(const struct request *r)
 {
-	char *path = r->data ? copy(pool, r->data, strlen(r->data)).p : usual_path(pool, true);
 	const char *url = getenv("GRELVOX_DATA_URL");
 
 	if (!r->quiet)
 		fprintf(stderr, "Getting the patch data...\n");
-	r->data = path;
-	return update_data(url && *url ? url : DATA_URL, path);
+	return update_data(url && *url ? url : DATA_URL, r->data);
+}
+
+/* A dry run needs no patch data. */
+static void choose_data(struct request *r, struct pool *pool)
+{
+	if (r->data || (r->dry && !r->update))
+		return;
+	r->data = usual_path(pool, r->update);
+	r->usual = true;
 }
 
 /* No file is written that is also read, or two times at once. */
-static void check_request(struct request *r)
+static void check_files(const struct request *r, struct pool *pool)
+{
+	/* an update writes there first */
+	const char *part = r->update ? words(pool, "%s.part", r->data) : NULL;
+	const char *files[] = { r->json, r->save, r->again, r->data, part };
+	const size_t n = sizeof(files) / sizeof(*files);
+
+	for (size_t a = 0; a < n; a++)
+		for (size_t b = 0; b < a; b++)
+			if (is_same(files[a], files[b]))
+				die("-o, --save, --recheck and --data need different files");
+	for (size_t i = 0; i < r->n_lists; i++)
+		if (is_same(r->json, r->lists[i]) || is_same(r->save, r->lists[i]) ||
+		    (r->update && is_same(r->data, r->lists[i])) || is_same(part, r->lists[i]))
+			die("%s is a list that was read, so nothing is written there", r->lists[i]);
+}
+
+static void check_request(struct request *r, struct pool *pool)
 {
 	if (r->again && r->dry)
 		die("--recheck asks nobody, so there is nothing to show with --dry-run");
-	if (is_same(r->json, r->save) || is_same(r->json, r->again) || is_same(r->save, r->again) ||
-	    is_same(r->json, r->data) || is_same(r->save, r->data))
-		die("-o, --save, --recheck and --data need different files");
-	for (size_t i = 0; i < r->n_lists; i++)
-		if (is_same(r->json, r->lists[i]) || is_same(r->save, r->lists[i]))
-			die("%s is a list that was read, so nothing is written there", r->lists[i]);
+	check_files(r, pool);
 	if ((r->save && !strcmp(r->save, "-")) || is_stdout(r->save))
 		die("--save needs a file");
 	if (is_stdout(r->json))
@@ -136,14 +155,9 @@ static void choose_ports(struct work *w, const char *ports)
 
 static void open_data(struct work *w, const struct request *r)
 {
-	const char *path = r->data;
-
-	if (!path) {
-		path = usual_path(&w->targets.pool, false);
-		if (access(path, R_OK))
-			die("there is no patch data yet. Get it with: grelvox --update");
-	}
-	load_data(&w->data, path);
+	if (r->usual && access(r->data, R_OK))
+		die("there is no patch data yet. Get it with: grelvox --update");
+	load_data(&w->data, r->data);
 	warn_if_less(&w->data);
 	if (!r->quiet)
 		warn_if_old(&w->data);
@@ -199,15 +213,18 @@ static int run(struct work *w, struct request *r)
 	struct answer *answers = NULL;
 	size_t n_answers = 0;
 
-	if (r->update && !update(r, pool))
-		return 3;
-	if (!r->targets_named && !r->again) {
-		if (r->update)
-			return 0;
+	if (!r->targets_named && !r->again && !r->update) {
 		fputs(help, stderr);
 		return 2;
 	}
-	check_request(r);
+	choose_data(r, pool);
+	check_request(r, pool);
+	if (r->update && !update(r))
+		return 3;
+	if (!r->targets_named && !r->again)
+		return 0;
+	/* a new file can have two names, and nobody sees it before it is there */
+	check_files(r, pool);
 	tidy_targets(&w->targets);
 	if (!w->targets.n && !r->again)
 		die("no target is left");

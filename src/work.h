@@ -45,6 +45,7 @@ struct request {
 	const char **lists; /* the files with targets that were read */
 	size_t n_lists;
 	bool update, dry, quiet, targets_named;
+	bool usual; /* "data" is the usual file, because none was named */
 	int found; /* what the program ends with if an update is missing, or 0 */
 };
 
