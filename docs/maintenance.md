@@ -24,15 +24,17 @@ No failure sends a mail, and a run is shown as successful even if a job in it fa
 
 If the daily check refuses a file that is right, start "Patch data" by hand with "accept". Read first what it refuses:
 the lines with `WRONG`, `gone` and `back`. Some things stop a file also with "accept": far too few repairs, a famous repair
-that is wrong, no news of a family for 30 days, a version of PostgreSQL without its line, and a main server that had more than
-two repairs and lost all of them. In the first file with a release each main server must have some, and at least half of the
+that is wrong, no news of a family for 30 days, a version of PostgreSQL without its line, and a package that had more than two
+repairs and lost all of them. A package that is gone altogether stops it only if it is one of the main servers (`SERVERS` in
+`data/check.py`). In the first file with a release each main server must have some, and at least half of the
 packages must always be there. Only a release of Ubuntu that is younger than two years may lack them. If such a file is right
 all the same, change the rule: `SERVERS` or `unrepaired()` in `data/check.py`, or `REPAIRS` and `REPAIRED` in the file of the
 release. Until then everybody keeps the last good file.
 
-Everything else is only a comparison with the file of the day before, and "accept" leaves it out, also the one that the first
-program makes. So a server may then lose one or two repairs that were all it had, and a PostgreSQL all its lines. The program
-says less about them after that, and nothing wrong.
+"accept" lets everything else through: each difference from the file of the day before, also the one that the first program
+sees, and too few words or scores for how bad the holes are. So look at each line with `ACCEPTED`. If a package is gone, a
+server lost most of its repairs, or a PostgreSQL has no lines any more, the program says less about it or nothing at all, and
+nobody learns of an update that is missing there.
 
 Never delete the release "data". When the updates of a Debian release have ended, nobody else has its part of the patch data.
 If the release is lost all the same, each computer with grelvox still has the last file that it got: make the release "data"

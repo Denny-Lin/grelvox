@@ -188,12 +188,13 @@ def size(system, now, today):
 
 
 def unrepaired(new, old, today):
-    """Main servers that lost all their repairs. One that had only one or two does not count: they can have been taken back.
-    In the first file with a release, all servers must have some, unless it is young: Ubuntu repaired some of them only a
-    year after the release."""
+    """Packages that are still there and lost all their repairs, and main servers also if they are gone. One that had only one
+    or two does not count: they can have been taken back. In the first file with a release, all main servers must have some,
+    unless it is young: Ubuntu repaired some of them only a year after the release."""
     for system in SYSTEMS:
         before, now = old.get(system), new.get(system, {})
-        wanted = [source for source in SERVERS if len((before or {}).get(source, {}).get("fixed", ())) > 2]
+        had = [source for source, about in (before or {}).items() if len(about.get("fixed", ())) > 2]
+        wanted = sorted(source for source in had if source in now or source in SERVERS)
         if not before and not is_young(system, today):
             wanted = SERVERS
         empty = [source for source in wanted if not now.get(source, {}).get("fixed")]

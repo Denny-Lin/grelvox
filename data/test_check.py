@@ -580,6 +580,9 @@ def count_wrong_accepts():
         ("a server loses its only repair", with_repairs(0), with_repairs(1), 0, 0),
         ("a server loses both repairs", with_repairs(0), with_repairs(2), 1, 0),
         ("a server loses all three", with_repairs(0), with_repairs(3), 1, 1),
+        ("another package loses all", lambda data: data["jammy"]["curl"].update(fixed={}), None, 1, 1),
+        ("another package is gone", lambda data: data["jammy"].pop("curl"), None, 1, 0),
+        ("a server is gone", lambda data: data["jammy"].pop("samba"), None, 1, 1),
         ("a PostgreSQL loses all its lines", no_lines, None, 1, 0),
         ("a new PostgreSQL has no line", new_postgres, None, 1, 1),
     ):
