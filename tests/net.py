@@ -472,7 +472,7 @@ with open(os.path.join(FOLDER, "small.json"), "w") as file:
 with open(os.path.join(FOLDER, "fixed.json"), "w") as file:
     json.dump([kept(22, ssh.split(b"Ubuntu")[0] + b"Ubuntu-3ubuntu0.13\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nServer: lighttpd/1.4.63\r\n\r\n", "http /")], file)
 fixed = run("--data", os.path.join(FOLDER, "small.json"), "--recheck", os.path.join(FOLDER, "fixed.json"))
-SHOWN = {"jammy": b"8.9p1 Ubuntu-3ubuntu0.10", "noble": b"9.6p1 Ubuntu-3ubuntu13.3", "bookworm": b"9.2p1 Debian-2+deb12u3", "trixie": b"10.0p2 Debian-7"}
+SHOWN = {"jammy": b"8.9p1 Ubuntu-3ubuntu0.10", "noble": b"9.6p1 Ubuntu-3ubuntu13.3", "bookworm": b"9.2p1 Debian-2+deb12u3", "trixie": b"10.0p2 Debian-7", "resolute": b"10.2p1 Ubuntu-2ubuntu3.2"}
 with open(os.path.join(FOLDER, "each.json"), "w") as file:  # a computer of each release
     json.dump([dict(kept(22, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), ip="192.0.2.%d" % i) for i, x in enumerate(SHOWN.values(), 1)], file)
 lacking = {}
