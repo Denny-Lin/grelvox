@@ -92,7 +92,6 @@ NAMES = ((rb"Ubuntu", "ubuntu"), (rb"Debian", "debian"))
 NAMED = rb"(?:\n(?i:Server):[^\r\n]*|Dovecot |Postfix )\(%b(?:/GNU)?\)|Exim [\d.]+ %b|\nServer: %b DLNADOC"
 TOMCAT = rb"<h3>Apache Tomcat/[\d.]+ \(%b\)</h3></body>"
 SAMBA = rb"S\0a\0m\0b\0a\0(?: \0(?:[\d.]\0){1,20}-|,\0 )%b\0"
-REPAIRS = {"jammy": ".22.04", "noble": ".24.04", "bookworm": "deb12u", "trixie": "deb13u"}  # in the versions of repairs
 BACKPORTS = {"jammy": "~bpo22.04", "noble": "~bpo24.04", "bookworm": "~bpo12+", "trixie": "~bpo13+"}  # newer ones, made for this release
 
 
@@ -340,7 +339,7 @@ def read(raw, patches):
                     homes = {s for s, about in have.items() if plain(version) in {plain(v) for v in [*about.get("versions", []), *about.get("past", [])]}}
                     if source == "openssh" and is_own_ssh(patches, system, version):
                         homes.add(system)
-                    repair = REPAIRS[system] not in version and re.search(r"[+~]deb\d+u\d|ubuntu\d+\.\d\d\.\d\d(?!\d)", version)
+                    repair = source != "openssh" and is_foreign(patches, system, source, version)
                     apart = apart or bool(re.search(r"~bpo\d", version)) or system not in homes and bool(homes or repair or source == "openssh" and not re.search(OTHERS, text))
         for answer, _, text in answers:  # only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)"
             for word, kin in NAMES:
@@ -680,8 +679,8 @@ def stem(version):
 
 # How the packages of a release end, after the part that all of them have, and how newer ones for the same release look.
 # Everything else counts as made for another release: there is no end of ways to write that down.
-CHANGED = r"(?:\+b\d+)?(?:[.+~](?i:fips|esm|local|ppa)\d*(?:\.\d+)*)*\Z"
-OWN_SSH = {s: (r"\A(?!\.(?:1[4-9]|2\d)\.(?:04|10))(?:\.\d+)*" + CHANGED, r"\A[^-]+-\d+(?:ubuntu\d+(?:\.\d+)?\.%s|(?:ubuntu[\d.]+)?~bpo%s)(?:\.\d+)*" % (n, n) + CHANGED) for s, n in (("jammy", r"22\.04"), ("noble", r"24\.04"))}
+CHANGED = r"(?:\+b\d+)?(?:[.+~](?i:fips|esm|local|ppa)\d?(?:\.\d+)*)*\Z"
+OWN_SSH = {s: (r"\A(?!.*(?:1[4-9]|2\d)\.(?:04|10)(?!\d))(?:\.\d+)*" + CHANGED, r"\A[^-]+-\d+(?:ubuntu\d+(?:\.\d+)?\.%s|(?:ubuntu[\d.]+)?~bpo%s)(?:\.\d+)*" % (n, n) + CHANGED) for s, n in (("jammy", r"22\.04"), ("noble", r"24\.04"))}
 OWN_SSH.update({s: (r"\A(?:\.\d+)?(?:\+deb%su\d+)?" % n + CHANGED, r"\A[^-]+-\d+(?:\.\d+)*(?:[+~]deb%su\d+|(?:\+deb\d+u\d+)?~bpo%s\+\d+)" % (n, n) + CHANGED) for s, n in (("bookworm", "12"), ("trixie", "13"))})
 
 
@@ -689,6 +688,21 @@ def is_own_ssh(patches, system, version):
     """Whether an SSH package belongs to this release, also when somebody changed it: 3ubuntu0.10+Fips1"""
     begins = {stem(v) for v in patches.get(system, {}).get("openssh", {}).get("versions", [])}
     return bool(re.search(OWN_SSH[system][1], version)) or any(version.startswith(b) and re.search(OWN_SSH[system][0], version[len(b):]) for b in begins)
+
+
+# What in a version names a release. Who builds a package again for another release adds its name at the end, so the last one counts.
+MARK = r"(?i:(?:deb(?:ian)?|bpo)\d+|(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\d)\.?(?:04|10)(?!\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~]?(?:el|fc)\d+(?![a-z]))"
+OWN_MARKS = {"jammy": r"(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)22\.?04(?!\d)|(?<![a-z])jammy", "noble": r"(?:[.~+_]|[~+](?:ubuntu|ubu|u)|bpo|ppa|local)24\.?04(?!\d)|(?<![a-z])noble", "bookworm": r"(?:deb(?:ian)?|bpo)12(?!\d)|(?<![a-z])bookworm", "trixie": r"(?:deb(?:ian)?|bpo)13(?!\d)|(?<![a-z])trixie"}
+
+
+def is_foreign(patches, system, source, version):
+    """Whether a package other than OpenSSH was made for another release. One that is not known can also come from the
+    project itself: only a name tells, or "ubuntu" in a version that this release never had."""
+    end = version[version.index("-"):]
+    if re.search(MARK, end):
+        return not re.search("(?i:" + OWN_MARKS[system] + ")(?!.*" + MARK + ")", end)
+    about = patches.get(system, {}).get(source, {})  # a package that never had a repair is not in the data
+    return bool(re.search(r"ubuntu\d", end)) and stem(version) not in {stem(v) for v in about.get("versions", [])} and bool(about or source.startswith("php"))
 
 
 def dated(patches, text):

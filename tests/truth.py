@@ -64,6 +64,10 @@ for work in sys.argv[3:]:
         if open(code).read().split() != ["0" if all(h["finished"] for h in result["hosts"]) else "3"]:
             print("WRONG", label, "ends with", open(code).read())
             total["wrong end"] += 1
+        mixed = [names[h["host"]] for h in result["hosts"] if h["mixed"]]  # each of them has one release only
+        if mixed:
+            print("WRONG", label, "called mixed:", mixed)
+            total["called mixed"] += len(mixed)
         silent = [names[h["host"]] for h in result["hosts"] if not h["answered"]] + sorted(set(names) - {h["host"] for h in result["hosts"]})
         total["silent or not finished"] += not result["complete"]
         total["silent or not finished"] += len(unfinished) + len(silent)
@@ -74,7 +78,7 @@ if total["missing"]:
     print("%s: sure %.1f %%, with inferred %.1f %%" % (sys.argv[2], 100 * sure / total["missing"], 100 * (sure + total["inferred"]) / total["missing"]))
 found = total["certain"] + total["likely"] + total["inferred"]
 faults = {"a wrong certain or likely one": total["wrong certain"] + total["wrong likely"], "too many wrong inferred ones": total["wrong inferred"] * 100 > found, "no result": total["no file"], "nothing to compare": not total["missing"],
-          "finds too little": found * 2 < total["missing"], "silent or not finished": total["silent or not finished"], "the number at the end does not fit": total["wrong end"]}
+          "finds too little": found * 2 < total["missing"], "silent or not finished": total["silent or not finished"], "the number at the end does not fit": total["wrong end"], "called mixed": total["called mixed"]}
 for name, there in faults.items():
     if there:
         print("WRONG:", name)

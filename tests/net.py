@@ -430,6 +430,12 @@ NAMES = [(8081, b"HTTP/1.1 200 OK\r\nServer: Apache/2.4.57 (Debian)\r\n\r\n", "h
          (445, b"\0" + "vm-Debian".encode("utf-16-le") + b"\0\0", "smb"),
          (8081, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/8.2.7-1+deb12u1~bpo22.04.1\r\n\r\n", "http /")]
 FOREIGN = len(NAMES) - 4
+# Ubuntu 22.04 with PHP of somebody: first made for another release, then for this one or nobody knows
+PHP = [b"7.4.3-4ubuntu2.18", b"8.1.2-1ubuntu2.14~focal1", b"8.2.7-1+0~20230710.52+debian11~1.gbp", b"8.1.2-1ubuntu2.14~24.04.1", b"8.2.7-1~deb12", b"8.2.7-1~Bullseye",
+       b"8.1.2-1ubuntu2.99", b"8.2.10-2+ubuntu22.04.1+deb.sury.org+1", b"8.1.2-1ubuntu2.14~jammy1", b"8.2.7-1", b"8.2.7-1+local1", b"8.2.7-1~ubu2204"]
+with open(os.path.join(FOLDER, "php.json"), "w") as file:
+    json.dump([dict(a, ip="192.0.2.%d" % i) for i, x in enumerate(PHP, 1) for a in (kept(22, ssh + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0 (Ubuntu)\r\nX-Powered-By: PHP/" + x + b"\r\n\r\n", "http /"))], file)
+made_for = run("--recheck", os.path.join(FOLDER, "php.json"))
 with open(os.path.join(FOLDER, "names.json"), "w") as file:  # Ubuntu 22.04 with a program of somebody else
     json.dump([dict(a, ip="192.0.2.%d" % (i + 1)) for i, x in enumerate(NAMES) for a in (kept(22, ssh + b"\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /"), kept(x[0], x[1], x[2]))], file)
 with open(os.path.join(FOLDER, "older.json"), "w") as file:
@@ -469,8 +475,8 @@ OTHER = [b"10.0p2 Debian-7~bpo12+1", b"9.2p1 Debian-2~bpo11+1", b"9.6p1 Ubuntu-3
 beside = [b"8.4.16-1~deb13u1", b"8.2.7-1~deb12u1", b"8.3.6-0ubuntu0.24.04.1"]
 with open(os.path.join(FOLDER, "strange.json"), "w") as file:
     json.dump([dict(a, ip="192.0.2.%d" % i) for i, (x, y) in enumerate(zip(OTHER, beside), 1) for a in (kept(2222, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), kept(8080, b"HTTP/1.1 200 OK\r\nX-Powered-By: PHP/" + y + b"\r\n\r\n", "http /"))], file)
-AGAIN = [(x, x + y) for x, more in ((b"9.6p1 Ubuntu-3ubuntu13.5", b"~jammy1 +22.04.1 0~22.04.1ubuntu1 ~ubuntu22.04.1 focal1 ~Focal1 _20.04 ~el8 ~u20.04.1 ~deb11 ~debian11 ~hirsute1 +debian11~1"),
-                                    (b"10.0p2 Debian-7+deb13u1", b"~deb12u1 ~bpo12+1 ~bookworm1"), (b"9.2p1 Debian-2+deb12u3", b"~deb11u1 ~debian11 kali1 ubuntu1")) for y in more.split()] \
+AGAIN = [(x, x + y) for x, more in ((b"9.6p1 Ubuntu-3ubuntu13.5", b"~jammy1 +22.04.1 0~22.04.1ubuntu1 ~ubuntu22.04.1 focal1 ~Focal1 _20.04 ~el8 ~u20.04.1 ~deb11 ~debian11 ~hirsute1 +debian11~1 .22.04.1 ~ppa22.04.1 ~local22.04"),
+                                    (b"10.0p2 Debian-7+deb13u1", b"~deb12u1 ~bpo12+1 ~bookworm1 ~ppa12"), (b"9.2p1 Debian-2+deb12u3", b"~deb11u1 ~debian11 kali1 ubuntu1 ~local11")) for y in more.split()] \
     + [(b"9.6p1 Ubuntu-3ubuntu13.5", b"9.9p1 Ubuntu-1ubuntu0.24.04.1~22.04.1"), (b"9.6p1 Ubuntu-3ubuntu13.5", b"9.6p1 Ubuntu-3ubuntu135"), (b"8.9p1 Ubuntu-3ubuntu0.10", b"8.9p1 Ubuntu-3ubuntu0.20.04.1"), (b"9.2p1 Debian-2+deb12u3", b"9.2p1 Debian-2kali1")]  # a package built again for another release
 with open(os.path.join(FOLDER, "again.json"), "w") as file:
     json.dump([dict(a, ip="192.0.2.%d" % i) for i, (x, y) in enumerate(AGAIN, 1) for a in (kept(22, b"SSH-2.0-OpenSSH_" + x + b"\r\n"), kept(2222, b"SSH-2.0-OpenSSH_" + y + b"\r\n"), kept(3128, b"HTTP/1.1 400 Bad Request\r\nServer: squid/5.7\r\n\r\n", "http /"))], file)
@@ -569,6 +575,7 @@ tests = {
     "an SSH server made for another release": [h["mixed"] for h in strange["json"]["hosts"]] == [True] * 3,
     "an SSH server built again for another release": all(h["system"] and h["mixed"] for h in rebuilt["json"]["hosts"]) and len(rebuilt["json"]["hosts"]) == len(AGAIN)
                                                     and not any(f["certainty"] in ("likely", "inferred") and f["source_package"] == "squid" for f in rebuilt["json"]["findings"]),
+    "a program made for another release": [h["mixed"] for h in sorted(made_for["json"]["hosts"], key=lambda h: int(h["host"].split(".")[3]))] == [True] * 6 + [False] * 6,
     "how many open ports are not known": "7019 and more" not in listed[20] and "7019\n" in listed[20] and "7019 and more (-v)\n" in listed[21] and "7020" not in listed[21],
     "a computer where all is probably fixed": fixed["json"]["findings"] and all(f["probably_fixed"] for f in fixed["json"]["findings"]) and "No missing update found" in fixed["text"] and "probably fixed, if" in fixed["text"],
     "services that could not be judged are counted": "1 service could not be judged (-v lists them)" in counted["text"],
