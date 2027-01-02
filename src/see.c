@@ -65,7 +65,7 @@ static bool in_list(const struct list *list, const char *word)
 	return false;
 }
 
-static void add(struct pool *pool, struct list *list, const char *word)
+static void add_word(struct pool *pool, struct list *list, const char *word)
 {
 	if (in_list(list, word))
 		return;
@@ -83,7 +83,7 @@ static bool on_port(const int *ports, size_t n, int port)
 }
 
 /* tomcat9 -> tomcat */
-static const char *family(struct pool *pool, const char *source)
+static const char *family_of(struct pool *pool, const char *source)
 {
 	size_t n = strlen(source);
 
@@ -100,7 +100,7 @@ static bool is_start(const char *version, const char *start)
 	return !strncmp(version, start, n) && !isdigit((unsigned char)version[n]);
 }
 
-static const char *replace(struct pool *pool, const char *pattern, const char *from, const char *with)
+static const char *replace_all(struct pool *pool, const char *pattern, const char *from, const char *with)
 {
 	struct bytes in = bytes(from);
 	struct match match;
@@ -121,18 +121,18 @@ static const char *replace(struct pool *pool, const char *pattern, const char *f
 }
 
 /* Turns the shown text into the way packages are named: "8.9p1 Ubuntu-3ubuntu0.1" -> 8.9p1-3ubuntu0.1 */
-static const char *package(struct pool *pool, const char *version)
+static const char *package_name(struct pool *pool, const char *version)
 {
-	version = replace(pool, "(-[^-]+)\\+b\\d+$", version, ""); /* built again from the same source */
-	version = replace(pool, " (?:Ubuntu|Debian)-|-MariaDB-", version, "-");
-	version = replace(pool, "-(?:Ubuntu|Debian)$", version, "");
-	return replace(pool, "^10\\.0p2(?=-|$)", version, "10.0p1"); /* Debian names the package of OpenSSH 10.0p2 10.0p1 */
+	version = replace_all(pool, "(-[^-]+)\\+b\\d+$", version, ""); /* built again from the same source */
+	version = replace_all(pool, " (?:Ubuntu|Debian)-|-MariaDB-", version, "-");
+	version = replace_all(pool, "-(?:Ubuntu|Debian)$", version, "");
+	return replace_all(pool, "^10\\.0p2(?=-|$)", version, "10.0p1"); /* Debian names the package of OpenSSH 10.0p2 10.0p1 */
 }
 
 /* The package without the number of its update: 9.2p1-2+deb12u3 -> 9.2p1-2, 8.9p1-3ubuntu0.6 -> 8.9p1-3ubuntu0 */
-static const char *stem(struct pool *pool, const char *version)
+static const char *without_update(struct pool *pool, const char *version)
 {
-	return replace(pool, "\\+deb\\d+u\\d+$|(?<=ubuntu\\d)\\.\\d+$|(?<=ubuntu\\d\\d)\\.\\d+$", plain(pool, version), "");
+	return replace_all(pool, "\\+deb\\d+u\\d+$|(?<=ubuntu\\d)\\.\\d+$|(?<=ubuntu\\d\\d)\\.\\d+$", plain(pool, version), "");
 }
 
 static const int64_t *day_of(const struct day *days, size_t n, const char *version)
@@ -166,7 +166,7 @@ static bool is_known(const struct source *about, const char *version)
 /* ---- one answer ---- */
 
 /* What the server itself says: of a web page only the head, for a page can be about anything. */
-static struct bytes spoken(struct pool *pool, const struct answer *answer, const struct bytes *parts, size_t n)
+static struct bytes spoken_text(struct pool *pool, const struct answer *answer, const struct bytes *parts, size_t n)
 {
 	bool web = starts_with(answer->question, "http"), page = false, xml = false;
 	struct text out = {.pool = pool};
@@ -194,7 +194,7 @@ static struct bytes spoken(struct pool *pool, const struct answer *answer, const
 }
 
 /* The answer without what no rule reads. A server can send anything, and a long answer costs time. */
-static void shorter(struct pool *pool, struct seen *seen)
+static void shorten(struct pool *pool, struct seen *seen)
 {
 	const struct answer *answer = seen->answer;
 	size_t limit = answer->n ? 65536 / answer->n : 0;
@@ -232,7 +232,7 @@ static void shorter(struct pool *pool, struct seen *seen)
 	}
 }
 
-static void show(struct pool *pool, struct seen *seen, const char *source, const char *version)
+static void add_shown(struct pool *pool, struct seen *seen, const char *source, const char *version)
 {
 	for (size_t i = 0; i < seen->n_shown; i++)
 		if (same_words(seen->shown[i].source, source))
@@ -242,7 +242,7 @@ static void show(struct pool *pool, struct seen *seen, const char *source, const
 }
 
 /* Puts the numbers of the version into the name: mysql-{0}.{1} */
-static const char *named(struct pool *pool, const char *source, const char *version)
+static const char *fill_in_numbers(struct pool *pool, const char *source, const char *version)
 {
 	struct text out = {.pool = pool};
 	char number[2][24] = {"", ""};
@@ -288,7 +288,7 @@ static void read_shown(struct pool *pool, struct seen *seen)
 		if (find(rule->pattern, in, 0, &match) && match.to[1] - match.from[1] < 200) { /* no real version is longer */
 			const char *version = group(pool, in, &match, 1);
 
-			show(pool, seen, named(pool, rule->source, version), version);
+			add_shown(pool, seen, fill_in_numbers(pool, rule->source, version), version);
 		}
 	}
 	if (answer->port == 64738 && find(MUMBLE, seen->text, 0, &match)) {
@@ -300,7 +300,7 @@ static void read_shown(struct pool *pool, struct seen *seen)
 			if (c != 255)
 				put_words(&out, words(pool, i > 1 ? ".%d" : "%d", c));
 		}
-		show(pool, seen, "mumble", done(&out).p);
+		add_shown(pool, seen, "mumble", done(&out).p);
 	}
 	if (answer->port == 445 && find("S\\0a\\0m\\0b\\0a\\0 \\0((?:[\\w.+~:-]\\0)+)", seen->text, 0, &match)) {
 		struct text out = {.pool = pool};
@@ -308,7 +308,7 @@ static void read_shown(struct pool *pool, struct seen *seen)
 		for (size_t i = match.from[1]; i < match.to[1]; i += 2)
 			put(&out, seen->text.p + i, 1);
 		/* "4.22.8-Debian-4.22.8+dfsg-0+deb13u1": Debian 13 puts its package behind the version */
-		show(pool, seen, "samba", replace(pool, "^[\\d.]+-(?:Debian|Ubuntu)-(?=\\d)|-(?:Debian|Ubuntu)$", done(&out).p, ""));
+		add_shown(pool, seen, "samba", replace_all(pool, "^[\\d.]+-(?:Debian|Ubuntu)-(?=\\d)|-(?:Debian|Ubuntu)$", done(&out).p, ""));
 	}
 	for (size_t i = 0; i < seen->n_shown; i++)
 		if (same_words(seen->shown[i].source, "mariadb")) {
@@ -347,7 +347,7 @@ static struct seen *read_answers(struct pool *pool, struct answer *answers, size
 		if (answers[i].error)
 			continue;
 		*seen = (struct seen){.answer = &answers[i]};
-		shorter(pool, seen);
+		shorten(pool, seen);
 		for (size_t k = 0; k < seen->n_parts; k++) {
 			any = any || seen->parts[k].n;
 			put(&text, "\n", 1);
@@ -358,7 +358,7 @@ static struct seen *read_answers(struct pool *pool, struct answer *answers, size
 		if (!seen->n_parts)
 			put(&text, "\n", 1);
 		seen->text = without_marks(pool, done(&text));
-		seen->spoken = spoken(pool, &answers[i], seen->parts, seen->n_parts);
+		seen->spoken = spoken_text(pool, &answers[i], seen->parts, seen->n_parts);
 		put(&head, "\n", 1);
 		put(&head, seen->spoken.p, seen->spoken.n);
 		seen->head = done(&head);
@@ -371,24 +371,24 @@ static struct seen *read_answers(struct pool *pool, struct answer *answers, size
 /* ---- what one version misses ---- */
 
 /* Ubuntu Pro has some fixes earlier, in packages with ~esm in their version. */
-static bool misses(const struct fix *fix, const char *version)
+static bool is_missing(const struct fix *fix, const char *version)
 {
 	return older(version, fix->version) && !(strstr(version, "~esm") && fix->pro && !older(version, fix->pro));
 }
 
 /* Each fix that all of these packages miss gets "all", each that some of them miss gets MAYBE. */
-static void weigh(struct said *said, const struct list *same, int all)
+static void weigh_fixes(struct said *said, const struct list *same, int all)
 {
 	for (size_t i = 0; i < said->about->n_fixes; i++) {
 		size_t missing = 0;
 
 		for (size_t k = 0; k < same->n; k++)
-			missing += misses(&said->about->fixes[i], same->in[k]);
+			missing += is_missing(&said->about->fixes[i], same->in[k]);
 		said->level[i] = (unsigned char)(same->n && missing == same->n ? all : missing ? MAYBE : 0);
 	}
 }
 
-static void lower(struct said *said, int from, int to)
+static void lower_certainty(struct said *said, int from, int to)
 {
 	for (size_t i = 0; said->about && i < said->about->n_fixes; i++)
 		if (said->level[i] >= from)
@@ -396,9 +396,9 @@ static void lower(struct said *said, int from, int to)
 }
 
 /* The program may come from elsewhere (a container, another repository), also where it names the system. */
-static void cautious(struct said *said)
+static void never_certain(struct said *said)
 {
-	lower(said, CERTAIN, LIKELY);
+	lower_certainty(said, CERTAIN, LIKELY);
 }
 
 static void set_about(struct pool *pool, struct said *said, struct source *about)
@@ -409,7 +409,7 @@ static void set_about(struct pool *pool, struct said *said, struct source *about
 }
 
 /* "others": more versions of the project that are possible */
-static struct said judge(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others)
+static struct said judge_version(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others)
 {
 	struct said out = {.source = source, .version = version, .system = system, .kind = UPSTREAM};
 	struct source *about = source_of(data, system, source);
@@ -430,11 +430,11 @@ static struct said judge(struct pool *pool, const struct data *data, int system,
 	set_about(pool, &out, about);
 	for (size_t i = 0; i < about->n_versions; i++)
 		if (same_words(about->versions[i].plain, mine))
-			add(pool, &same, about->versions[i].name);
+			add_word(pool, &same, about->versions[i].name);
 	if (!same.n)
 		for (size_t i = 0; i < about->n_past; i++)
 			if (same_words(about->past[i].plain, mine))
-				add(pool, &same, about->past[i].name);
+				add_word(pool, &same, about->past[i].name);
 	if (same.n) {
 		out.kind = EXACT;
 	} else if (is_package) {
@@ -449,7 +449,7 @@ static struct said judge(struct pool *pool, const struct data *data, int system,
 				for (size_t k = 0; k < n_others; k++)
 					fits = fits || same_words(from[i].upstream, others[k]);
 				if (fits)
-					add(pool, &same, from[i].name);
+					add_word(pool, &same, from[i].name);
 			}
 		}
 	}
@@ -458,42 +458,42 @@ static struct said judge(struct pool *pool, const struct data *data, int system,
 		return out;
 	}
 	out.has_group = true;
-	add(pool, &out.group, version);
+	add_word(pool, &out.group, version);
 	for (size_t i = 0; i < n_others; i++)
-		add(pool, &out.group, others[i]);
+		add_word(pool, &out.group, others[i]);
 	for (size_t i = 0; i < same.n; i++)
-		add(pool, &out.group, same.in[i]);
-	weigh(&out, &same, CERTAIN);
+		add_word(pool, &out.group, same.in[i]);
+	weigh_fixes(&out, &same, CERTAIN);
 	return out;
 }
 
 /* The known packages of the release within the limits are possible. Lists of security updates do not name all others. */
-static bool release(struct pool *pool, struct source *about, const char *least, const char *below, struct said *out)
+static bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below, struct said *out)
 {
 	struct list all = {0}, same = {0};
 
 	for (size_t i = 0; i < about->n_versions; i++)
-		add(pool, &all, about->versions[i].name);
+		add_word(pool, &all, about->versions[i].name);
 	for (size_t i = 0; i < about->n_past; i++)
-		add(pool, &all, about->past[i].name);
+		add_word(pool, &all, about->past[i].name);
 	/* Ordinary updates are not in the lists of security updates, so each version that brings a fix counts too, unless it is older than the release. */
 	for (size_t i = 0; i < about->n_fixes; i++)
 		for (size_t k = 0; k < about->n_versions; k++)
 			if (older(about->versions[k].name, about->fixes[i].version)) {
-				add(pool, &all, about->fixes[i].version);
+				add_word(pool, &all, about->fixes[i].version);
 				break;
 			}
 	for (size_t i = 0; i < all.n; i++) {
 		const char *short_form = upstream(pool, all.in[i]);
 
 		if ((!least || !older(short_form, least)) && (!below || older(short_form, below)))
-			add(pool, &same, all.in[i]);
+			add_word(pool, &same, all.in[i]);
 	}
 	if (!same.n)
 		return false;
 	*out = (struct said){.source = about->name, .version = "", .system = about->system, .kind = RELEASE, .group = same, .has_group = true, .least = least, .below = below, .has_limits = true};
 	set_about(pool, out, about);
-	weigh(out, &same, LIKELY);
+	weigh_fixes(out, &same, LIKELY);
 	return true;
 }
 
@@ -537,7 +537,7 @@ static int by_time(const void *a, const void *b)
 }
 
 /* The dates of files (Last-Modified) that are the date of a package, newest last */
-static struct dated *dated(const struct state *s, const struct seen *seen, size_t *n)
+static struct dated *dated_packages(const struct state *s, const struct seen *seen, size_t *n)
 {
 	struct bytes text = seen->spoken;
 	struct match match;
@@ -551,7 +551,7 @@ static struct dated *dated(const struct state *s, const struct seen *seen, size_
 	if (has(CACHE, text))
 		return NULL; /* the file may come from another computer */
 	for (size_t at = 0; dates.n < 10 && find("Last-Modified: ([^\\r\\n]{1,99})", text, at, &match); at = match.to[0])
-		add(s->pool, &dates, group(s->pool, text, &match, 1));
+		add_word(s->pool, &dates, group(s->pool, text, &match, 1));
 	if (!dates.n || dates.n >= 10)
 		return NULL;
 	for (size_t i = 0; i < dates.n; i++) {
@@ -586,7 +586,7 @@ static struct dated *dated(const struct state *s, const struct seen *seen, size_
 }
 
 /* The package of Redis or Valkey that was built with the number in the answer, or NULL */
-static const char *built(struct pool *pool, const struct source *about, const struct seen *seen)
+static const char *built_package(struct pool *pool, const struct source *about, const struct seen *seen)
 {
 	struct match match;
 
@@ -609,11 +609,11 @@ static bool is_shown(const struct seen *seen, const char *source, const char *ve
 }
 
 /* Whether the answer shows that it can be passed on from another computer */
-static bool through(struct pool *pool, const struct seen *seen, const char *source)
+static bool is_passed_on(struct pool *pool, const struct seen *seen, const char *source)
 {
 	if (starts_with(seen->head.p, "\nSIP/"))
 		return false; /* an answer about telephony repeats the "Via" of the question */
-	return has(CACHE, seen->head) || (same_words(family(pool, source), "php") && has("(?i)\\nServer: (?!Apache)", seen->head));
+	return has(CACHE, seen->head) || (same_words(family_of(pool, source), "php") && has("(?i)\\nServer: (?!Apache)", seen->head));
 }
 
 /* ---- the whole computer ---- */
@@ -627,7 +627,7 @@ static struct said *said_of(struct state *s, int port, const char *source)
 }
 
 /* Takes the place of what was said before about the same program at the same port */
-static void say(struct state *s, int port, bool udp, const char *source, struct said said)
+static void set_said(struct state *s, int port, bool udp, const char *source, struct said said)
 {
 	struct said *old = said_of(s, port, source);
 
@@ -649,22 +649,14 @@ static void say(struct state *s, int port, bool udp, const char *source, struct 
 static bool has_family(struct state *s, int port, const char *name)
 {
 	for (size_t i = 0; i < s->v.n; i++)
-		if (s->v.said[i].port == port && same_words(family(s->pool, s->v.said[i].source), name))
-			return true;
-	return false;
-}
-
-static bool in_ports(const int *ports, size_t n, int port)
-{
-	for (size_t i = 0; i < n; i++)
-		if (ports[i] == port)
+		if (s->v.said[i].port == port && same_words(family_of(s->pool, s->v.said[i].source), name))
 			return true;
 	return false;
 }
 
 /* The ports where Tomcat itself answers. It takes the oldest form of a question, without a version, and most servers
  * that could stand before it do not. An nginx that was told to hide its name does, and nothing shows that. */
-static int *direct(struct state *s, size_t *n)
+static int *direct_ports(struct state *s, size_t *n)
 {
 	int *out = take(s->pool, (s->n_seen + 1) * sizeof(*out));
 	size_t kept = 0;
@@ -673,7 +665,7 @@ static int *direct(struct state *s, size_t *n)
 	for (size_t i = 0; i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
 
-		if (same_words(seen->answer->question, "short") && seen->n_parts && has("\\A(?i)<!doctype html.*?HTTP Status 4", seen->parts[0]) && !in_ports(out, *n, seen->answer->port))
+		if (same_words(seen->answer->question, "short") && seen->n_parts && has("\\A(?i)<!doctype html.*?HTTP Status 4", seen->parts[0]) && !on_port(out, *n, seen->answer->port))
 			out[(*n)++] = seen->answer->port;
 	}
 	for (size_t i = 0; i < *n; i++) {
@@ -729,7 +721,7 @@ static bool is_behind(struct state *s, int port)
 }
 
 /* A program that shows only what it is */
-static void hinted(struct state *s, const struct seen *seen, const int *own, size_t n_own)
+static void judge_hints(struct state *s, const struct seen *seen, const int *own, size_t n_own)
 {
 	const struct answer *answer = seen->answer;
 	struct list found = {0};
@@ -750,23 +742,23 @@ static void hinted(struct state *s, const struct seen *seen, const int *own, siz
 		}
 		if (!has(hint->pattern, in))
 			continue;
-		add(s->pool, &found, hint->source);
+		add_word(s->pool, &found, hint->source);
 		for (size_t k = 0; k < s->data->n_sources[system]; k++) {
 			struct source *about = &s->data->sources[system][k];
 			struct said said;
 
-			if (!same_words(about->name, hint->source) && !(same_words(hint->source, "postgresql") && same_words(family(s->pool, about->name), "postgresql")))
+			if (!same_words(about->name, hint->source) && !(same_words(hint->source, "postgresql") && same_words(family_of(s->pool, about->name), "postgresql")))
 				continue;
-			if (starts_with(about->name, "tomcat") && !in_ports(own, n_own, answer->port))
+			if (starts_with(about->name, "tomcat") && !on_port(own, n_own, answer->port))
 				continue;
-			if (!has_family(s, answer->port, family(s->pool, about->name)) && release(s->pool, about, hint->least, hint->below, &said))
-				say(s, answer->port, answer->udp, about->name, said);
+			if (!has_family(s, answer->port, family_of(s->pool, about->name)) && judge_release(s->pool, about, hint->least, hint->below, &said))
+				set_said(s, answer->port, answer->udp, about->name, said);
 		}
 	}
 }
 
 /* Whether the list for the key exchange is whole: the one of the host keys follows it. */
-static bool offered(struct bytes text)
+static bool offers_whole_list(struct bytes text)
 {
 	struct match match;
 
@@ -774,7 +766,7 @@ static bool offered(struct bytes text)
 }
 
 /* A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages of one version of OpenSSH. */
-static void terrapin(struct state *s)
+static void apply_terrapin(struct state *s)
 {
 	struct source *about = source_of(s->data, s->v.system, "openssh");
 	const char *fix = NULL;
@@ -788,20 +780,20 @@ static void terrapin(struct state *s)
 		struct list same = {0}, group = {0};
 		bool strict;
 
-		if (!said || said->kind != UPSTREAM || !said->has_group || !same_words(seen->answer->question, "key exchange") || !offered(seen->text))
+		if (!said || said->kind != UPSTREAM || !said->has_group || !same_words(seen->answer->question, "key exchange") || !offers_whole_list(seen->text))
 			continue;
 		strict = has("kex-strict-s", seen->text);
 		for (size_t k = 0; k < said->group.n; k++)
 			if (is_known(about, said->group.in[k]) && older(said->group.in[k], fix) != strict)
-				add(s->pool, &same, said->group.in[k]);
+				add_word(s->pool, &same, said->group.in[k]);
 		if (!same.n)
 			continue;
-		add(s->pool, &group, said->version);
+		add_word(s->pool, &group, said->version);
 		for (size_t k = 0; k < same.n; k++)
-			add(s->pool, &group, same.in[k]);
+			add_word(s->pool, &group, same.in[k]);
 		said->how = "key exchange";
 		said->group = group;
-		weigh(said, &same, LIKELY);
+		weigh_fixes(said, &same, LIKELY);
 	}
 }
 
@@ -870,7 +862,7 @@ static struct list on_one_side(struct state *s, const struct source *about, cons
 		if (!is_package(about, version))
 			continue;
 		if (before ? older(version, border->first) : older(border->last, version))
-			add(s->pool, &same, version);
+			add_word(s->pool, &same, version);
 	}
 	return same;
 }
@@ -909,11 +901,11 @@ static void apply_mark(struct state *s, const struct mark *mark, const struct se
 	}
 	said->how = "mark";
 	said->group = same;
-	weigh(said, &same, LIKELY);
+	weigh_fixes(said, &same, LIKELY);
 }
 
 /* Takes away the packages that answer in another way than this server did. */
-static void marked(struct state *s)
+static void apply_marks(struct state *s)
 {
 	for (size_t i = 0; i < n_marks; i++) {
 		if (!systems[s->v.system].borders[marks[i].border].last)
@@ -933,7 +925,7 @@ static void find_libraries(struct state *s)
 	struct source *about = source_of(s->data, s->v.system, "openssl");
 	int system = s->v.system;
 
-	if (!about || !release(s->pool, about, NULL, NULL, &whole))
+	if (!about || !judge_release(s->pool, about, NULL, NULL, &whole))
 		return;
 	for (size_t l = 0; l < n_libraries; l++) {
 		const struct library *library = &libraries[l];
@@ -974,24 +966,24 @@ static void find_libraries(struct state *s)
 			continue;
 		for (size_t k = 0; k < known->n; k++)
 			if (new ? older(border->last, known->in[k]) : older(known->in[k], border->first))
-				add(s->pool, &same, known->in[k]);
+				add_word(s->pool, &same, known->in[k]);
 		if (!same.n) /* services with two libraries: the newer one */
 			for (size_t k = 0; k < whole.group.n; k++)
 				if (older(border->last, whole.group.in[k]))
-					add(s->pool, &same, whole.group.in[k]);
+					add_word(s->pool, &same, whole.group.in[k]);
 		kept = same.n ? same : *known;
 	}
 	if (!kept.n)
 		return;
 	whole.how = "mark";
 	whole.group = kept;
-	weigh(&whole, &kept, LIKELY);
-	say(s, 0, false, "openssl", whole);
+	weigh_fixes(&whole, &kept, LIKELY);
+	set_said(s, 0, false, "openssl", whole);
 }
 
 /* When the program started, if it tells how long it runs. What came out later cannot be in it. 0: not known.
  * Only programs that count with a clock that nobody can set. Redis and beanstalkd subtract two times of the day. */
-static int64_t started(const struct seen *seen, const char *source, const struct source *about)
+static int64_t start_time(const struct seen *seen, const char *source, const struct source *about)
 {
 	struct match match;
 	struct bytes text = seen->text;
@@ -1022,7 +1014,7 @@ static void find_started(struct state *s)
 
 			if (said->port != s->seen[i].answer->port || said->kind != UPSTREAM || !said->has_group || !about || !same_words(about->name, said->source))
 				continue;
-			begun = started(&s->seen[i], said->source, about);
+			begun = start_time(&s->seen[i], said->source, about);
 			for (size_t f = 0; begun && f < about->n_fixes; f++) {
 				const int64_t *made = day_of(about->made, about->n_made, about->fixes[f].version);
 
@@ -1093,22 +1085,22 @@ static void find_kernels(struct state *s)
 			struct source *about = &s->data->sources[system][k];
 			const struct kernel *kernel = &from->in[i];
 			bool fits = same_words(kernel->flavour, "generic") ? same_words(about->name, "linux") || starts_with(about->name, "linux-hwe")
-				: same_words(replace(s->pool, "-[\\d.]+$", about->name, ""), words(s->pool, "linux-%s", kernel->flavour));
+				: same_words(replace_all(s->pool, "-[\\d.]+$", about->name, ""), words(s->pool, "linux-%s", kernel->flavour));
 			struct said said, *old;
 
 			if (!fits || !is_known(about, kernel->version))
 				continue;
-			said = judge(s->pool, s->data, system, about->name, kernel->version, NULL, 0);
-			cautious(&said); /* a kernel can be patched while it runs */
+			said = judge_version(s->pool, s->data, system, about->name, kernel->version, NULL, 0);
+			never_certain(&said); /* a kernel can be patched while it runs */
 			if (own.n != 1) { /* of a computer behind this one, or one of several */
-				lower(&said, LIKELY, MAYBE);
+				lower_certainty(&said, LIKELY, MAYBE);
 				said.through = true;
 				old = said_of(s, 0, about->name);
 				for (size_t f = 0; old && f < about->n_fixes; f++)
 					if (old->level[f] == MAYBE)
 						said.level[f] = MAYBE;
 			}
-			say(s, 0, false, about->name, said);
+			set_said(s, 0, false, about->name, said);
 		}
 }
 
@@ -1129,7 +1121,7 @@ static int by_version(const void *a, const void *b)
 }
 
 /* Each version with the time when people could get it and the time when the next one came that is installed by itself, oldest first */
-static struct line *line_up(struct pool *pool, const struct source *about, size_t *n)
+static struct line *lines_of_updates(struct pool *pool, const struct source *about, size_t *n)
 {
 	struct list names = {0};
 	struct line *out;
@@ -1140,10 +1132,10 @@ static struct line *line_up(struct pool *pool, const struct source *about, size_
 	if (!about || !about->n_times)
 		return NULL;
 	for (size_t i = 0; i < about->n_times; i++)
-		add(pool, &names, about->times[i].version);
+		add_word(pool, &names, about->times[i].version);
 	for (size_t i = 0; i < about->n_versions; i++)
 		if (!strstr(about->versions[i].name, "~esm") && !strstr(about->versions[i].name, "+esm"))
-			add(pool, &names, about->versions[i].name);
+			add_word(pool, &names, about->versions[i].name);
 	out = take(pool, names.n * sizeof(*out));
 	has_day = take(pool, names.n);
 	for (size_t i = 0; i < names.n; i++)
@@ -1175,7 +1167,7 @@ static struct line *line_up(struct pool *pool, const struct source *about, size_
  * ones. Only two of the 26 were servers, so for servers nothing is proven. None had Debian.
  * It is wrong for a program that was installed or updated alone or held back, and for one in a container or on a computer
  * behind this one: often nothing seen from outside shows that. */
-static void guess(struct state *s, struct said **list, size_t n_list)
+static void guess_by_update(struct state *s, struct said **list, size_t n_list)
 {
 	struct pool *pool = s->pool;
 	struct span *spans = take(pool, sizeof(*spans)); /* when the last update can have been */
@@ -1190,12 +1182,12 @@ static void guess(struct state *s, struct said **list, size_t n_list)
 		bool exact = said->kind == EXACT || (said->how && (same_words(said->how, "date") || same_words(said->how, "build")));
 		struct list mine = {0};
 		size_t n, kept = 0;
-		struct line *line = line_up(pool, source_of(s->data, s->v.system, said->source), &n);
+		struct line *line = lines_of_updates(pool, source_of(s->data, s->v.system, said->source), &n);
 
 		if (exact)
-			add(pool, &mine, plain(pool, said->version));
+			add_word(pool, &mine, plain(pool, said->version));
 		for (size_t k = 0; !exact && k < said->group.n; k++)
-			add(pool, &mine, plain(pool, said->group.in[k]));
+			add_word(pool, &mine, plain(pool, said->group.in[k]));
 		for (size_t k = 0; k < n; k++)
 			if (in_list(&mine, plain(pool, line[k].version))) {
 				line[kept] = line[k];
@@ -1229,7 +1221,7 @@ static void guess(struct state *s, struct said **list, size_t n_list)
 		for (size_t k = 0; k < n_lines[i]; k++)
 			for (size_t a = 0; a < n_spans; a++)
 				if (lines[i][k].made <= spans[a].to && spans[a].from <= lines[i][k].following)
-					add(pool, &fits[i], lines[i][k].version);
+					add_word(pool, &fits[i], lines[i][k].version);
 		if (n_lines[i] && !fits[i].n && !list[i]->through)
 			s->v.mixed = true;
 	}
@@ -1248,19 +1240,19 @@ static void guess(struct state *s, struct said **list, size_t n_list)
 
 		for (size_t k = 0; k < fits[i].n; k++)
 			if (!said->has_weak || in_list(&said->weak, fits[i].in[k])) /* "weak": from an answer that a setting can change too */
-				add(pool, &same, fits[i].in[k]);
+				add_word(pool, &same, fits[i].in[k]);
 		if (said->kind == EXACT || !same.n || !said->about) /* without one the program is from another time, or the owner set something */
 			continue;
 		for (size_t k = 0; k < said->group.n; k++)
 			if (strstr(said->group.in[k], "esm")) /* those for subscribers of Ubuntu have no day */
-				add(pool, &same, said->group.in[k]);
+				add_word(pool, &same, said->group.in[k]);
 		for (size_t f = 0; f < said->about->n_fixes; f++) {
 			size_t missing = 0;
 
 			if (said->level[f] != MAYBE)
 				continue;
 			for (size_t k = 0; k < same.n; k++)
-				missing += misses(&said->about->fixes[f], same.in[k]);
+				missing += is_missing(&said->about->fixes[f], same.in[k]);
 			said->guess[f] = missing == same.n ? GUESS_MISSING : !missing ? GUESS_FIXED : 0;
 		}
 	}
@@ -1277,9 +1269,9 @@ struct votes {
 	size_t n_voices[SYSTEMS];
 };
 
-static void speak(struct pool *pool, struct votes *votes, int system, int port, const char *source)
+static void add_voice(struct pool *pool, struct votes *votes, int system, int port, const char *source)
 {
-	const char *program = family(pool, source);
+	const char *program = family_of(pool, source);
 	size_t n = votes->n_voices[system];
 
 	for (size_t i = 0; i < n; i++)
@@ -1290,7 +1282,7 @@ static void speak(struct pool *pool, struct votes *votes, int system, int port, 
 	votes->voices[system][votes->n_voices[system]++] = (struct voice){port, program};
 }
 
-static void vote(struct votes *votes, int system, int number)
+static void add_votes(struct votes *votes, int system, int number)
 {
 	votes->of[system] += number;
 	votes->voted[system] = true;
@@ -1309,16 +1301,16 @@ static void vote_for_version(struct state *s, struct votes *votes, const struct 
 	for (size_t i = 0; about && i < about->n_past; i++)
 		past = past || same_words(about->past[i].plain, mine);
 	if (strchr(version, '-') && (known || past)) {
-		vote(votes, system, known ? 100 : 50);
+		add_votes(votes, system, known ? 100 : 50);
 		votes->proof[system] = true;
 		if (seen->answer->port == 22 && same_words(source, "openssh") && !has(OTHERS, seen->text))
-			vote(votes, system, 10000); /* the computer itself: what stands at other ports can run in a container */
-		if (!through(s->pool, seen, source))
-			speak(s->pool, votes, system, seen->answer->port, source);
+			add_votes(votes, system, 10000); /* the computer itself: what stands at other ports can run in a container */
+		if (!is_passed_on(s->pool, seen, source))
+			add_voice(s->pool, votes, system, seen->answer->port, source);
 		if (!known && project)
-			vote(votes, system, 3);
+			add_votes(votes, system, 3);
 	} else if (project) {
-		vote(votes, system, 3);
+		add_votes(votes, system, 3);
 	}
 }
 
@@ -1334,27 +1326,27 @@ static int which_release(struct state *s, struct votes *votes)
 	for (size_t i = 0; i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
 		size_t n;
-		const struct dated *dates = dated(s, seen, &n);
+		const struct dated *dates = dated_packages(s, seen, &n);
 
 		foreign = foreign || has(OTHERS, seen->text);
 		for (size_t k = 0; k < n; k++) {
-			vote(votes, dates[k].system, 50);
+			add_votes(votes, dates[k].system, 50);
 			votes->dates[dates[k].system] = true;
-			speak(pool, votes, dates[k].system, seen->answer->port, dates[k].source);
+			add_voice(pool, votes, dates[k].system, seen->answer->port, dates[k].source);
 		}
 		for (int system = 0; system < SYSTEMS; system++)
 			for (int k = 0; k < 2; k++) {
-				const char *version = built(pool, source_of(s->data, system, build_sources[k]), seen);
+				const char *version = built_package(pool, source_of(s->data, system, build_sources[k]), seen);
 
 				if (version && is_shown(seen, build_sources[k], upstream(pool, version)))
-					speak(pool, votes, system, seen->answer->port, build_sources[k]);
+					add_voice(pool, votes, system, seen->answer->port, build_sources[k]);
 			}
 	}
 	for (size_t i = 0; i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
 
 		for (size_t k = 0; k < seen->n_shown; k++) {
-			const char *source = seen->shown[k].source, *version = package(pool, seen->shown[k].version);
+			const char *source = seen->shown[k].source, *version = package_name(pool, seen->shown[k].version);
 			const char *dot = strchr(version, '.'), *end = dot ? strchr(dot + 1, '.') : NULL;
 			const char *longer = words(pool, "%s-%.*s", source, (int)(end ? (size_t)(end - version) : strlen(version)), version);
 
@@ -1363,14 +1355,14 @@ static int which_release(struct state *s, struct votes *votes)
 				vote_for_version(s, votes, seen, source, version, system, source_of(s->data, system, longer));
 				/* Only the computer itself: a single program can be left from before an upgrade. */
 				if (strstr(version, systems[system].backport) && seen->answer->port == 22 && same_words(source, "openssh") && !has(OTHERS, seen->text)) {
-					vote(votes, system, 10000);
+					add_votes(votes, system, 10000);
 					votes->proof[system] = true;
 				}
 			}
 		}
 		for (int system = 0; system < SYSTEMS; system++)
 			if (has(systems[system].family, seen->spoken)) {
-				vote(votes, system, 5);
+				add_votes(votes, system, 5);
 				votes->words[system] = votes->words[system] || !foreign;
 			}
 	}
@@ -1395,7 +1387,7 @@ static bool is_own_ssh(struct state *s, int system, const char *version)
 	if (has(systems[system].ssh, bytes(version)))
 		return true;
 	for (size_t v = 0; about && v < about->n_versions; v++) {
-		const char *begin = stem(s->pool, about->versions[v].name);
+		const char *begin = without_update(s->pool, about->versions[v].name);
 
 		if (starts_with(version, begin) && has(systems[system].ssh_end, bytes(version + strlen(begin))))
 			return true;
@@ -1406,7 +1398,7 @@ static bool is_own_ssh(struct state *s, int system, const char *version)
 /* Each release has its own version of OpenSSH. Another one means another release, whatever a date or a word says: Debian
  * gives updates for two releases the same date. The server at port 22 decides, or else one that names its whole package:
  * another one can run in a container. */
-static bool confirm(struct state *s, const struct votes *votes)
+static bool confirm_release(struct state *s, const struct votes *votes)
 {
 	bool fitting[3] = {false}, other[3] = {false};
 	int system = s->v.system;
@@ -1424,13 +1416,13 @@ static bool confirm(struct state *s, const struct votes *votes)
 
 			if (!same_words(shown->source, "openssh") || has(OTHERS, s->seen[i].text))
 				continue;
-			mine = package(s->pool, shown->version);
+			mine = package_name(s->pool, shown->version);
 			is_package = strchr(mine, '-') != NULL;
-			form = is_package ? stem(s->pool, mine) : upstream(s->pool, mine);
+			form = is_package ? without_update(s->pool, mine) : upstream(s->pool, mine);
 			about = source_of(s->data, system, "openssh");
 			fits = strstr(mine, systems[system].backport) != NULL;
 			for (size_t v = 0; about && v < about->n_versions; v++)
-				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
+				fits = fits || same_words(is_package ? without_update(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
 			elsewhere = elsewhere || (is_package && !fits && !is_own_ssh(s, system, mine));
 			weight = s->seen[i].answer->port == 22 ? 2 : is_package;
 			fitting[weight] = fitting[weight] || fits;
@@ -1455,12 +1447,12 @@ static bool is_foreign(struct state *s, const char *source, const char *version)
 {
 	const char *end = strchr(version, '-');
 	const struct source *about = source_of(s->data, s->v.system, source);
-	const char *begin = stem(s->pool, replace(s->pool, "(?i)(?:[.+~](?:fips|esm|local|ppa)\\d*(?:\\.\\d+)*)+$", version, ""));
+	const char *begin = without_update(s->pool, replace_all(s->pool, "(?i)(?:[.+~](?:fips|esm|local|ppa)\\d*(?:\\.\\d+)*)+$", version, ""));
 
 	if (has(MARK, bytes(end)))
 		return !has(systems[s->v.system].mark, bytes(end));
 	for (size_t v = 0; about && v < about->n_versions; v++)
-		if (same_words(stem(s->pool, about->versions[v].name), begin))
+		if (same_words(without_update(s->pool, about->versions[v].name), begin))
 			return false;
 	return (about || starts_with(source, "php")) && has("ubuntu\\d", bytes(end)); /* a package that never had a repair is not in the data */
 }
@@ -1483,7 +1475,7 @@ static bool is_mixed(struct state *s)
 		if (has(other[debian], s->seen[i].head) || has(tomcat[debian], s->seen[i].text) || (s->seen[i].answer->port == 445 && has(samba[debian], s->seen[i].text)))
 			return true;
 		for (size_t k = 0; k < s->seen[i].n_shown; k++) {
-			const char *source = s->seen[i].shown[k].source, *version = package(s->pool, s->seen[i].shown[k].version), *short_form;
+			const char *source = s->seen[i].shown[k].source, *version = package_name(s->pool, s->seen[i].shown[k].version), *short_form;
 			bool mine = false, theirs = false;
 
 			if (!strchr(version, '-'))
@@ -1525,30 +1517,30 @@ static void say_shown(struct state *s, bool confirmed, const int *own, size_t n_
 
 		for (size_t k = 0; k < seen->n_shown; k++) {
 			const char *source = seen->shown[k].source, *version = seen->shown[k].version;
-			struct said said = judge(pool, s->data, foreign && !strchr(version, '-') ? -1 : system, source, package(pool, version), NULL, 0);
+			struct said said = judge_version(pool, s->data, foreign && !strchr(version, '-') ? -1 : system, source, package_name(pool, version), NULL, 0);
 
 			if (said.kind == UPSTREAM)
-				cautious(&said);
-			said.through = through(pool, seen, source);
-			if (starts_with(source, "tomcat") && !in_ports(own, n_own, port)) {
+				never_certain(&said);
+			said.through = is_passed_on(pool, seen, source);
+			if (starts_with(source, "tomcat") && !on_port(own, n_own, port)) {
 				bool elsewhere = false;
 
 				for (size_t o = 0; o < s->n_seen; o++)
-					elsewhere = elsewhere || (s->seen[o].answer->port != port && in_ports(own, n_own, s->seen[o].answer->port) && is_shown(&s->seen[o], source, version));
+					elsewhere = elsewhere || (s->seen[o].answer->port != port && on_port(own, n_own, s->seen[o].answer->port) && is_shown(&s->seen[o], source, version));
 				if (elsewhere)
 					continue; /* the same one stands at its own port */
-				lower(&said, MAYBE, MAYBE); /* its computer can be another one */
+				lower_certainty(&said, MAYBE, MAYBE); /* its computer can be another one */
 				said.group = (struct list){0};
 				said.has_group = true;
 			}
-			say(s, port, seen->answer->udp, source, said);
+			set_said(s, port, seen->answer->udp, source, said);
 		}
 	}
 	for (size_t i = 0; system >= 0 && i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
 		int port = seen->answer->port;
 		size_t n;
-		const struct dated *dates = dated(s, seen, &n);
+		const struct dated *dates = dated_packages(s, seen, &n);
 		struct match match;
 
 		/* The date of a file names the package exactly; where the server also shows a version, both must agree. */
@@ -1560,8 +1552,8 @@ static void say_shown(struct state *s, bool confirmed, const int *own, size_t n_
 
 			short_form = upstream(pool, dates[k].version);
 			for (size_t v = 0; v < seen->n_shown; v++)
-				if (same_words(family(pool, seen->shown[v].source), family(pool, source)))
-					agree = agree && same_words(seen->shown[v].source, source) && is_start(short_form, upstream(pool, words(pool, "%s-0", package(pool, seen->shown[v].version))));
+				if (same_words(family_of(pool, seen->shown[v].source), family_of(pool, source)))
+					agree = agree && same_words(seen->shown[v].source, source) && is_start(short_form, upstream(pool, words(pool, "%s-0", package_name(pool, seen->shown[v].version))));
 			if (!agree)
 				continue;
 			for (size_t o = 0; o < n; o++)
@@ -1569,28 +1561,28 @@ static void say_shown(struct state *s, bool confirmed, const int *own, size_t n_
 					in[dates[o].system] = true;
 					homes++;
 				}
-			said = judge(pool, s->data, system, source, dates[k].version, NULL, 0);
+			said = judge_version(pool, s->data, system, source, dates[k].version, NULL, 0);
 			said.how = "date";
 			if (!confirmed || homes != 1) { /* other releases can have this date */
-				cautious(&said);
+				never_certain(&said);
 				said.kind = confirmed ? said.kind : UNSURE;
 				said.shared = homes > 1;
 			}
-			say(s, port, seen->answer->udp, source, said);
+			set_said(s, port, seen->answer->udp, source, said);
 		}
 		for (int k = 0; k < 2; k++) {
-			const char *version = built(pool, source_of(s->data, system, build_sources[k]), seen);
+			const char *version = built_package(pool, source_of(s->data, system, build_sources[k]), seen);
 			struct said said;
 
 			if (!version || !is_shown(seen, build_sources[k], upstream(pool, version)))
 				continue;
-			said = judge(pool, s->data, system, build_sources[k], version, NULL, 0);
+			said = judge_version(pool, s->data, system, build_sources[k], version, NULL, 0);
 			said.how = "build";
 			if (!confirmed) { /* another release can have the same package */
-				cautious(&said);
+				never_certain(&said);
 				said.kind = UNSURE;
 			}
-			say(s, port, seen->answer->udp, build_sources[k], said);
+			set_said(s, port, seen->answer->udp, build_sources[k], said);
 		}
 		if (find("F(?:postmaster|backend_startup)\\.c\\0L(\\d+)", seen->text, 0, &match)) {
 			const char *number = group(pool, seen->text, &match, 1);
@@ -1602,10 +1594,10 @@ static void say_shown(struct state *s, bool confirmed, const int *own, size_t n_
 
 				if (!about || !line->n || !same_words(line->line, number))
 					continue;
-				said = judge(pool, s->data, system, about->name, line->versions[0], line->versions + 1, line->n - 1);
-				cautious(&said);
+				said = judge_version(pool, s->data, system, about->name, line->versions[0], line->versions + 1, line->n - 1);
+				never_certain(&said);
 				said.how = "line";
-				say(s, port, seen->answer->udp, about->name, said);
+				set_said(s, port, seen->answer->udp, about->name, said);
 			}
 		}
 	}
@@ -1651,26 +1643,26 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 	struct said **list;
 
 	s.seen = read_answers(pool, answers, n, &s.n_seen);
-	own = direct(&s, &n_own);
+	own = direct_ports(&s, &n_own);
 	s.v.system = which_release(&s, &votes);
-	confirmed = confirm(&s, &votes);
+	confirmed = confirm_release(&s, &votes);
 	s.v.apart = is_mixed(&s);
 	proof = s.v.system >= 0 && (votes.proof[s.v.system] || (confirmed && votes.dates[s.v.system]));
 	say_shown(&s, confirmed, own, n_own);
 	if (s.v.system >= 0) {
 		for (size_t i = 0; i < s.n_seen; i++)
-			hinted(&s, &s.seen[i], own, n_own);
+			judge_hints(&s, &s.seen[i], own, n_own);
 		for (size_t i = 0; i < s.n_seen; i++)
 			if (!has_family(&s, s.seen[i].answer->port, "php") && is_behind(&s, s.seen[i].answer->port))
 				for (size_t k = 0; k < data->n_sources[s.v.system]; k++) {
 					struct source *about = &data->sources[s.v.system][k];
 					struct said said;
 
-					if (has("\\Aphp\\d\\.\\d\\z", bytes(about->name)) && !has_family(&s, s.seen[i].answer->port, "php") && release(pool, about, NULL, NULL, &said))
-						say(&s, s.seen[i].answer->port, false, about->name, said);
+					if (has("\\Aphp\\d\\.\\d\\z", bytes(about->name)) && !has_family(&s, s.seen[i].answer->port, "php") && judge_release(pool, about, NULL, NULL, &said))
+						set_said(&s, s.seen[i].answer->port, false, about->name, said);
 				}
-		terrapin(&s);
-		marked(&s);
+		apply_terrapin(&s);
+		apply_marks(&s);
 		find_libraries(&s);
 		find_started(&s);
 		find_kernels(&s);
@@ -1683,7 +1675,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 				if (said->level[f] == LIKELY)
 					said->level[f] = MAYBE;
 		if (!proof) {
-			lower(said, LIKELY, MAYBE);
+			lower_certainty(said, LIKELY, MAYBE);
 			said->kind = said->kind == EXACT ? UNSURE : said->kind;
 		}
 	}
@@ -1700,7 +1692,7 @@ struct verdict see(struct pool *pool, const struct data *data, struct answer *an
 		if (whole || speaks)
 			list[n_list++] = &s.v.said[i];
 	}
-	guess(&s, list, n_list);
+	guess_by_update(&s, list, n_list);
 	return s.v;
 }
 
