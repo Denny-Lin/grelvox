@@ -109,7 +109,7 @@ def main():
             "its name is known as one (MARK in src/rules.h and lab/see.py)": re.search(see.MARK, "-1~" + code) is not None, "the greeting": its.family in its.greeting, "it stands behind the older ones of its family": [other for other in see.SYSTEMS.values() if other.family == its.family and other.released > its.released] == [other for other in list(see.SYSTEMS.values())[list(see.SYSTEMS).index(code) + 1:] if other.family == its.family],
             "each border goes up": all(older(*border) for border in its.borders.values()),
             "no border of another system": not any(re.search(mark, version) for mark in others for border in its.borders.values() for version in border),
-            "a test has an SSH server with it": re.search(r'(?m)^SHOWN = .*"%s": b"' % code, shown) is not None,
+            "a test has an SSH server with it": re.search(r'(?m)^SHOWN = [^}]*"%s": b"' % code, shown) is not None,
             "data/released.json has all packages for it": released.get(code, {}).keys() == sources,
             "the README is tried on it": '"%s:%s"' % (its.family.lower(), its.number) in tried,
             "the manual names it": re.search(r"\b%s\b.*\b%s\b" % (its.family, re.escape(its.number)), manual) is not None}.items()})
