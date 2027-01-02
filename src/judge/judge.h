@@ -2,7 +2,7 @@
 #ifndef JUDGE_H
 #define JUDGE_H
 
-#include "rules.h"
+#include "../rules.h"
 
 #define DAY 86400
 

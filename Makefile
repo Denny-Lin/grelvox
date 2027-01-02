@@ -18,7 +18,7 @@ endif
 ALL_CFLAGS = -std=c11 -D_GNU_SOURCE -D_DARWIN_C_SOURCE $(WARN) $(HARD) $(INCLUDES) $(CFLAGS)
 ALL_LIBS = $(LINKS) -lpthread -lm
 
-OBJECTS = src/answers.o src/ask/ask.o src/ask/directory.o src/ask/dns.o src/ask/library.o src/ask/mail.o src/ask/mosquitto.o src/ask/question.o src/ask/rsync.o src/ask/smb.o src/ask/watch.o src/ask/web.o src/data.o src/dates.o src/json.o src/kernel.o src/library.o src/missing.o src/names.o src/net.o src/out.o src/ports.o src/report.o src/rules.o src/see.o src/shown.o src/signs.o src/system.o src/text.o src/updated.o src/util.o
+OBJECTS = $(patsubst %.c,%.o,$(filter-out src/main.c,$(wildcard src/*.c src/*/*.c)))
 
 grelvox: src/main.o $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
@@ -57,10 +57,10 @@ install: grelvox
 tests/dump: tests/dump.o $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
 
-%.o: %.c src/grelvox.h src/ask/ask.h src/judge.h src/out.h src/rules.h $(wildcard src/systems/*.h)
+%.o: %.c $(wildcard src/*.h src/*/*.h)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f grelvox tests/dump tests/questions tests/replay tests/cases.json tests/mixed.json src/*.o tests/*.o
+	rm -f grelvox tests/dump tests/questions tests/replay tests/cases.json tests/mixed.json src/*.o src/*/*.o tests/*.o
 
 .PHONY: check clean install

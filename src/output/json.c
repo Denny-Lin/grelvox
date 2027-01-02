@@ -1,5 +1,5 @@
 /* The JSON file for other programs (docs/output.md) */
-#include "out.h"
+#include "output.h"
 
 #include <errno.h>
 #include <math.h>

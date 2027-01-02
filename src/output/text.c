@@ -1,5 +1,5 @@
 /* What people read */
-#include "out.h"
+#include "output.h"
 
 #include <math.h>
 #include <stdlib.h>

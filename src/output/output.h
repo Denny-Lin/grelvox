@@ -1,8 +1,8 @@
-/* What text.c and report.c share */
-#ifndef OUT_H
-#define OUT_H
+/* What text.c and json.c share */
+#ifndef OUTPUT_H
+#define OUTPUT_H
 
-#include "rules.h"
+#include "../rules.h"
 
 enum word { W_CERTAIN, W_LIKELY, W_INFERRED, W_MAYBE, W_FIXED, WORDS_N };
 

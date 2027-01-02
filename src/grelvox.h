@@ -172,7 +172,7 @@ struct answer {
 struct answer *read_answers_file(struct pool *pool, const char *path, size_t *n);
 void write_answer(FILE *to, const struct answer *answer, bool first);
 
-/* ---- see.c: what the answers tell ---- */
+/* ---- judge/: what the answers tell ---- */
 
 enum how_known { NONE, UPSTREAM, EXACT, UNLISTED, FOREIGN, UNSURE, RELEASE };
 enum { MAYBE = 1, LIKELY, CERTAIN }; /* how sure it is that one fix is missing */
@@ -218,7 +218,7 @@ int same_server(int port); /* the port without TLS that the same server has, or 
 int plain_port(int port); /* the port without TLS of the same service, or the port itself */
 int main_port(int port); /* the port of the service that the program is known for, or the port itself */
 
-/* ---- ask.c: what is asked ---- */
+/* ---- ask/: what is asked ---- */
 
 enum step_kind { SEND, WAIT, AGAIN, TLS, ANONYMOUS_TLS, BUILD };
 
@@ -273,7 +273,7 @@ extern volatile bool stop_all; /* somebody pressed Ctrl-C, or the results cannot
 void start_net(void);
 void look_at(struct host *host, const int *ports, size_t n, const int *udp_ports, size_t n_udp, const struct options *options);
 
-/* ---- out.c ---- */
+/* ---- output/: what the user gets ---- */
 
 void write_host(FILE *to, const struct host *host, bool first);
 void read_host(struct host *host, const struct json *from);

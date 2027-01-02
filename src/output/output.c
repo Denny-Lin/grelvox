@@ -1,5 +1,5 @@
-/* What both kinds of output share: see text.c and report.c */
-#include "out.h"
+/* What both kinds of output share: see text.c and json.c */
+#include "output.h"
 
 #include <string.h>
 #include <time.h>
