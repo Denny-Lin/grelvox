@@ -499,7 +499,11 @@ def update(new, old=None):
 whole_data = json.load(open(sys.argv[2]))
 WHOLE, LESS = (json.dumps({name: one for name, one in whole_data.items() if name != left_out}).encode() for left_out in (None, "noble"))
 EMPTY = json.dumps({**whole_data, "noble": {name: {**one, "fixed": {}} for name, one in whole_data["noble"].items()}}).encode()
-updated = {"the first": update(WHOLE), "the next": update(WHOLE + b"\n", WHOLE), "without a release": update(LESS, WHOLE), "the first without a release": update(LESS), "without repairs": update(EMPTY, WHOLE),
+FEW = json.dumps({**whole_data, "noble": {name: one for name, one in whole_data["noble"].items() if len(one["fixed"]) < 5}}).encode()
+OLDER, LATE, UNDATED = (json.dumps({**whole_data, "about": {**whole_data["about"], "date": date}}).encode() for date in ("2026-12-01", "2099-01-01", None))
+updated = {"over one without the same release": update(LESS, LESS + b"\n"), "over an older one": update(WHOLE, OLDER), "over one of a day to come": update(WHOLE, LATE), "few repairs": update(FEW, WHOLE),
+           "an older one": update(OLDER, WHOLE), "a day to come": update(LATE, WHOLE), "without a day": update(UNDATED, WHOLE)}
+updated |= {"the first": update(WHOLE), "the next": update(WHOLE + b"\n", WHOLE), "without a release": update(LESS, WHOLE), "the first without a release": update(LESS), "without repairs": update(EMPTY, WHOLE),
            "another page": update(b"<html>", WHOLE), "broken off": update(WHOLE[:-5000], WHOLE), "over a broken one": update(WHOLE, b"{"), "nothing": update(None, WHOLE)}
 
 
@@ -639,8 +643,8 @@ tests = {
     "a long page does not hide the next question": host(done["large"])["finished"] and OPEN[6081]["visits"] > 2 and any(a["question"] == "no host" and len(a["answers"]) > 1 for a in done["large"]["raw"]),
     "silence behind TLS": "port 8443 says nothing behind TLS" in why(talks["tls"][0]) and talks["tls"][0]["code"] == 3,
     "it says when the services belong to different systems": host(two)["system"] is None and "different systems" in two["text"] and "is none of Ubuntu" not in two["text"],
-    "new patch data takes the place of the old": [updated[name][::2] for name in ("the first", "the next", "the first without a release", "over a broken one")] == [(0, "new")] * 4,
-    "bad patch data does not": all(updated[name][0] in (2, 3) and updated[name][2] == "old" for name in ("without a release", "without repairs", "another page", "broken off", "nothing")) and "nothing about Ubuntu 24.04, so the old data stays" in updated["without a release"][1],
+    "new patch data takes the place of the old": [updated[name][::2] for name in ("the first", "the next", "the first without a release", "over a broken one", "over one without the same release", "over an older one", "over one of a day to come")] == [(0, "new")] * 7,
+    "bad patch data does not": all(updated[name][0] in (2, 3) and updated[name][2] == "old" for name in ("without a release", "without repairs", "few repairs", "another page", "broken off", "nothing", "an older one", "a day to come", "without a day")) and "nothing about Ubuntu 24.04, so the old data stays" in updated["without a release"][1],
     "each family has its own link": {f["host"]: f["link"].split("CVE-")[0] for f in lacking[None]["json"]["findings"]} == {"192.0.2.%d" % i: "https://ubuntu.com/security/" if b"Ubuntu" in x else "https://security-tracker.debian.org/tracker/" for i, x in enumerate(SHOWN.values(), 1)},
     "data without one release": all(map(lacks, SHOWN)) and not lacking[None]["errors"], "data without any release": lacking["all of them"]["code"] == 2 and "no data about any system" in lacking["all of them"]["errors"],
     "an older release with a part of a known one": host(torn)["system"] is None and host(torn)["mixed"] and "different systems" in torn["text"],

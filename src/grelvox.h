@@ -149,6 +149,7 @@ struct source *source_of(const struct data *data, int system, const char *name);
 const char *plain(struct pool *pool, const char *version);
 const char *upstream(struct pool *pool, const char *version);
 struct bytes read_file(struct pool *pool, const char *path); /* also packed with gzip */
+const char *try_read_file(struct pool *pool, const char *path, struct bytes *to); /* NULL, or why not */
 bool update_data(const char *url, const char *path);
 int compare_versions(const char *a, const char *b); /* the way dpkg does */
 #define older(a, b) (compare_versions(a, b) < 0)

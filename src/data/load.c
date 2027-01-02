@@ -8,25 +8,39 @@
 
 const char *const severity_word[SEVERITIES] = {"critical", "high", "medium", "low", "negligible"};
 
-struct bytes read_file(struct pool *pool, const char *path)
+/* Reads a file, also one packed with gzip. NULL, or why it cannot be read */
+const char *try_read_file(struct pool *pool, const char *path, struct bytes *to)
 {
 	gzFile file = gzopen(path, "rb");
 	struct text out = {.pool = pool};
 	char *piece = take(pool, 1 << 18);
+	const char *why = NULL;
 	int n, error;
 
 	if (!file)
-		die("%s: %s", path, strerror(errno));
-	while ((n = gzread(file, piece, 1 << 18)) > 0) {
-		if (out.n > 300000000)
-			die("%s: too big", path);
-		put(&out, piece, (size_t)n);
+		return words(pool, "%s", strerror(errno));
+	while (!why && (n = gzread(file, piece, 1 << 18)) != 0) {
+		if (n < 0)
+			why = words(pool, "%s", gzerror(file, &error));
+		else if (out.n > 300000000)
+			why = "too big";
+		else
+			put(&out, piece, (size_t)n);
 	}
-	if (n < 0)
-		die("%s: %s", path, gzerror(file, &error));
-	if (gzclose(file) != Z_OK)
-		die("%s: the file is not whole", path);
-	return done(&out);
+	if (gzclose(file) != Z_OK && !why)
+		why = "the file is not whole";
+	*to = done(&out);
+	return why;
+}
+
+struct bytes read_file(struct pool *pool, const char *path)
+{
+	struct bytes out;
+	const char *why = try_read_file(pool, path, &out);
+
+	if (why)
+		die("%s: %s", path, why);
+	return out;
 }
 
 static struct version *read_versions(struct pool *pool, const struct json *from, size_t *n)
