@@ -42,7 +42,7 @@ A small example:
 | `id` | The same in each run, for comparisons: host, port, protocol, source package and CVE |
 | `host`, `port`, `protocol` | Where. `port` and `protocol` are `null` if several services together show it, for example the library OpenSSL |
 | `source_package` | Name of the source package in Ubuntu or Debian. One source makes several packages: `openssh` makes `openssh-server`. |
-| `version` | What the service says about its version, `null` if it says nothing. This is often not the whole version of the package. |
+| `version` | What the service says about its version, `null` if it says nothing. This is often not the whole version of the package. It comes from the network, so treat it as untrusted text. |
 | `cve` | The hole |
 | `certainty` | `certain`, `likely`, `inferred` or `maybe`, see below |
 | `probably_fixed` | `true`: only possible, and the time of the last update says that the repair is probably there. Always with `maybe`. |
