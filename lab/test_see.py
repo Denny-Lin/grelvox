@@ -1730,8 +1730,7 @@ def times(patches):
     return sum(not good for good in checks.values())
 
 
-def main():
-    patches = json.load(open(sys.argv[1]))
+def count_wrong(patches):
     stamp, version = max((int(d), v) for d, v in patches["jammy"]["apache2"]["dates"].items())
     date = b"Last-Modified: " + email.utils.formatdate(stamp, usegmt=True).encode() + b"\r\n"
     # the packages of Debian 11 and of Debian 12 have this date
@@ -1937,11 +1936,17 @@ def main():
     for rule in examples.without(answer for raw in CASES for answer in raw):
         wrong += 1
         print("WRONG no example for", rule)
-    if sys.argv[2:]:
-        with open(sys.argv[2], "w") as file:
-            json.dump(
-                [{**answer, "ip": "%d-%s" % (n, answer["ip"])} for n, raw in enumerate(CASES) for answer in raw], file
-            )
+    return wrong
+
+
+def main():
+    try:
+        wrong = count_wrong(json.load(open(sys.argv[1])))
+    finally:  # others use the answers too, even if a test breaks off
+        if sys.argv[2:]:
+            answers = [{**one, "ip": "%d-%s" % (n, one["ip"])} for n, raw in enumerate(CASES) for one in raw]
+            with open(sys.argv[2], "w") as file:
+                json.dump(answers, file)
     sys.exit(wrong > 0)
 
 

@@ -17,9 +17,10 @@ run on your own computer.
 No failure sends a mail, and a run is shown as successful even if a job in it failed. So once a month:
 
 1. Open the last run of each workflow. Red marks at a job, yellow notes and lines with `WRONG` need a look.
-2. A yellow note "Another site was used" that is there for weeks: one source is gone. Put another one in its place in
+2. A yellow note "A test failed" in "Patch data": the file came all the same, but a test there has to be repaired.
+3. A yellow note "Another site was used" that is there for weeks: one source is gone. Put another one in its place in
    `lab/patches.py`.
-3. If nobody changes anything for 60 days, GitHub stops the daily runs, usually with a mail some days before. Then press "Enable workflow"
+4. If nobody changes anything for 60 days, GitHub stops the daily runs, usually with a mail some days before. Then press "Enable workflow"
    on the page of the workflow. People who use the program see it too: it says when its patch data is older than 7 days.
 
 If the daily check refuses a file that is right, start "Patch data" by hand with "accept". Read first what it refuses:
@@ -39,6 +40,8 @@ Wait until it is out, and best until it had some security updates.
    makes of them.
 5. Look at `WRONG` in both, and write the `BORDER` lines: the last package with the old answer, and the first one with the
    new answer. `tests/releases.py` looks for mistakes.
+6. After the merge "Program" fails on `main` until "Lab" is through there, because it takes the answers of the last
+   complete run, which has none of the new release. Then start it by hand once more.
 
 The other releases stay as they are: each has its own file, and the tests compare the answers of all of them.
 

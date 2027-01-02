@@ -9,8 +9,9 @@ import functools
 import gzip
 import json
 import os
+import subprocess
 import sys
-import time
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
@@ -25,6 +26,30 @@ def empty(part, *sources):
                     data[system][source][part] = {}
 
     return change
+
+
+def ready(data):
+    """The file of the day, with what the tests need. Honest data lacks it on some days: the last update of a package repaired
+    no hole, the last entry is weeks old, or no site has the lines of a new PostgreSQL yet."""
+    date = data["about"]["date"]
+    data["about"].update(newest=date, debian=date)
+    for system in check.SYSTEMS:
+        for source in {*with_updates(data[system])[:5], "openssh", "memcached", "haproxy", "dovecot", "apache2"}:
+            about = data[system].get(source, {})
+            if about.get("past"):
+                last = check.newest(about["past"])
+                for i in range(3 - list(about["fixed"].values()).count(last)):
+                    about["fixed"]["CVE-1998-%d" % i] = last
+    for major, versions in check.postgres_versions(data).items():
+        lines = data["postgres lines"].setdefault(major, {})
+        named = {version for some in lines.values() for version in some}
+        lines.update({"1": sorted(versions.keys() - named)} if versions.keys() - named else {})
+    return data
+
+
+def with_updates(packages):
+    """The names of those that had an update"""
+    return [source for source, about in sorted(packages.items()) if source != "linux" and len(about.get("past") or ()) > 1]
 
 
 def few(data):
@@ -74,13 +99,12 @@ def replaced(data):
 
 
 def taken_back(data):
-    """Two packages lose their last update, and its repairs name the one before."""
-    for source in ("memcached", "haproxy"):
-        about = data["bookworm"][source]
-        last = check.newest(about["past"])
-        about["past"] = [version for version in about["past"] if version != last]
-        before = check.newest(about["past"])
-        about["fixed"] = {cve: before if version == last else version for cve, version in about["fixed"].items()}
+    """A package loses its last update, and the repairs of that name the one before."""
+    about = data["bookworm"]["haproxy"]
+    last = check.newest(about["past"])
+    about["past"] = [version for version in about["past"] if version != last]
+    before = check.newest(about["past"])
+    about["fixed"] = {cve: before if version == last else version for cve, version in about["fixed"].items()}
 
 
 def older_repair(data):
@@ -117,11 +141,7 @@ def before(number, repairs=2, **days):
     def change(data):
         data["about"].update(days)
         for system in check.SYSTEMS:
-            for source in [
-                source
-                for source, about in sorted(data[system].items())
-                if source != "linux" and len(about.get("past") or ()) > 1
-            ][:number]:
+            for source in with_updates(data[system])[:number]:
                 about = data[system][source]
                 last = check.newest(about["past"])
                 for part in ("past", "versions"):
@@ -144,12 +164,18 @@ def no_package(repairs, number=1):
     return change
 
 
+def seconds(data, days):
+    """The noon so many days after the day of the file, as the clock of a computer counts"""
+    noon = datetime.datetime.fromisoformat(data["about"]["date"] + "T12:00:00+00:00")
+    return int((noon + datetime.timedelta(days=days)).timestamp())
+
+
 def to_come(part, days):
     """One version will come after so many days."""
 
     def change(data):
         about = data["jammy"]["openssh"]
-        about[part] = {**about[part], about["past"][0]: int(time.time()) + days * 86400}
+        about[part] = {**about[part], about["past"][0]: seconds(data, days)}
 
     return change
 
@@ -231,7 +257,8 @@ def new_postgres(data, system="jammy", source="postgresql-14", version="14.99-0u
 
 def pro_kernel(data):
     """After the free updates there are only kernels of Ubuntu Pro."""
-    data["jammy"]["linux"]["pro"] = {"CVE-1999-%d" % i: "5.15.0-999.999+esm1" for i in range(900)}
+    kernels = {"CVE-1999-%d" % i: "5.15.0-999.999+esm1" for i in range(900)}
+    data["jammy"]["linux"]["pro"] = {**data["jammy"]["linux"].get("pro", {}), **kernels}
 
 
 def paid(data):
@@ -441,12 +468,12 @@ BROKEN = {
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(
         data
     ),
-    "the last update of two packages taken back": taken_back,
+    "the last update of a package taken back": taken_back,
     "all repairs in the newest version": newest_everywhere,
     "a new PostgreSQL without its line": new_postgres,
     "the same in Debian": lambda data: new_postgres(data, "trixie", "postgresql-17", "17.99-0+deb13u1"),
     "a version of next year": lambda data: data["bookworm"]["samba"]["times"].update(
-        {max(data["bookworm"]["samba"]["times"]): 1893456000}
+        {max(data["bookworm"]["samba"]["times"]): seconds(data, 400)}
     ),
     "a tenth of the severities gone": rated(lambda i, word, score: [None, None] if i % 10 == 0 else [word, score]),
     "five repairs less": some_lost(5),
@@ -478,16 +505,38 @@ BROKEN = {
     "an old date": lambda data: data["about"].update(date="2026-01-01"),
     "nothing": lambda data: data.clear(),
 }
+# what the fault must say, where another rule finds one as well
+WORDS = {
+    "the last update of a package taken back": "went back, and its version",
+    "every PostgreSQL loses its lines": "no lines of PostgreSQL",
+    "nothing about the lines of a PostgreSQL": "nothing about its lines",
+    "a PostgreSQL loses its lines": "its lines are gone",
+    "a new PostgreSQL without its line": "no line for version",
+}
+
+
+def try_older(code, now, before):
+    """How data/older.py ends if the older program ends with this code and finds so much in each file"""
+    with tempfile.TemporaryDirectory() as folder:
+        program, *files = (os.path.join(folder, name) for name in ("program", "answers", "new", "old"))
+        with open(program, "w") as file:
+            file.write('#!/bin/sh\ncp "$3" "$7"\nexit %d\n' % code)
+        os.chmod(program, 0o700)
+        for path, number in zip(files, (0, now, before)):
+            with open(path, "w") as file:
+                json.dump({"hosts": [{"host": "a", "system": "Debian 12"}], "findings": [{"host": "a"}] * number}, file)
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "older.py")
+        return subprocess.run([sys.executable, "-I", script, program, *files], capture_output=True).returncode
 
 
 def main():
-    good = json.load(gzip.open(sys.argv[1]))
+    good = ready(json.load(gzip.open(sys.argv[1])))
     today = datetime.date.fromisoformat(good["about"]["date"])
     missed = 0
     for name, change in {**GOOD, **BROKEN}.items():
         data = copy.deepcopy(good)
         change(data)
-        found = list(check.faults(data, good, today))
+        found = [fault for fault in check.faults(data, good, today) if WORDS.get(name, "") in fault]
         right = bool(found) == (name in BROKEN)
         missed += not right
         print("ok   " if right else "WRONG", name, "-", found[0] if found else "no fault")
@@ -505,6 +554,15 @@ def main():
         said = older.fault(today_finds, day_before)
         missed += bool(said) != wrong
         print("ok   " if bool(said) == wrong else "WRONG", "the older program:", name, "-", said or "no fault")
+    for name, tried, end in (
+        ("as before", (0, 100, 100), 0),
+        ("some computers were not finished", (3, 100, 100), 0),
+        ("less", (0, 89, 100), 1),
+        ("it ends with an error", (1, 100, 100), 1),
+    ):
+        right = try_older(*tried) == end
+        missed += not right
+        print("ok   " if right else "WRONG", "the trial with an older program:", name)
     first = {
         **{"no " + part: (empty(part), "no %s at all" % part) for part in check.NEEDED},
         "no lines of PostgreSQL": (lambda data: data.pop("postgres lines"), "no lines"),
