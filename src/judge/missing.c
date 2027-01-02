@@ -10,35 +10,35 @@ bool is_missing(const struct fix *fix, const char *version)
 }
 
 /* Each fix that all of these packages miss gets "all", each that some of them miss gets MAYBE. */
-void weigh_fixes(struct said *said, const struct list *same, int all)
+void weigh_fixes(struct verdict *verdict, const struct list *same, int all)
 {
-	for (size_t i = 0; i < said->about->n_fixes; i++) {
+	for (size_t i = 0; i < verdict->about->n_fixes; i++) {
 		size_t missing = 0;
 
 		for (size_t k = 0; k < same->n; k++)
-			missing += is_missing(&said->about->fixes[i], same->in[k]);
-		said->level[i] = (unsigned char)(same->n && missing == same->n ? all : missing ? MAYBE : 0);
+			missing += is_missing(&verdict->about->fixes[i], same->in[k]);
+		verdict->level[i] = (unsigned char)(same->n && missing == same->n ? all : missing ? MAYBE : 0);
 	}
 }
 
-void lower_certainty(struct said *said, int from, int to)
+void lower_certainty(struct verdict *verdict, int from, int to)
 {
-	for (size_t i = 0; said->about && i < said->about->n_fixes; i++)
-		if (said->level[i] >= from)
-			said->level[i] = (unsigned char)to;
+	for (size_t i = 0; verdict->about && i < verdict->about->n_fixes; i++)
+		if (verdict->level[i] >= from)
+			verdict->level[i] = (unsigned char)to;
 }
 
 /* The program may come from elsewhere (a container, another repository), also where it names the system. */
-void never_certain(struct said *said)
+void never_certain(struct verdict *verdict)
 {
-	lower_certainty(said, CERTAIN, LIKELY);
+	lower_certainty(verdict, CERTAIN, LIKELY);
 }
 
-static void set_about(struct pool *pool, struct said *said, struct source *about)
+static void set_about(struct pool *pool, struct verdict *verdict, struct source *about)
 {
-	said->about = about;
-	said->level = take(pool, about->n_fixes + 1);
-	said->guess = take(pool, about->n_fixes + 1);
+	verdict->about = about;
+	verdict->level = take(pool, about->n_fixes + 1);
+	verdict->guess = take(pool, about->n_fixes + 1);
 }
 
 /* The source that a version belongs to. Some have the number in their name: mariadb-10.6 */
@@ -75,9 +75,9 @@ static void add_possible(struct pool *pool, struct list *to, const struct versio
 }
 
 /* "others": more versions of the project that are possible */
-struct said judge_version(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others)
+struct verdict judge_version(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others)
 {
-	struct said out = {.source = source, .version = version, .system = system, .kind = UPSTREAM};
+	struct verdict out = {.source = source, .version = version, .system = system, .kind = UPSTREAM};
 	struct source *about = source_with(pool, data, system, source, version);
 	struct list same, shown = {0};
 	bool is_package = strchr(version, '-') != NULL;
@@ -115,7 +115,7 @@ struct said judge_version(struct pool *pool, const struct data *data, int system
 }
 
 /* The known packages of the release within the limits are possible. Lists of security updates do not name all others. */
-bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below, struct said *out)
+bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below, struct verdict *out)
 {
 	struct list all = {0}, same = {0};
 
@@ -138,44 +138,44 @@ bool judge_release(struct pool *pool, struct source *about, const char *least, c
 	}
 	if (!same.n)
 		return false;
-	*out = (struct said){.source = about->name, .version = "", .system = about->system, .kind = RELEASE, .group = same, .has_group = true, .least = least, .below = below, .has_limits = true};
+	*out = (struct verdict){.source = about->name, .version = "", .system = about->system, .kind = RELEASE, .group = same, .has_group = true, .least = least, .below = below, .has_limits = true};
 	set_about(pool, out, about);
 	weigh_fixes(out, &same, LIKELY);
 	return true;
 }
 
-struct said *said_of(struct state *s, int port, const char *source)
+struct verdict *verdict_of(struct state *s, int port, const char *source)
 {
-	for (size_t i = 0; i < s->v.n; i++)
-		if (s->v.said[i].port == port && same_words(s->v.said[i].source, source))
-			return &s->v.said[i];
+	for (size_t i = 0; i < s->report.n; i++)
+		if (s->report.verdicts[i].port == port && same_words(s->report.verdicts[i].source, source))
+			return &s->report.verdicts[i];
 	return NULL;
 }
 
 /* Takes the place of what was said before about the same program at the same port */
-void set_said(struct state *s, int port, bool udp, const char *source, struct said said)
+void set_verdict(struct state *s, int port, bool udp, const char *source, struct verdict verdict)
 {
-	struct said *old = said_of(s, port, source);
+	struct verdict *old = verdict_of(s, port, source);
 
-	said.port = port;
-	said.source = source;
-	said.udp = udp && !(old && !old->udp);
+	verdict.port = port;
+	verdict.source = source;
+	verdict.udp = udp && !(old && !old->udp);
 	if (!old) {
-		if (s->v.n == s->room) {
+		if (s->report.n == s->room) {
 			size_t room = s->room ? s->room * 2 : 16;
 
-			s->v.said = more(s->pool, s->v.said, s->v.n * sizeof(said), room * sizeof(said));
+			s->report.verdicts = more(s->pool, s->report.verdicts, s->report.n * sizeof(verdict), room * sizeof(verdict));
 			s->room = room;
 		}
-		old = &s->v.said[s->v.n++];
+		old = &s->report.verdicts[s->report.n++];
 	}
-	*old = said;
+	*old = verdict;
 }
 
 bool has_family(struct state *s, int port, const char *name)
 {
-	for (size_t i = 0; i < s->v.n; i++)
-		if (s->v.said[i].port == port && same_words(family_of(s->pool, s->v.said[i].source), name))
+	for (size_t i = 0; i < s->report.n; i++)
+		if (s->report.verdicts[i].port == port && same_words(family_of(s->pool, s->report.verdicts[i].source), name))
 			return true;
 	return false;
 }

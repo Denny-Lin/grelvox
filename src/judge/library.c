@@ -7,11 +7,11 @@
 enum library_shown { NO_SIGN = 0, BEFORE = 1, AFTER = 2 }; /* the repair; both if two services differ */
 
 /* Whether older releases show this program in the same way */
-static bool is_doubtful(const struct state *s, const struct said *said)
+static bool is_doubtful(const struct state *s, const struct verdict *verdict)
 {
-	if (said->unknown)
+	if (verdict->unknown)
 		return true;
-	return same_words(said->source, "postfix") && !systems[s->v.system].own_postfix && said->has_limits && !said->least && !said->below;
+	return same_words(verdict->source, "postfix") && !systems[s->report.system].own_postfix && verdict->has_limits && !verdict->least && !verdict->below;
 }
 
 /* Whether the program at this port uses the library of this release */
@@ -19,14 +19,14 @@ static bool uses_library(const struct state *s, int port, const char *users)
 {
 	bool exact = false, mine = false, named = false, doubt = false;
 
-	for (size_t i = 0; i < s->v.n; i++) {
-		const struct said *said = &s->v.said[i];
+	for (size_t i = 0; i < s->report.n; i++) {
+		const struct verdict *verdict = &s->report.verdicts[i];
 
-		if (said->port != port || !has(users, bytes(said->source)))
+		if (verdict->port != port || !has(users, bytes(verdict->source)))
 			continue;
 		mine = true;
-		exact = exact || (said->kind == EXACT && !said->shared);
-		doubt = doubt || is_doubtful(s, said);
+		exact = exact || (verdict->kind == EXACT && !verdict->shared);
+		doubt = doubt || is_doubtful(s, verdict);
 	}
 	if (!mine)
 		return false;
@@ -37,7 +37,7 @@ static bool uses_library(const struct state *s, int port, const char *users)
 			continue;
 		if (has(CACHE, seen->head)) /* the library is that of the program in front */
 			return false;
-		named = named || has(systems[s->v.system].greeting, seen->spoken);
+		named = named || has(systems[s->report.system].greeting, seen->spoken);
 	}
 	return exact || (named && !doubt);
 }
@@ -77,14 +77,14 @@ static struct list packages_with(struct pool *pool, const struct list *from, con
 
 void find_libraries(struct state *s)
 {
-	struct source *about = source_of(s->data, s->v.system, "openssl");
+	struct source *about = source_of(s->data, s->report.system, "openssl");
 	struct list kept = {0};
-	struct said whole;
+	struct verdict whole;
 
 	if (!about || !judge_release(s->pool, about, NULL, NULL, &whole))
 		return;
 	for (size_t i = 0; i < n_libraries; i++) {
-		const struct border *border = &systems[s->v.system].borders[libraries[i].border];
+		const struct border *border = &systems[s->report.system].borders[libraries[i].border];
 		const struct list *known = kept.n ? &kept : &whole.group;
 		unsigned shown = border->last ? look_at_library(s, &libraries[i]) : NO_SIGN;
 		struct list same;
@@ -101,5 +101,5 @@ void find_libraries(struct state *s)
 	whole.how = "mark";
 	whole.group = kept;
 	weigh_fixes(&whole, &kept, LIKELY);
-	set_said(s, 0, false, "openssl", whole);
+	set_verdict(s, 0, false, "openssl", whole);
 }

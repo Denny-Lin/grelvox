@@ -63,7 +63,7 @@ bool read_options(struct request *r, struct work *w, int argc, char **argv);
 
 /* ---- scan.c ---- */
 
-void finish(struct work *w, struct host *host, struct verdict verdict);
+void finish(struct work *w, struct host *host, struct report report);
 void scan(struct work *w);
 
 /* ---- recheck.c, dry_run.c ---- */

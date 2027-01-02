@@ -75,7 +75,7 @@ void judge_hints(struct state *s, const struct seen *seen)
 {
 	const struct answer *answer = seen->answer;
 	struct list found = {0};
-	int system = s->v.system;
+	int system = s->report.system;
 
 	for (size_t i = 0; i < n_hints; i++) {
 		const struct hint *hint = &hints[i];
@@ -95,14 +95,14 @@ void judge_hints(struct state *s, const struct seen *seen)
 		add_word(s->pool, &found, hint->source);
 		for (size_t k = 0; k < s->data->n_sources[system]; k++) {
 			struct source *about = &s->data->sources[system][k];
-			struct said said;
+			struct verdict verdict;
 
 			if (!same_words(about->name, hint->source) && !(same_words(hint->source, "postgresql") && same_words(family_of(s->pool, about->name), "postgresql")))
 				continue;
 			if (starts_with(about->name, "tomcat") && !on_port(s->tomcats, s->n_tomcats, answer->port))
 				continue;
-			if (!has_family(s, answer->port, family_of(s->pool, about->name)) && judge_release(s->pool, about, hint->least, hint->below, &said))
-				set_said(s, answer->port, answer->udp, about->name, said);
+			if (!has_family(s, answer->port, family_of(s->pool, about->name)) && judge_release(s->pool, about, hint->least, hint->below, &verdict))
+				set_verdict(s, answer->port, answer->udp, about->name, verdict);
 		}
 	}
 }
@@ -118,7 +118,7 @@ static bool offers_whole_list(struct bytes text)
 /* A server without the fix of CVE-2023-48795 does not offer "kex-strict": this parts the packages of one version of OpenSSH. */
 void apply_terrapin(struct state *s)
 {
-	struct source *about = source_of(s->data, s->v.system, "openssh");
+	struct source *about = source_of(s->data, s->report.system, "openssh");
 	const char *fix = NULL;
 
 	for (size_t i = 0; about && i < about->n_fixes; i++)
@@ -126,24 +126,24 @@ void apply_terrapin(struct state *s)
 			fix = about->fixes[i].version;
 	for (size_t i = 0; fix && i < s->n_seen; i++) {
 		const struct seen *seen = &s->seen[i];
-		struct said *said = said_of(s, seen->answer->port, "openssh");
+		struct verdict *verdict = verdict_of(s, seen->answer->port, "openssh");
 		struct list same = {0}, group = {0};
 		bool strict;
 
-		if (!said || said->kind != UPSTREAM || !said->has_group || !same_words(seen->answer->question, "key exchange") || !offers_whole_list(seen->text))
+		if (!verdict || verdict->kind != UPSTREAM || !verdict->has_group || !same_words(seen->answer->question, "key exchange") || !offers_whole_list(seen->text))
 			continue;
 		strict = has("kex-strict-s", seen->text);
-		for (size_t k = 0; k < said->group.n; k++)
-			if (is_known(about, said->group.in[k]) && older(said->group.in[k], fix) != strict)
-				add_word(s->pool, &same, said->group.in[k]);
+		for (size_t k = 0; k < verdict->group.n; k++)
+			if (is_known(about, verdict->group.in[k]) && older(verdict->group.in[k], fix) != strict)
+				add_word(s->pool, &same, verdict->group.in[k]);
 		if (!same.n)
 			continue;
-		add_word(s->pool, &group, said->version);
+		add_word(s->pool, &group, verdict->version);
 		for (size_t k = 0; k < same.n; k++)
 			add_word(s->pool, &group, same.in[k]);
-		said->how = "key exchange";
-		said->group = group;
-		weigh_fixes(said, &same, LIKELY);
+		verdict->how = "key exchange";
+		verdict->group = group;
+		weigh_fixes(verdict, &same, LIKELY);
 	}
 }
 
@@ -167,7 +167,7 @@ static bool get_part(const struct mark *mark, const struct seen *seen, struct by
 /* Whether a service at this port names the family of the system, for example "Ubuntu" */
 static bool names_family(const struct state *s, int port, const char *pattern)
 {
-	const char *family = systems[s->v.system].family;
+	const char *family = systems[s->report.system].family;
 	struct match match;
 
 	for (size_t i = 0; i < s->n_seen; i++) {
@@ -209,18 +209,18 @@ static struct list on_one_side(struct state *s, const struct source *about, cons
 
 static void apply_mark(struct state *s, const struct mark *mark, const struct seen *seen)
 {
-	const struct border *border = &systems[s->v.system].borders[mark->border];
+	const struct border *border = &systems[s->report.system].borders[mark->border];
 	int port = seen->answer->port;
-	struct said *said = said_of(s, main_port(port), mark->source);
+	struct verdict *verdict = verdict_of(s, main_port(port), mark->source);
 	struct bytes part;
 	struct list same;
 	bool before, sure;
 
 	if (!same_words(seen->answer->question, mark->question))
 		return;
-	if (!said || !said->about || !said->group.n)
+	if (!verdict || !verdict->about || !verdict->group.n)
 		return;
-	if (said->kind != RELEASE && said->kind != UPSTREAM)
+	if (verdict->kind != RELEASE && verdict->kind != UPSTREAM)
 		return;
 	if (!get_part(mark, seen, &part) || (mark->whole && !has(mark->whole, seen->text)))
 		return;
@@ -231,24 +231,24 @@ static void apply_mark(struct state *s, const struct mark *mark, const struct se
 	if (before == has(mark->new, part))
 		return; /* neither, or both */
 	sure = is_sure(s, mark, port);
-	same = on_one_side(s, said->about, !sure && said->has_weak ? &said->weak : &said->group, border, before);
+	same = on_one_side(s, verdict->about, !sure && verdict->has_weak ? &verdict->weak : &verdict->group, border, before);
 	if (!same.n)
 		return;
 	if (!sure) {
-		said->weak = same;
-		said->has_weak = true;
+		verdict->weak = same;
+		verdict->has_weak = true;
 		return;
 	}
-	said->how = "mark";
-	said->group = same;
-	weigh_fixes(said, &same, LIKELY);
+	verdict->how = "mark";
+	verdict->group = same;
+	weigh_fixes(verdict, &same, LIKELY);
 }
 
 /* Takes away the packages that answer in another way than this server did. */
 void apply_marks(struct state *s)
 {
 	for (size_t i = 0; i < n_marks; i++) {
-		if (!systems[s->v.system].borders[marks[i].border].last)
+		if (!systems[s->report.system].borders[marks[i].border].last)
 			continue; /* this rule tells nothing about this system */
 		for (size_t k = 0; k < s->n_seen; k++)
 			apply_mark(s, &marks[i], &s->seen[k]);
@@ -281,19 +281,19 @@ static int64_t start_time(const struct seen *seen, const char *source, const str
 void find_started(struct state *s)
 {
 	for (size_t i = 0; i < s->n_seen; i++)
-		for (size_t k = 0; k < s->v.n; k++) {
-			struct said *said = &s->v.said[k];
-			const struct source *about = said->about;
+		for (size_t k = 0; k < s->report.n; k++) {
+			struct verdict *verdict = &s->report.verdicts[k];
+			const struct source *about = verdict->about;
 			int64_t begun;
 
-			if (said->port != s->seen[i].answer->port || said->kind != UPSTREAM || !said->has_group || !about || !same_words(about->name, said->source))
+			if (verdict->port != s->seen[i].answer->port || verdict->kind != UPSTREAM || !verdict->has_group || !about || !same_words(about->name, verdict->source))
 				continue;
-			begun = start_time(&s->seen[i], said->source, about);
+			begun = start_time(&s->seen[i], verdict->source, about);
 			for (size_t f = 0; begun && f < about->n_fixes; f++) {
 				const int64_t *made = day_of(about->made, about->n_made, about->fixes[f].version);
 
-				if (said->level[f] == MAYBE && made && *made > begun) /* some get it before its day */
-					said->level[f] = LIKELY;
+				if (verdict->level[f] == MAYBE && made && *made > begun) /* some get it before its day */
+					verdict->level[f] = LIKELY;
 			}
 		}
 }

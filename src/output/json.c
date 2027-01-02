@@ -29,16 +29,16 @@ void write_json_start(FILE *to, const char *data_date, int level)
 	fputs(",\n\"findings\": [", to);
 }
 
-static void write_place(FILE *to, const struct said *said)
+static void write_place(FILE *to, const struct verdict *verdict)
 {
-	if (said->port)
-		fprintf(to, "\"port\": %d, \"protocol\": \"%s\"", said->port, said->udp ? "udp" : "tcp");
+	if (verdict->port)
+		fprintf(to, "\"port\": %d, \"protocol\": \"%s\"", verdict->port, verdict->udp ? "udp" : "tcp");
 	else
 		fputs("\"port\": null, \"protocol\": null", to);
 	fputs(", \"source_package\": ", to);
-	write_words(to, package_of(said));
+	write_words(to, package_of(verdict));
 	fputs(", \"version\": ", to);
-	write_words(to, *said->version ? said->version : NULL);
+	write_words(to, *verdict->version ? verdict->version : NULL);
 }
 
 static void write_null_or(FILE *to, bool known, double seconds)
@@ -62,43 +62,43 @@ static void write_rating(FILE *to, const struct fix *fix, bool knows_attacks)
 	fprintf(to, ", \"exploited\": %s", !knows_attacks ? "null" : fix->exploited ? "true" : "false");
 }
 
-static void write_finding(FILE *to, struct host *host, const struct said *said, size_t fix_number, bool knows_attacks)
+static void write_finding(FILE *to, struct host *host, const struct verdict *verdict, size_t fix_number, bool knows_attacks)
 {
-	const struct fix *fix = &said->about->fixes[fix_number];
-	int word = word_of(said, fix_number);
-	const char *protocol = !said->port ? "-" : said->udp ? "udp" : "tcp";
+	const struct fix *fix = &verdict->about->fixes[fix_number];
+	int word = word_of(verdict, fix_number);
+	const char *protocol = !verdict->port ? "-" : verdict->udp ? "udp" : "tcp";
 
 	fputs("{\"id\": ", to);
-	write_words(to, words(&host->pool, "%s/%d/%s/%s/%s", host->ip, said->port, protocol, package_of(said), fix->cve));
+	write_words(to, words(&host->pool, "%s/%d/%s/%s/%s", host->ip, verdict->port, protocol, package_of(verdict), fix->cve));
 	fputs(", \"host\": ", to);
 	write_words(to, host->ip);
 	fputs(", ", to);
-	write_place(to, said);
+	write_place(to, verdict);
 	fputs(", \"cve\": ", to);
 	write_words(to, fix->cve);
 	fprintf(to, ", \"certainty\": \"%s\", \"probably_fixed\": %s, \"fixed_in\": ", small_words[word], word == W_FIXED ? "true" : "false");
 	write_words(to, fix->version);
 	write_rating(to, fix, knows_attacks);
 	fputs(", \"link\": ", to);
-	write_words(to, words(&host->pool, "%s%s", link_of(said), fix->cve));
+	write_words(to, words(&host->pool, "%s%s", link_of(verdict), fix->cve));
 	fputs("}", to);
 }
 
 /* The system of a computer, and when it was last updated */
-static void write_system(FILE *to, const struct verdict *v)
+static void write_system(FILE *to, const struct report *report)
 {
 	fputs(", \"system\": ", to);
-	write_words(to, v->system >= 0 ? systems[v->system].name : NULL);
+	write_words(to, report->system >= 0 ? systems[report->system].name : NULL);
 	fputs(", \"free_updates_until\": ", to);
-	write_words(to, v->system >= 0 ? systems[v->system].until : NULL);
+	write_words(to, report->system >= 0 ? systems[report->system].until : NULL);
 	fputs(", \"updated_after\": ", to);
-	write_null_or(to, v->has_span, v->from);
+	write_null_or(to, report->has_span, report->from);
 	fputs(", \"updated_before\": ", to);
-	write_null_or(to, v->has_span && v->to < INFINITY, v->to);
-	fprintf(to, ", \"mixed\": %s", v->apart || v->torn ? "true" : "false");
+	write_null_or(to, report->has_span && report->to < INFINITY, report->to);
+	fprintf(to, ", \"mixed\": %s", report->apart || report->torn ? "true" : "false");
 }
 
-static void write_ports(FILE *to, const struct host *host, const struct verdict *v)
+static void write_ports(FILE *to, const struct host *host, const struct report *report)
 {
 	size_t n = 0;
 
@@ -108,60 +108,60 @@ static void write_ports(FILE *to, const struct host *host, const struct verdict 
 		fprintf(to, "%s%d", i ? ", " : "", host->open[i]);
 	fputs("], \"unknown_ports\": [", to);
 	for (size_t i = 0; i < host->n_open; i++)
-		if (!knows_port(v, host->open[i]))
+		if (!knows_port(report, host->open[i]))
 			fprintf(to, "%s%d", n++ ? ", " : "", host->open[i]);
 	fputs("]", to);
 }
 
-static void write_services(FILE *to, const struct verdict *v)
+static void write_services(FILE *to, const struct report *report)
 {
 	size_t n = 0;
 
 	fputs(", \"services\": [", to);
-	for (size_t i = 0; i < v->n; i++) {
-		const struct said *said = &v->said[i];
+	for (size_t i = 0; i < report->n; i++) {
+		const struct verdict *verdict = &report->verdicts[i];
 
-		if (*said->source == '?')
+		if (*verdict->source == '?')
 			continue;
 		fputs(n++ ? ", {" : "{", to);
-		write_place(to, said);
-		fprintf(to, ", \"judged\": %s, \"maybe_behind\": %s}", is_judged(said) ? "true" : "false", said->through ? "true" : "false");
+		write_place(to, verdict);
+		fprintf(to, ", \"judged\": %s, \"maybe_behind\": %s}", is_judged(verdict) ? "true" : "false", verdict->through ? "true" : "false");
 	}
 	fputs("]", to);
 }
 
-static void write_computer(FILE *to, const struct host *host, const struct verdict *v)
+static void write_computer(FILE *to, const struct host *host, const struct report *report)
 {
 	fputs("{\"host\": ", to);
 	write_words(to, host->ip);
 	fputs(", \"name\": ", to);
 	write_words(to, host->name && strcmp(host->name, host->ip) ? host->name : NULL);
 	fprintf(to, ", \"answered\": %s", host->alive ? "true" : "false");
-	write_system(to, v);
+	write_system(to, report);
 	fprintf(to, ", \"finished\": %s, \"not_finished_because\": ", host->unfinished ? "false" : host->unsure ? "null" : "true");
 	write_words(to, host->unfinished);
-	write_ports(to, host, v);
-	write_services(to, v);
+	write_ports(to, host, report);
+	write_services(to, report);
 	fputs("}", to);
 }
 
 /* "findings": how many there are so far; "number": how many computers were written before this one */
 void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_t *findings, size_t number, bool knows_attacks)
 {
-	const struct verdict *v = &result->verdict;
+	const struct report *report = &result->report;
 
-	for (size_t i = 0; i < v->n; i++) {
-		const struct said *said = &v->said[i];
+	for (size_t i = 0; i < report->n; i++) {
+		const struct verdict *verdict = &report->verdicts[i];
 
-		for (size_t f = 0; said->about && f < said->about->n_fixes; f++) {
-			if (word_of(said, f) < 0)
+		for (size_t f = 0; verdict->about && f < verdict->about->n_fixes; f++) {
+			if (word_of(verdict, f) < 0)
 				continue;
 			fputs((*findings)++ ? ",\n" : "\n", to);
-			write_finding(to, result->host, said, f, knows_attacks);
+			write_finding(to, result->host, verdict, f, knows_attacks);
 		}
 	}
 	fputs(number ? ",\n" : "\n", hosts);
-	write_computer(hosts, result->host, v);
+	write_computer(hosts, result->host, report);
 }
 
 void write_json_end(FILE *to, FILE *hosts, bool complete)

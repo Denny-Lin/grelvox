@@ -32,15 +32,15 @@ static int by_kernel(const void *a, const void *b)
 }
 
 /* Reads what "uname" says: the number of the package and its flavour, such as "generic" or "aws" */
-static struct kernel read_kernel(struct pool *pool, struct bytes said)
+static struct kernel read_kernel(struct pool *pool, struct bytes text)
 {
 	struct match match;
 
-	if (find("Debian (\\d[\\w.+~]*-[\\w.+~]+) \\(\\d{4}-", said, 0, &match))
-		return (struct kernel){group(pool, said, &match, 1), "generic"};
-	if (find("^(\\d+\\.\\d+\\.\\d+-\\d+)-([a-z][\\w-]*)\\W.{0,40}?#(\\d[\\d.]*(?:~[\\d.]+)?)-Ubuntu", said, 0, &match))
-		return (struct kernel){words(pool, "%s.%s", group(pool, said, &match, 1), group(pool, said, &match, 3)), group(pool, said, &match, 2)};
-	return (struct kernel){"", said.p};
+	if (find("Debian (\\d[\\w.+~]*-[\\w.+~]+) \\(\\d{4}-", text, 0, &match))
+		return (struct kernel){group(pool, text, &match, 1), "generic"};
+	if (find("^(\\d+\\.\\d+\\.\\d+-\\d+)-([a-z][\\w-]*)\\W.{0,40}?#(\\d[\\d.]*(?:~[\\d.]+)?)-Ubuntu", text, 0, &match))
+		return (struct kernel){words(pool, "%s.%s", group(pool, text, &match, 1), group(pool, text, &match, 3)), group(pool, text, &match, 2)};
+	return (struct kernel){"", text.p};
 }
 
 /* Prometheus names the release and the version of the kernel in two places. */
@@ -71,18 +71,18 @@ static bool has_flavour(struct pool *pool, const char *source, const char *flavo
 /* "alone": it is the only one, and that of this computer */
 static void say_kernel(struct state *s, struct source *about, const char *version, bool alone)
 {
-	struct said said = judge_version(s->pool, s->data, s->v.system, about->name, version, NULL, 0), *old;
+	struct verdict verdict = judge_version(s->pool, s->data, s->report.system, about->name, version, NULL, 0), *old;
 
-	never_certain(&said); /* a kernel can be patched while it runs */
+	never_certain(&verdict); /* a kernel can be patched while it runs */
 	if (!alone) {
-		lower_certainty(&said, LIKELY, MAYBE);
-		said.through = true;
-		old = said_of(s, 0, about->name);
+		lower_certainty(&verdict, LIKELY, MAYBE);
+		verdict.through = true;
+		old = verdict_of(s, 0, about->name);
 		for (size_t f = 0; old && f < about->n_fixes; f++)
 			if (old->level[f] == MAYBE)
-				said.level[f] = MAYBE;
+				verdict.level[f] = MAYBE;
 	}
-	set_said(s, 0, false, about->name, said);
+	set_verdict(s, 0, false, about->name, verdict);
 }
 
 void find_kernels(struct state *s)
@@ -105,8 +105,8 @@ void find_kernels(struct state *s)
 	from = own.n ? &own : &passed_on;
 	qsort(from->in, from->n, sizeof(*from->in), by_kernel); /* of several, always the same one is named */
 	for (size_t i = 0; i < from->n; i++)
-		for (size_t k = 0; k < s->data->n_sources[s->v.system]; k++) {
-			struct source *about = &s->data->sources[s->v.system][k];
+		for (size_t k = 0; k < s->data->n_sources[s->report.system]; k++) {
+			struct source *about = &s->data->sources[s->report.system][k];
 
 			if (has_flavour(s->pool, about->name, from->in[i].flavour) && is_known(about, from->in[i].version))
 				say_kernel(s, about, from->in[i].version, own.n == 1);

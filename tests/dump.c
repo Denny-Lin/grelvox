@@ -22,13 +22,13 @@ static void print_list(const char *name, struct list list)
 		printf("%c%s", i ? ',' : '=', list.in[i]);
 }
 
-static void print_level(struct pool *pool, const struct said *said, const char *name, int level, int guess)
+static void print_level(struct pool *pool, const struct verdict *verdict, const char *name, int level, int guess)
 {
-	struct list out = {take(pool, (said->about ? said->about->n_fixes : 0) * sizeof(char *) + 1), 0};
+	struct list out = {take(pool, (verdict->about ? verdict->about->n_fixes : 0) * sizeof(char *) + 1), 0};
 
-	for (size_t i = 0; said->about && i < said->about->n_fixes; i++)
-		if (level ? said->level[i] == level : said->guess[i] == guess)
-			out.in[out.n++] = said->about->fixes[i].cve;
+	for (size_t i = 0; verdict->about && i < verdict->about->n_fixes; i++)
+		if (level ? verdict->level[i] == level : verdict->guess[i] == guess)
+			out.in[out.n++] = verdict->about->fixes[i].cve;
 	print_list(name, out);
 }
 
@@ -70,7 +70,7 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < n; i++) {
 			struct answer *mine = take(&pool, n * sizeof(*mine));
 			struct pool own = {0};
-			struct verdict v;
+			struct report report;
 			size_t n_mine = 0;
 
 			if (used[i])
@@ -80,9 +80,9 @@ int main(int argc, char **argv)
 					mine[n_mine++] = all[k];
 					used[k] = true;
 				}
-			v = see(&own, &data, mine, n_mine);
-			for (size_t k = 0; k < v.n; k++) {
-				struct said *s = &v.said[k];
+			report = see(&own, &data, mine, n_mine);
+			for (size_t k = 0; k < report.n; k++) {
+				struct verdict *s = &report.verdicts[k];
 
 				printf("%s %d %s %s %s [%s] %s%s", all[i].ip, s->port, s->source, s->system < 0 ? "-" : systems[s->system].code, kinds[s->kind], s->version, s->how ? s->how : "-", s->through ? " through" : "");
 				print_level(&own, s, "certain", CERTAIN, 0);

@@ -159,7 +159,7 @@ int which_release(struct state *s)
 			vote_for_shown(s, seen, &seen->shown[k]);
 		vote_for_names(s, seen, foreign);
 	}
-	best = most_votes(votes, &s->v.torn);
+	best = most_votes(votes, &s->report.torn);
 	/* A version alone never tells the release. */
 	return best >= 0 && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
@@ -204,7 +204,7 @@ static bool fits_release(struct state *s, int system, const char *version)
 bool confirm_release(struct state *s)
 {
 	bool fitting[WEIGHTS] = {false}, other[WEIGHTS] = {false};
-	int system = s->v.system;
+	int system = s->report.system;
 	bool elsewhere = false; /* an SSH server names a package that this release never had */
 
 	if (system < 0)
@@ -227,9 +227,9 @@ bool confirm_release(struct state *s)
 		}
 	for (int weight = MAIN_SERVER; weight >= VERSION_ONLY; weight--) {
 		if (other[weight]) {
-			s->v.system = -1;
+			s->report.system = -1;
 			/* Two exact packages that do not belong together. A server built at home names none. */
-			s->v.torn = elsewhere && (fitting[WHOLE_PACKAGE] || fitting[MAIN_SERVER] || s->votes.proof[system]);
+			s->report.torn = elsewhere && (fitting[WHOLE_PACKAGE] || fitting[MAIN_SERVER] || s->votes.proof[system]);
 			return false;
 		}
 		if (fitting[weight])
@@ -243,11 +243,11 @@ bool confirm_release(struct state *s)
 static bool is_foreign(struct state *s, const char *source, const char *version)
 {
 	const char *end = strchr(version, '-');
-	const struct source *about = source_of(s->data, s->v.system, source);
+	const struct source *about = source_of(s->data, s->report.system, source);
 	const char *begin = without_update(s->pool, replace_all(s->pool, "(?i)(?:[.+~](?:fips|esm|local|ppa)\\d*(?:\\.\\d+)*)+$", version, ""));
 
 	if (has(MARK, bytes(end)))
-		return !has(systems[s->v.system].mark, bytes(end));
+		return !has(systems[s->report.system].mark, bytes(end));
 	for (size_t v = 0; about && v < about->n_versions; v++)
 		if (same_words(without_update(s->pool, about->versions[v].name), begin))
 			return false;
@@ -277,7 +277,7 @@ static bool had_package(struct state *s, int system, const char *source, const c
 		return false;
 	if (has_plain(about->versions, about->n_versions, mine) || has_plain(about->past, about->n_past, mine))
 		return true;
-	return system == s->v.system && about->n_versions && same_words(source, "openssh") && is_own_ssh(s, system, version);
+	return system == s->report.system && about->n_versions && same_words(source, "openssh") && is_own_ssh(s, system, version);
 }
 
 /* Whether the answer shows a package of another release */
@@ -286,11 +286,11 @@ static bool shows_other_release(struct state *s, const struct seen *seen, const 
 	const char *version = package_name(s->pool, shown->version);
 	bool ssh = same_words(shown->source, "openssh");
 
-	if (!strchr(version, '-') || strstr(version, systems[s->v.system].backport))
+	if (!strchr(version, '-') || strstr(version, systems[s->report.system].backport))
 		return false;
 	if (has("~bpo\\d", bytes(version)))
 		return true;
-	if (had_package(s, s->v.system, shown->source, version))
+	if (had_package(s, s->report.system, shown->source, version))
 		return false;
 	for (int system = 0; system < SYSTEMS; system++)
 		if (had_package(s, system, shown->source, version))
@@ -303,10 +303,10 @@ static bool shows_other_release(struct state *s, const struct seen *seen, const 
  * another computer, and nobody knows which. */
 bool is_mixed(struct state *s)
 {
-	if (s->v.system < 0)
+	if (s->report.system < 0)
 		return false;
 	for (size_t i = 0; i < s->n_seen; i++) {
-		if (names_other_family(&s->seen[i], same_words(systems[s->v.system].family, "Debian")))
+		if (names_other_family(&s->seen[i], same_words(systems[s->report.system].family, "Debian")))
 			return true;
 		for (size_t k = 0; k < s->seen[i].n_shown; k++)
 			if (shows_other_release(s, &s->seen[i], &s->seen[i].shown[k]))

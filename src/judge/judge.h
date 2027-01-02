@@ -50,7 +50,7 @@ struct state {
 	bool confirmed; /* its SSH server belongs to the release */
 	const int *tomcats; /* the ports where Tomcat itself answers */
 	size_t n_tomcats;
-	struct verdict v;
+	struct report report;
 	size_t room;
 };
 
@@ -84,15 +84,15 @@ const char *built_package(struct pool *pool, const struct source *about, const s
 
 /* ---- missing.c: what is said about one program: which repairs it misses, and how certain that is ---- */
 
-struct said *said_of(struct state *s, int port, const char *source);
-void set_said(struct state *s, int port, bool udp, const char *source, struct said said);
+struct verdict *verdict_of(struct state *s, int port, const char *source);
+void set_verdict(struct state *s, int port, bool udp, const char *source, struct verdict verdict);
 bool has_family(struct state *s, int port, const char *name);
 bool is_missing(const struct fix *fix, const char *version);
-void weigh_fixes(struct said *said, const struct list *same, int all);
-void lower_certainty(struct said *said, int from, int to);
-void never_certain(struct said *said);
-struct said judge_version(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others);
-bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below, struct said *out);
+void weigh_fixes(struct verdict *verdict, const struct list *same, int all);
+void lower_certainty(struct verdict *verdict, int from, int to);
+void never_certain(struct verdict *verdict);
+struct verdict judge_version(struct pool *pool, const struct data *data, int system, const char *source, const char *version, const char *const *others, size_t n_others);
+bool judge_release(struct pool *pool, struct source *about, const char *least, const char *below, struct verdict *out);
 
 /* ---- signs.c: signs that leave fewer packages: answers that a repair has changed, and the time of the start ---- */
 
@@ -113,7 +113,7 @@ void find_kernels(struct state *s);
 
 /* ---- updated.c: when the computer was last updated, and what follows from that ---- */
 
-void guess_by_update(struct state *s, struct said **list, size_t n);
+void guess_by_update(struct state *s, struct verdict **list, size_t n);
 
 /* ---- system.c: which release of Ubuntu or Debian the computer has ---- */
 

@@ -65,7 +65,7 @@ static struct line *lines_of_updates(struct pool *pool, const struct source *abo
 
 /* One program of the computer, with the packages that are possible for it */
 struct part {
-	struct said *said;
+	struct verdict *verdict;
 	bool exact; /* only an exact package tells the time: the version of a project can come from a container */
 	struct line *lines; /* when each of the packages was the newest */
 	size_t n_lines;
@@ -78,18 +78,18 @@ struct spans {
 	size_t n;
 };
 
-static struct part read_part(const struct state *s, struct said *said)
+static struct part read_part(const struct state *s, struct verdict *verdict)
 {
-	struct part part = {.said = said};
+	struct part part = {.verdict = verdict};
 	struct list mine = {0};
 	size_t n;
 
-	part.exact = said->kind == EXACT || (said->how && (same_words(said->how, "date") || same_words(said->how, "build")));
+	part.exact = verdict->kind == EXACT || (verdict->how && (same_words(verdict->how, "date") || same_words(verdict->how, "build")));
 	if (part.exact)
-		add_word(s->pool, &mine, plain(s->pool, said->version));
-	for (size_t i = 0; !part.exact && i < said->group.n; i++)
-		add_word(s->pool, &mine, plain(s->pool, said->group.in[i]));
-	part.lines = lines_of_updates(s->pool, source_of(s->data, s->v.system, said->source), &n);
+		add_word(s->pool, &mine, plain(s->pool, verdict->version));
+	for (size_t i = 0; !part.exact && i < verdict->group.n; i++)
+		add_word(s->pool, &mine, plain(s->pool, verdict->group.in[i]));
+	part.lines = lines_of_updates(s->pool, source_of(s->data, s->report.system, verdict->source), &n);
 	for (size_t i = 0; i < n; i++) {
 		struct line line = part.lines[i];
 
@@ -97,7 +97,7 @@ static struct part read_part(const struct state *s, struct said *said)
 			continue;
 		line.made -= SLACK / 2.0;
 		/* a kernel or a library (no port) that still runs says nothing about what was installed after it */
-		line.following = said->port ? line.following + SLACK / 2.0 : INFINITY;
+		line.following = verdict->port ? line.following + SLACK / 2.0 : INFINITY;
 		part.lines[part.n_lines++] = line;
 	}
 	return part;
@@ -132,41 +132,41 @@ static void find_fits(struct pool *pool, struct part *part, const struct spans *
 				add_word(pool, &part->fits, part->lines[k].version);
 }
 
-static void set_span(struct verdict *v, const struct spans *spans)
+static void set_span(struct report *report, const struct spans *spans)
 {
-	v->from = INFINITY;
-	v->to = -INFINITY;
+	report->from = INFINITY;
+	report->to = -INFINITY;
 	for (size_t i = 0; i < spans->n; i++) {
-		v->from = fmin(v->from, spans->in[i].from);
-		v->to = fmax(v->to, spans->in[i].to);
+		report->from = fmin(report->from, spans->in[i].from);
+		report->to = fmax(report->to, spans->in[i].to);
 	}
-	v->has_span = v->from > -INFINITY;
+	report->has_span = report->from > -INFINITY;
 }
 
 /* Parts the MAYBE of one program: what all packages miss that fit the time, and what none of them misses */
 static void guess_part(struct pool *pool, const struct part *part)
 {
-	struct said *said = part->said;
+	struct verdict *verdict = part->verdict;
 	struct list same = {0};
 
-	if (said->kind == EXACT || !said->about)
+	if (verdict->kind == EXACT || !verdict->about)
 		return;
 	for (size_t i = 0; i < part->fits.n; i++)
-		if (!said->has_weak || in_list(&said->weak, part->fits.in[i])) /* "weak": from an answer that a setting can change too */
+		if (!verdict->has_weak || in_list(&verdict->weak, part->fits.in[i])) /* "weak": from an answer that a setting can change too */
 			add_word(pool, &same, part->fits.in[i]);
 	if (!same.n) /* the program is from another time, or the owner set something */
 		return;
-	for (size_t i = 0; i < said->group.n; i++)
-		if (strstr(said->group.in[i], "esm")) /* those for subscribers of Ubuntu have no day */
-			add_word(pool, &same, said->group.in[i]);
-	for (size_t f = 0; f < said->about->n_fixes; f++) {
+	for (size_t i = 0; i < verdict->group.n; i++)
+		if (strstr(verdict->group.in[i], "esm")) /* those for subscribers of Ubuntu have no day */
+			add_word(pool, &same, verdict->group.in[i]);
+	for (size_t f = 0; f < verdict->about->n_fixes; f++) {
 		size_t missing = 0;
 
-		if (said->level[f] != MAYBE)
+		if (verdict->level[f] != MAYBE)
 			continue;
 		for (size_t i = 0; i < same.n; i++)
-			missing += is_missing(&said->about->fixes[f], same.in[i]);
-		said->guess[f] = missing == same.n ? GUESS_MISSING : !missing ? GUESS_FIXED : 0;
+			missing += is_missing(&verdict->about->fixes[f], same.in[i]);
+		verdict->guess[f] = missing == same.n ? GUESS_MISSING : !missing ? GUESS_FIXED : 0;
 	}
 }
 
@@ -175,7 +175,7 @@ static void guess_part(struct pool *pool, const struct part *part)
  * ones. Only two of the 26 were servers, so for servers nothing is proven. None had Debian.
  * It is wrong for a program that was installed or updated alone or held back, and for one in a container or on a computer
  * behind this one: often nothing seen from outside shows that. */
-void guess_by_update(struct state *s, struct said **list, size_t n)
+void guess_by_update(struct state *s, struct verdict **list, size_t n)
 {
 	struct part *parts = take(s->pool, n * sizeof(*parts));
 	struct span always = {-INFINITY, INFINITY};
@@ -186,15 +186,15 @@ void guess_by_update(struct state *s, struct said **list, size_t n)
 		if (parts[i].exact && parts[i].n_lines && !list[i]->through)
 			spans = narrow(s->pool, &spans, &parts[i]);
 	}
-	s->v.mixed = !spans.n;
+	s->report.mixed = !spans.n;
 	for (size_t i = 0; i < n; i++) {
 		find_fits(s->pool, &parts[i], &spans);
 		if (parts[i].n_lines && !parts[i].fits.n && !list[i]->through)
-			s->v.mixed = true;
+			s->report.mixed = true;
 	}
-	if (s->v.mixed)
+	if (s->report.mixed)
 		return;
-	set_span(&s->v, &spans);
+	set_span(&s->report, &spans);
 	for (size_t i = 0; i < n; i++)
 		guess_part(s->pool, &parts[i]);
 }

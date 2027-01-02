@@ -27,9 +27,9 @@ static void save_answers(struct work *w, const struct host *host)
 }
 
 /* Writes down what was found at one computer */
-void finish(struct work *w, struct host *host, struct verdict verdict)
+void finish(struct work *w, struct host *host, struct report report)
 {
-	struct result result = {host, verdict};
+	struct result result = {host, report};
 
 	pthread_mutex_lock(&w->lock);
 	w->finished++;
@@ -57,7 +57,7 @@ void finish(struct work *w, struct host *host, struct verdict verdict)
 static void look_at_target(struct work *w, const struct target *target)
 {
 	struct host host = {.ip = target->ip, .name = target->name, .single = target->single, .level = w->options.level};
-	struct verdict verdict = {.system = -1};
+	struct report report = {.system = -1};
 
 	if (target->problem)
 		host.unfinished = target->problem;
@@ -66,8 +66,8 @@ static void look_at_target(struct work *w, const struct target *target)
 	else
 		look_at(&host, w->ports, w->n_ports, w->udp_ports, w->n_udp_ports, &w->options);
 	if (host.n)
-		verdict = see(&host.pool, &w->data, host.answers, host.n);
-	finish(w, &host, verdict);
+		report = see(&host.pool, &w->data, host.answers, host.n);
+	finish(w, &host, report);
 	drop(&host.pool);
 }
 

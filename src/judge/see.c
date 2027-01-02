@@ -32,20 +32,20 @@ static void judge_shown(struct state *s, const struct seen *seen, const struct s
 	int port = seen->answer->port;
 	bool behind = starts_with(shown->source, "tomcat") && !on_port(s->tomcats, s->n_tomcats, port);
 	bool foreign = !strchr(shown->version, '-') && has(OTHERS, seen->text);
-	struct said said;
+	struct verdict verdict;
 
 	if (behind && has_own_port(s, port, shown))
 		return;
-	said = judge_version(s->pool, s->data, foreign ? -1 : s->v.system, shown->source, package_name(s->pool, shown->version), NULL, 0);
-	if (said.kind == UPSTREAM)
-		never_certain(&said);
-	said.through = is_passed_on(s->pool, seen, shown->source);
+	verdict = judge_version(s->pool, s->data, foreign ? -1 : s->report.system, shown->source, package_name(s->pool, shown->version), NULL, 0);
+	if (verdict.kind == UPSTREAM)
+		never_certain(&verdict);
+	verdict.through = is_passed_on(s->pool, seen, shown->source);
 	if (behind) { /* it can run on another computer */
-		lower_certainty(&said, MAYBE, MAYBE);
-		said.group = (struct list){0};
-		said.has_group = true;
+		lower_certainty(&verdict, MAYBE, MAYBE);
+		verdict.group = (struct list){0};
+		verdict.has_group = true;
 	}
-	set_said(s, port, seen->answer->udp, shown->source, said);
+	set_verdict(s, port, seen->answer->udp, shown->source, verdict);
 }
 
 /* Whether the versions that the answer shows allow this package */
@@ -88,38 +88,38 @@ static void judge_dates(struct state *s, const struct seen *seen)
 
 	for (size_t i = 0; i < n; i++) {
 		const char *source = dates[i].source;
-		struct said said;
+		struct verdict verdict;
 		int releases;
 
-		if (dates[i].system != s->v.system || !agrees(s->pool, seen, &dates[i]))
+		if (dates[i].system != s->report.system || !agrees(s->pool, seen, &dates[i]))
 			continue;
 		releases = count_releases(dates, n, source);
-		said = judge_version(s->pool, s->data, s->v.system, source, dates[i].version, NULL, 0);
-		said.how = "date";
+		verdict = judge_version(s->pool, s->data, s->report.system, source, dates[i].version, NULL, 0);
+		verdict.how = "date";
 		if (!s->confirmed || releases != 1) { /* other releases can have this date */
-			never_certain(&said);
-			said.kind = s->confirmed ? said.kind : UNSURE;
-			said.shared = releases > 1;
+			never_certain(&verdict);
+			verdict.kind = s->confirmed ? verdict.kind : UNSURE;
+			verdict.shared = releases > 1;
 		}
-		set_said(s, seen->answer->port, seen->answer->udp, source, said);
+		set_verdict(s, seen->answer->port, seen->answer->udp, source, verdict);
 	}
 }
 
 /* The build number of Redis and Valkey names the package exactly */
 static void judge_build(struct state *s, const struct seen *seen, const char *source)
 {
-	const char *version = built_package(s->pool, source_of(s->data, s->v.system, source), seen);
-	struct said said;
+	const char *version = built_package(s->pool, source_of(s->data, s->report.system, source), seen);
+	struct verdict verdict;
 
 	if (!version || !is_shown(seen, source, upstream(s->pool, version)))
 		return;
-	said = judge_version(s->pool, s->data, s->v.system, source, version, NULL, 0);
-	said.how = "build";
+	verdict = judge_version(s->pool, s->data, s->report.system, source, version, NULL, 0);
+	verdict.how = "build";
 	if (!s->confirmed) { /* another release can have the same package */
-		never_certain(&said);
-		said.kind = UNSURE;
+		never_certain(&verdict);
+		verdict.kind = UNSURE;
 	}
-	set_said(s, seen->answer->port, seen->answer->udp, source, said);
+	set_verdict(s, seen->answer->port, seen->answer->udp, source, verdict);
 }
 
 /* PostgreSQL names the line of its source code that refused. Some versions have it in common. */
@@ -133,15 +133,15 @@ static void judge_line(struct state *s, const struct seen *seen)
 	number = group(s->pool, seen->text, &match, 1);
 	for (size_t i = 0; i < s->data->n_lines; i++) {
 		const struct line_of_postgres *line = &s->data->lines[i];
-		const struct source *about = source_of(s->data, s->v.system, words(s->pool, "postgresql-%s", line->main));
-		struct said said;
+		const struct source *about = source_of(s->data, s->report.system, words(s->pool, "postgresql-%s", line->main));
+		struct verdict verdict;
 
 		if (!about || !line->n || !same_words(line->line, number))
 			continue;
-		said = judge_version(s->pool, s->data, s->v.system, about->name, line->versions[0], line->versions + 1, line->n - 1);
-		never_certain(&said);
-		said.how = "line";
-		set_said(s, seen->answer->port, seen->answer->udp, about->name, said);
+		verdict = judge_version(s->pool, s->data, s->report.system, about->name, line->versions[0], line->versions + 1, line->n - 1);
+		never_certain(&verdict);
+		verdict.how = "line";
+		set_verdict(s, seen->answer->port, seen->answer->udp, about->name, verdict);
 	}
 }
 
@@ -150,12 +150,12 @@ static void judge_hidden_php(struct state *s, int port)
 {
 	if (has_family(s, port, "php") || !is_behind(s, port))
 		return;
-	for (size_t i = 0; i < s->data->n_sources[s->v.system]; i++) {
-		struct source *about = &s->data->sources[s->v.system][i];
-		struct said said;
+	for (size_t i = 0; i < s->data->n_sources[s->report.system]; i++) {
+		struct source *about = &s->data->sources[s->report.system][i];
+		struct verdict verdict;
 
-		if (has("\\Aphp\\d\\.\\d\\z", bytes(about->name)) && !has_family(s, port, "php") && judge_release(s->pool, about, NULL, NULL, &said))
-			set_said(s, port, false, about->name, said);
+		if (has("\\Aphp\\d\\.\\d\\z", bytes(about->name)) && !has_family(s, port, "php") && judge_release(s->pool, about, NULL, NULL, &verdict))
+			set_verdict(s, port, false, about->name, verdict);
 	}
 }
 
@@ -182,16 +182,16 @@ static void judge_by_release(struct state *s)
 /* Takes back what only holds if the whole computer is of this release */
 static void lower_doubtful(struct state *s, bool proof)
 {
-	for (size_t i = 0; i < s->v.n; i++) {
-		struct said *said = &s->v.said[i];
+	for (size_t i = 0; i < s->report.n; i++) {
+		struct verdict *verdict = &s->report.verdicts[i];
 
-		if (!s->confirmed || s->v.apart) /* an exact package may be in a container: it says nothing about the other services */
-			for (size_t f = 0; said->about && f < said->about->n_fixes; f++)
-				if (said->level[f] == LIKELY)
-					said->level[f] = MAYBE;
+		if (!s->confirmed || s->report.apart) /* an exact package may be in a container: it says nothing about the other services */
+			for (size_t f = 0; verdict->about && f < verdict->about->n_fixes; f++)
+				if (verdict->level[f] == LIKELY)
+					verdict->level[f] = MAYBE;
 		if (!proof) {
-			lower_certainty(said, LIKELY, MAYBE);
-			said->kind = said->kind == EXACT ? UNSURE : said->kind;
+			lower_certainty(verdict, LIKELY, MAYBE);
+			verdict->kind = verdict->kind == EXACT ? UNSURE : verdict->kind;
 		}
 	}
 }
@@ -208,41 +208,41 @@ static bool has_voice(const struct voice *voices, size_t n, int port)
  * its own port. */
 static void guess_rest(struct state *s, bool proof)
 {
-	const struct voice *voices = s->votes.voices[s->v.system];
-	size_t n_voices = s->votes.n_voices[s->v.system], n = 0;
-	struct said **list;
+	const struct voice *voices = s->votes.voices[s->report.system];
+	size_t n_voices = s->votes.n_voices[s->report.system], n = 0;
+	struct verdict **list;
 	bool whole;
 
 	if (!n_voices)
 		return;
-	whole = !s->v.apart && ((proof && s->confirmed) || are_apart(s->pool, voices, n_voices));
-	list = take(s->pool, s->v.n * sizeof(*list));
-	for (size_t i = 0; i < s->v.n; i++)
-		if (whole || has_voice(voices, n_voices, s->v.said[i].port))
-			list[n++] = &s->v.said[i];
+	whole = !s->report.apart && ((proof && s->confirmed) || are_apart(s->pool, voices, n_voices));
+	list = take(s->pool, s->report.n * sizeof(*list));
+	for (size_t i = 0; i < s->report.n; i++)
+		if (whole || has_voice(voices, n_voices, s->report.verdicts[i].port))
+			list[n++] = &s->report.verdicts[i];
 	guess_by_update(s, list, n);
 }
 
-struct verdict see(struct pool *pool, const struct data *data, struct answer *answers, size_t n)
+struct report see(struct pool *pool, const struct data *data, struct answer *answers, size_t n)
 {
 	struct state s = {.pool = pool, .data = data};
 	bool proof;
 
 	s.seen = read_answers(pool, answers, n, &s.n_seen);
 	s.tomcats = direct_ports(&s, &s.n_tomcats);
-	s.v.system = which_release(&s);
+	s.report.system = which_release(&s);
 	s.confirmed = confirm_release(&s);
-	s.v.apart = is_mixed(&s);
+	s.report.apart = is_mixed(&s);
 	for (size_t i = 0; i < s.n_seen; i++)
 		for (size_t k = 0; k < s.seen[i].n_shown; k++)
 			judge_shown(&s, &s.seen[i], &s.seen[i].shown[k]);
-	if (s.v.system >= 0)
+	if (s.report.system >= 0)
 		judge_by_release(&s);
-	proof = s.v.system >= 0 && (s.votes.proof[s.v.system] || (s.confirmed && s.votes.dates[s.v.system]));
+	proof = s.report.system >= 0 && (s.votes.proof[s.report.system] || (s.confirmed && s.votes.dates[s.report.system]));
 	lower_doubtful(&s, proof);
-	if (s.v.system >= 0)
+	if (s.report.system >= 0)
 		guess_rest(&s, proof);
-	return s.v;
+	return s.report;
 }
 
 /* Makes every pattern ready, so that a wrong one shows at once */

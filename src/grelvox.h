@@ -184,7 +184,7 @@ struct list {
 };
 
 /* What is known about one program behind one port. Port 0: the kernel or a library. */
-struct said {
+struct verdict {
 	int port;
 	bool udp;
 	const char *source;
@@ -199,9 +199,9 @@ struct said {
 	const char *least, *below;
 };
 
-struct verdict {
+struct report {
 	int system; /* -1: not known */
-	struct said *said;
+	struct verdict *verdicts;
 	size_t n;
 	bool torn; /* its services show exact packages of different systems */
 	bool apart; /* something in it belongs to another release, as in a container */
@@ -209,7 +209,7 @@ struct verdict {
 	double from, to; /* when the last update probably was; infinite at an open end */
 };
 
-struct verdict see(struct pool *pool, const struct data *data, struct answer *answers, size_t n);
+struct report see(struct pool *pool, const struct data *data, struct answer *answers, size_t n);
 void check_rules(void);
 
 /* ---- ports.c: which ports belong together ---- */
@@ -280,7 +280,7 @@ void read_host(struct host *host, const struct json *from);
 
 struct result {
 	struct host *host;
-	struct verdict verdict;
+	struct report report;
 };
 
 struct totals {

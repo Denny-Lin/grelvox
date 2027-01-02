@@ -125,10 +125,10 @@ static void rate(struct fix *fix, const struct ratings *ratings, bool ubuntu)
 	fix->cvss = -1;
 	fix->exploited = ratings->n_attacks && bsearch(&key, ratings->attacks, ratings->n_attacks, sizeof(key), by_rated);
 	if (about && about->kind == LIST && about->n == 2) {
-		const struct json *said = &about->in[0], *score = &about->in[1];
+		const struct json *given = &about->in[0], *score = &about->in[1];
 
-		for (int i = 0; said->kind == WORDS && i < SEVERITIES; i++)
-			if (!strcmp(said->words.p, severity_word[i]))
+		for (int i = 0; given->kind == WORDS && i < SEVERITIES; i++)
+			if (!strcmp(given->words.p, severity_word[i]))
 				word = i;
 		if (score->kind == NUMBER && score->number >= 0 && score->number <= 10) {
 			fix->cvss = score->number;

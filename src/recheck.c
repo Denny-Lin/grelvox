@@ -61,7 +61,7 @@ static void recheck_one(struct work *w, const struct place *from, size_t n)
 	} else {
 		list_open(&host);
 	}
-	finish(w, &host, host.n ? see(&host.pool, &w->data, host.answers, host.n) : (struct verdict){.system = -1});
+	finish(w, &host, host.n ? see(&host.pool, &w->data, host.answers, host.n) : (struct report){.system = -1});
 	drop(&host.pool);
 }
 
