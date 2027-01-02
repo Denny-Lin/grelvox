@@ -4,9 +4,10 @@
 
 It has to be of today and to hold all four releases. Compared with the file before, neither a package nor a whole release
 may lose or change much, because a server that gives half an answer must not make holes look closed. A usual day takes
-away up to three repairs in all four releases together, and changes none; if the file before is older, more days are
-allowed more. A server that stands still must not bring back an older state either: then the newest versions of the
-packages go back. What is refused for three days comes from the distribution itself, and is taken.
+away up to three repairs in all four releases together, and changes none. If the file before is older, more is allowed,
+up to seven times as much, so that most of what a distribution really did is taken after some days. A server that stands
+still must not bring back an older state either: then the newest versions of the packages go back, and after three days
+only one package for each release may do that together with its repairs. What is still refused needs "accept" by hand.
 """
 import datetime
 import functools
@@ -33,23 +34,23 @@ def entries(about, part):
     return found if isinstance(found, dict) else dict.fromkeys(found)
 
 
-def compare(name, now, before, real=()):
-    """What is wrong with one list, seen from the one before: (fault or None, how many it lost, are different, went back).
+def compare(name, now, before, real, days):
+    """What is wrong with one list, seen from the one of so many days before: (fault or None, how many it lost, are different, went back).
     A repair that now has another version is fine for a package if that version is a real one, and not an older one."""
     lost = len(before.keys() - now.keys())
     other = [k for k in before if k in now and now[k] != before[k]]
     odd = sum(now[k] not in real for k in other)
     back = sum(bool(real) and older(now[k], before[k]) for k in other)
     fault = None
-    if lost > max(2, len(before) // 20) or (len(before) > 1 and not now):
+    if lost > max(2, len(before) // 20) * days or (len(before) > 1 and not now):
         fault = "%s: %d of %d are gone" % (name, lost, len(before))
-    elif odd > max(5, len(before) // 10):
+    elif odd > max(5, len(before) // 10) * days:
         fault = "%s: %d of %d are different" % (name, odd, len(before))
-    elif " linux " not in name and len(now) - len(before) > max(100, len(before) // 2):  # one version of it repairs hundreds
+    elif " linux " not in name and len(now) - len(before) > max(100, len(before) // 2) * days:  # one version of it repairs hundreds
         fault = "%s: %d, and only %d before" % (name, len(now), len(before))
-    elif back > 2:
+    elif back > 2 * days:
         fault = "%s: %d of %d went back to an older version" % (name, back, len(before))
-    elif real and " linux " not in name and len(other) > max(20, len(before) // 2):
+    elif real and " linux " not in name and len(other) > max(20, len(before) // 2) * days:
         fault = "%s: %d of %d have another version" % (name, len(other), len(before))
     return fault, lost, len(other), back
 
@@ -67,7 +68,8 @@ def faults(new, old, today):
         yield "it is of %r, not of today" % date
     days = 1  # between the two files
     if old.get("about", {}).get("date", "") < date <= today.isoformat() and old.get("about"):
-        days = (datetime.date.fromisoformat(date) - datetime.date.fromisoformat(old["about"]["date"])).days
+        days = min((datetime.date.fromisoformat(date) - datetime.date.fromisoformat(old["about"]["date"])).days, 7)
+    soon = datetime.datetime.combine(today + datetime.timedelta(days=2), datetime.time(), datetime.timezone.utc).timestamp()
     earlier = {}
     for name, key in (("Ubuntu", "newest"), ("Debian", "debian")):
         last, before = new.get("about", {}).get(key, ""), old.get("about", {}).get(key, "")
@@ -82,7 +84,7 @@ def faults(new, old, today):
     for system, least in LEAST.items():
         now, before = new.get(system, {}), old.get(system, {})
         behind = [source for source in before.keys() & now.keys() if older(newest(now[source].get("past") or ()), newest(before[source].get("past") or ()))]
-        if len(behind) > (0 if earlier["Ubuntu" if system in ("jammy", "noble") else "Debian"] else 2 * days):
+        if len(behind) > (0 if earlier["Ubuntu" if system in ("jammy", "noble") else "Debian"] else 2 if days <= 3 else 3):
             yield "%s: the newest version of %s is gone" % (system, ", ".join(sorted(behind)[:5]))
         zero = [cve for about in now.values() for cve, version in about["fixed"].items() if version.split(":", 1)[-1] in ("", "0")]
         if zero:
@@ -92,11 +94,16 @@ def faults(new, old, today):
         lost = sum(cve not in known.get(source, ()) for source, cve in was)
         if lost > len(was) / 2:
             yield "%s: %d of %d holes that had no repair are not named any more" % (system, lost, len(was))
-        for source in before.keys() & now.keys():
+        withdrawn = []
+        for source in sorted(before.keys() & now.keys()):
             gone = set(before[source].get("past", ())) - set(now[source].get("past", ()))
             lost = sorted(cve for cve, version in before[source]["fixed"].items() if cve not in now[source]["fixed"] and version in gone)
-            if lost and days <= 3:
-                yield "%s %s: the repair of %s is gone, and its version %s as well" % (system, source, lost[0], before[source]["fixed"][lost[0]])
+            withdrawn += [(system, source, lost[0], before[source]["fixed"][lost[0]])] if lost else []
+            late = [version for part in ("times", "secure") for version, when in entries(now[source], part).items() if when and when > soon]
+            if late:
+                yield "%s %s: the day of version %s is still to come" % (system, source, late[0])
+        if len(withdrawn) > (0 if days <= 3 else 1):
+            yield "%s %s: the repair of %s is gone, and its version %s as well" % withdrawn[0]
         repairs = sum(len(about["fixed"]) for about in now.values())
         if repairs < least:
             yield "%s: only %d repairs" % (system, repairs)
@@ -108,7 +115,7 @@ def faults(new, old, today):
             all_lost = few_lost = all_other = all_back = 0
             for source in before.keys() & now.keys():
                 real = {*now[source].get("versions", ()), *now[source].get("past", ())} if part == "fixed" else ()
-                fault, lost, other, back = compare("%s %s %s" % (system, source, part), entries(now[source], part), entries(before[source], part), real)
+                fault, lost, other, back = compare("%s %s %s" % (system, source, part), entries(now[source], part), entries(before[source], part), real, days)
                 if fault:
                     yield fault
                 all_lost += lost

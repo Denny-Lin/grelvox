@@ -14,7 +14,7 @@ Output:
                      "pro": {CVE: version that only Ubuntu Pro gets}}},
  "severity": {CVE: [what Ubuntu thinks of it or None, base score of CVSS 3 or None]}, "exploited": [CVE that is used in attacks],
  "about": {"date": the day of the download, "newest" and "debian": the days of the last news from Ubuntu and from Debian,
-           "from": whose data it is}}
+           "attacks": the day of the list of attacks, "from": whose data it is}}
 "notices" is the second opinion for Ubuntu (USN).
 """
 import bz2
@@ -70,6 +70,7 @@ LAUNCHPAD = "https://api.launchpad.net/1.0/ubuntu"
 POSTGRES = ["https://raw.githubusercontent.com/postgres/postgres/%s", "https://cdn.jsdelivr.net/gh/postgres/postgres@%s"]
 STALE = 30  # days. A list without news for longer stands still. Around New Year up to 20 are usual
 ENOUGH = {"entries": 30000, "definitions": 10000, "advisories": 500, "list": 1000}  # shorter ones are broken off
+TAKEN_BACK = 50  # so many severities can go away on a usual day
 WORDS = ("critical", "high", "medium", "low", "negligible")
 bad, told = collections.Counter(), set()  # for how many files in a row a site gave nothing, and lines that were printed
 
@@ -209,6 +210,11 @@ def newest(days):
     return max((day_[:10] for day_ in days if day_[:10] <= ago(-1)), default="")
 
 
+def is_past(when):
+    """A typing error in a year must not make an old version look like a new one."""
+    return when <= (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).timestamp()
+
+
 def fresh(*days, limit=None):
     """The last of these days. A list that stands still is as bad as none."""
     last = newest(days)
@@ -288,13 +294,14 @@ def ubuntu(data, wanted, until=""):
                     mine[source] = {"version": fixed[-1]}
                 notice["cves"].update(c["id"] for c in one.get("database_specific", {}).get("cves_map", {}).get("cves", []))
         if entry["id"].startswith("UBUNTU-CVE-"):
-            changed.add(entry.get("modified", "")[:10])
+            changed.add(str(entry.get("modified") or "")[:10])
             out.severity[entry["id"][7:]] = severity(entry)
             continue
-        noticed.add(entry["published"][:10])
-        if notice["releases"]:
+        with contextlib.suppress(KeyError, ValueError, AttributeError):  # one without a day
             notice["timestamp"] = datetime.datetime.fromisoformat(entry["published"].replace("Z", "+00:00")).timestamp()
-            out.notices[entry["id"][4:]] = notice
+            noticed.add(entry["published"][:10])
+            if notice["releases"]:
+                out.notices[entry["id"][4:]] = notice
     many(range(seen), "entries")
     # Google changes "modified" also when it only reads the same entry again.
     out.newest = min(fresh(*changed), fresh(*noticed))
@@ -339,13 +346,13 @@ def google(data):
     """The same from Google's collection"""
     out, days = collections.defaultdict(dict), set()
     for entry in entries(data, "DEBIAN-CVE-"):
-        days.add(entry["published"][:10])
+        days.add(str(entry.get("published") or "")[:10])
         for one in entry.get("affected", []):
             system = {"Debian:12": "bookworm", "Debian:13": "trixie"}.get(one["package"]["ecosystem"])
             if system:
                 found = tracker(system, (fixes(one) or [None])[-1])
                 out[one["package"]["name"]].setdefault(entry["id"][7:], {"releases": {}})["releases"].update(found["releases"])
-    fresh(*days)
+    fresh(*days, limit=7)  # there are new CVEs every day
     return many(out)
 
 
@@ -355,7 +362,7 @@ def google_advisories(data, kind):
     return "\n".join("[%s] %s\n%s" % (datetime.datetime.fromisoformat(entry["published"][:10]).strftime("%d %b %Y"), entry["id"],
                                      "".join("\t[%s] - %s %s\n" % (names[one["package"]["ecosystem"]], one["package"]["name"], version)
                                              for one in entry.get("affected", []) if one["package"]["ecosystem"] in names for version in fixes(one)[-1:]))
-                     for entry in many(list(entries(data, kind + "-")), "advisories"))
+                     for entry in many(list(entries(data, kind + "-")), "advisories") if re.match(r"\d{4}-\d\d-\d\d", str(entry.get("published"))))
 
 
 def tracked(data):
@@ -424,7 +431,9 @@ def dates(system, source, versions):
                 out = {}
                 for name, date in found:
                     with contextlib.suppress(ValueError):  # old entries have dates that cannot be read
-                        out.setdefault(int(email.utils.parsedate_to_datetime(date).timestamp()), name)
+                        when = int(email.utils.parsedate_to_datetime(date).timestamp())
+                        if is_past(when):
+                            out.setdefault(when, name)
                 return out
     return {}
 
@@ -503,7 +512,7 @@ def came(system, source, made, debian, before=None):
         if found is None and version in before.get("times", {}) and version in before.get("secure", {}):
             times[version], secure[version] = before["times"][version], before["secure"][version]
             continue
-        parts = (found or {}).get(version, {})
+        parts = {part: when for part, when in (found or {}).get(version, {}).items() if is_past(when)}
         if not parts and date is None:
             continue
         # Some take a package of Debian before its point release, from the part with proposed updates.
@@ -686,9 +695,9 @@ def main():
     severities = {cve: about for cve, about in severities.items() if cve in repaired}
     known = {cve: about for cve, about in earlier.get("severity", {}).items() if cve in repaired}
     gone = [cve for cve, about in known.items() if any(was is not None and now is None for was, now in zip(about, severities.get(cve, (None, None))))]
-    for cve in gone:  # without this, another form of them would stop the repairs too
-        severities[cve] = [was if now is None else now for was, now in zip(known[cve], severities.get(cve, (None, None)))]
-    if len(gone) > 50:
+    if len(gone) > TAKEN_BACK:  # without this, another form of them would stop the repairs too
+        for cve in gone:
+            severities[cve] = [was if now is None else now for was, now in zip(known[cve], severities.get(cve, (None, None)))]
         instead("the earlier file for %d severities" % len(gone), "they are gone")
     out["severity"] = {cve: about for cve, about in severities.items() if any(one is not None for one in about)}
     try:

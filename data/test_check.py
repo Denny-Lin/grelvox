@@ -147,11 +147,11 @@ def newest_everywhere(data):
     about["fixed"] = dict.fromkeys(about["fixed"], check.newest(about["past"]))
 
 
-def new_postgres(data):
+def new_postgres(data, system="jammy", source="postgresql-14", version="14.99-0ubuntu0.22.04.1"):
     """A new version came, and no site told its line."""
-    about = data["jammy"]["postgresql-14"]
+    about = data[system][source]
     for part in ("past", "versions"):
-        about[part] = [*about[part], "14.99-0ubuntu0.22.04.1"]
+        about[part] = [*about[part], version]
 
 
 def pro_kernel(data):
@@ -187,6 +187,38 @@ def one_each(part, number, value=None, least=60):
             else:
                 about[part].remove(first)
     return change
+
+
+def first_repairs(data, number=150):
+    """A package that had one repair gets many."""
+    about = data["noble"]["tomcat10"]
+    about["fixed"] = {**about["fixed"], **{"CVE-1999-%d" % i: max(about["versions"]) for i in range(number)}}
+
+
+def withdrawn(data):
+    """The newest update of a package with its nine repairs"""
+    about = data["jammy"]["openssh"]
+    last = about["past"][0] if len(about["past"]) == 1 else check.newest(about["past"])
+    for part in ("past", "versions"):
+        about[part] = [version for version in about[part] if version != last]
+    for cve in [cve for cve in sorted(about["fixed"])[::-1] if cve != "CVE-2024-6387"][:9]:
+        del about["fixed"][cve]
+
+
+def other_times(data):
+    """Eight versions of a package came an hour later."""
+    about = data["jammy"]["openssh"]["times"]
+    about.update({version: about[version] + 3600 for version in sorted(about)[:8]})
+
+
+def other_repairs(data):
+    """Nearly all repairs of a package come with its last version."""
+    about = data["jammy"]["openssh"]
+    about["fixed"] = {cve: version if cve == "CVE-2024-6387" else check.newest(about["past"]) for cve, version in about["fixed"].items()}
+
+
+def attacked(data, number):
+    data["exploited"] = [*data["exploited"], *["CVE-1999-%d" % i for i in range(number)]]
 
 
 def young(data, version="6.8.0-31.31"):
@@ -257,7 +289,8 @@ BROKEN = {
     "two repairs less in some packages": two_each, "four repairs of a package went back": some_back(4, "apache2"), "two repairs in some packages went back": some_back(2, "apache2", "bind9", "openssh", "nginx"),
     "the newest versions of three packages gone": before(3, repairs=0), "one version and a day less": lambda data: before(1, repairs=0, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
     "the state of yesterday": lambda data: before(1, newest=ago(data, "newest", 1), debian=ago(data, "debian", 1))(data),
-    "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "five repairs less": some_lost(5), "one version less in forty packages": one_each("versions", 40, least=3), "seven repairs went back": one_each("fixed", 9, first_of, least=3), "all holes critical": rated(lambda i, word, score: ["critical", score]),
+    "all repairs in the newest version": newest_everywhere, "a new PostgreSQL without its line": new_postgres, "the same in Debian": lambda data: new_postgres(data, "trixie", "postgresql-17", "17.99-0+deb13u1"),
+    "a version of next year": lambda data: data["bookworm"]["samba"]["times"].update({max(data["bookworm"]["samba"]["times"]): 1893456000}), "a tenth of the severities gone": rated(lambda i, word, score: [None, None] if i % 10 == 0 else [word, score]), "five repairs less": some_lost(5), "one version less in forty packages": one_each("versions", 40, least=3), "seven repairs went back": one_each("fixed", 9, first_of, least=3), "all holes critical": rated(lambda i, word, score: ["critical", score]),
     "all scores the same": rated(lambda i, word, score: [word, 5.1]), "every hole used in attacks": lambda data: data.update(exploited=sorted({*data["exploited"], *data["severity"]})),
     "no severity": lambda data: data.pop("severity"), "no list of attacks": lambda data: data.pop("exploited"), "a short list of attacks": lambda data: data.update(exploited=["CVE-2023-44487"]),
     "no words of Ubuntu": lambda data: data.update(severity={**{cve: [None, score] for cve, (_, score) in data["severity"].items()}, "CVE-2024-6387": ["high", 8.1]}),
@@ -296,6 +329,16 @@ def main():
         missed += not right
         print("ok   " if right else "WRONG", "the first file:", name)
     for name, days, change, fine in (("twelve repairs less after five days", 5, some_lost(12), True), ("twelve after two", 2, some_lost(12), False), ("a version withdrawn for four days", 4, before(1, repairs=1), True),
+                                     ("two versions withdrawn for a month", 30, before(2, repairs=1), False), ("the state of some days ago after a month", 30, before(5), False), ("three packages went back after four days", 4, before(3, repairs=0), True),
+                                     ("four packages went back after a month", 30, before(4, repairs=0), False), ("three packages went back after three days", 3, before(3, repairs=0), False),
+                                     ("four repairs of a package went back after two days", 2, some_back(4, "apache2"), True), ("fifteen after a month", 30, some_back(15, "apache2"), False),
+                                     ("an update withdrawn with nine repairs for a week", 7, withdrawn, True), ("for two days", 2, withdrawn, False), ("eight other times in two days", 2, other_times, True), ("in one day", 1, other_times, False),
+                                     ("other repairs of a package in two days", 2, other_repairs, True), ("other repairs in one day", 1, other_repairs, False),
+                                     ("a program that is new for the data", 1, first_repairs, False), ("the same after two days", 2, first_repairs, True), ("much more after a month", 30, lambda data: first_repairs(data, 800), False),
+                                     ("all holes critical after a month", 30, rated(lambda i, word, score: ["critical", score]), False), ("many other words in two days", 2, rated(lambda i, word, score: ["negligible", score] if i % 12 == 0 else [word, score]), True),
+                                     ("the same in one day", 1, rated(lambda i, word, score: ["negligible", score] if i % 12 == 0 else [word, score]), False),
+                                     ("thirty new attacks in two days", 2, lambda data: attacked(data, 30), True), ("thirty in one day", 1, lambda data: attacked(data, 30), False),
+                                     ("seventy versions less in three days", 3, one_each("versions", 70, least=3), True), ("seventy in two days", 2, one_each("versions", 70, least=3), False),
                                      ("a version withdrawn for three days", 3, before(1, repairs=1), False), ("a file before without a day", None, lambda data: None, True),
                                      ("seven repairs went back in two days", 2, one_each("fixed", 9, first_of, least=3), True), ("a hundred and ten repairs with other versions in two days", 2, one_each("fixed", 110, last_of, least=1), True),
                                      ("a hundred and ten in one day", 1, one_each("fixed", 110, last_of, least=1), False)):

@@ -88,7 +88,8 @@ class World:
             yield {"id": "UBUNTU-" + cve, "published": self.iso(1), "modified": self.iso(shift=late), "affected": rows, "severity": self.severity[cve]}
         for i, severity in enumerate(self.odd):
             yield {"id": "UBUNTU-CVE-2024-9%d" % i, "published": self.iso(1), "modified": "2072-01-01T00:00:00Z", "affected": [], "severity": severity}
-        yield {"id": "USN-9-9", "published": "2072-01-01T00:00:00Z", "affected": []}
+        yield {"id": "UBUNTU-CVE-2024-99", "published": None, "modified": None, "affected": []}
+        yield from ({"id": "USN-9-%d" % i, "affected": [], **more} for i, more in enumerate(({"published": "2072-01-01T00:00:00Z"}, {"published": None}, {"published": "soon"}, {})))
         for name, number, cves in self.notices():
             rows = [affected(system, source, [version(system, number)]) for system, source in places]
             if name == "1-1":  # also in the archive of Ubuntu Pro, with another version
@@ -127,6 +128,7 @@ class World:
             return [{"package": {"ecosystem": "Debian:" + NAMES[system], "name": source}, "ranges": [{"events": [{"introduced": "0"}] + ([{"fixed": version(system, number)}] if number else [])}]}
                     for system in DEBIAN for source in SOURCES + ["other"] if advisory is False or source != "redis"]
         out = [{"id": "DEBIAN-" + cve, "published": self.iso(shift=-3), "modified": self.iso(shift=late), "affected": affected(number)} for cve, number in self.repairs.items()]
+        out += [{"id": "DEBIAN-CVE-2024-9%d" % i, "affected": [], "published": one} for i, one in enumerate(("2072-01-01T00:00:00Z", None))] + [{"id": "DSA-9-8", "affected": [], "published": None}]
         return out + [{"id": name, "published": self.iso(number), "modified": self.iso(shift=late), "affected": affected(number, True)} for name, number in self.advisories("DSA") + self.advisories("DLA")]
 
     def advisories(self, kind):
@@ -201,7 +203,10 @@ class World:
         raise AssertionError("nobody asks there: " + url)
 
 
-def make(earlier=None, out=(), broken=None, least=None):
+SAID = io.StringIO()  # what the last run printed
+
+
+def make(earlier=None, out=(), broken=None, least=None, taken_back=0):
     """(patch data, or Down if it ends without, how often each site was asked, the seconds that it took). "out": sites that do not answer.
     "broken": {site: what it does to the good page}"""
     asked, clock = collections.Counter(), [0]
@@ -220,9 +225,12 @@ def make(earlier=None, out=(), broken=None, least=None):
 
     def sleep(seconds):
         clock[0] += seconds
-    given = {name: getattr(patches, name) for name in ("fetch", "time", "ENOUGH")}
+    given = {name: getattr(patches, name) for name in ("fetch", "time", "ENOUGH", "TAKEN_BACK")}
     patches.fetch, patches.time = fetch, types.SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0])
     patches.ENOUGH = least or {"entries": 5, "definitions": 3, "advisories": 1, "list": 2}
+    patches.TAKEN_BACK = taken_back
+    SAID.seek(0)
+    SAID.truncate()
     patches.bad.clear()
     patches.told.clear()
     with tempfile.TemporaryDirectory() as folder:
@@ -233,7 +241,7 @@ def make(earlier=None, out=(), broken=None, least=None):
         before = sys.argv, sys.stdin
         sys.argv, sys.stdin = ["patches.py", *paths], io.StringIO("".join("- %s -\n" % source for source in SOURCES))
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(SAID):
                 patches.main()
             with open(paths[0]) as file:
                 return json.load(file), asked, clock[0]
@@ -292,6 +300,31 @@ def main():
         late = max(one["timestamp"] for one in found.values()) - datetime.datetime.fromisoformat(WORLD.iso(shift=-20)).timestamp()
         return bz2.compress(json.dumps({name: {**one, "timestamp": one["timestamp"] - late} for name, one in found.items()}).encode())
 
+    def two_days_late(url, page):
+        """An archive that gets each notice two days later than the list of notices"""
+        return WORLD.archive("xz", "./", [{**entry, "published": WORLD.iso(2, shift=-2)} if entry["id"] == "USN-2-1" else entry for entry in WORLD.ubuntu()])
+
+    def wrong_year(url, page):
+        """The last update of Debian with a typing error in its year"""
+        return TODAY.strftime("[%d %b %Y] D-7-7 another\n").encode() + re.sub(rb"\[(\d\d \w{3}) \d{4}\] (D[SL]A-2-1)", rb"[\1 2072] \2", page)
+
+    def old_google(url, page):
+        """A collection of Debian that got nothing new for two weeks"""
+        return page if "Debian" not in url else WORLD.archive("zip", "", [{**entry, "published": WORLD.iso(shift=-14)} if entry["id"].startswith("DEBIAN-CVE-") else entry for entry in WORLD.google()])
+
+    def wrong_log(url, page):
+        """The same in the changelogs"""
+        return page and re.sub(rb"(  \w{3}, \d\d \w{3}) \d{4} ", rb"\1 2072 ", page, count=1)
+
+    def still_to_come(data):
+        days = [when for system in NAMES for about in data[system].values() for part in ("made", "times", "secure") for when in about.get(part, {}).values()]
+        days += [int(when) for system in NAMES for about in data[system].values() for when in about.get("dates", {})]
+        return max(filter(None, days)) > TODAY.timestamp()
+
+    def said(words, **how):
+        make(good, **how)
+        return ("INSTEAD " + words) in SAID.getvalue()
+
     def unrated(url, page):
         """Another name for the kinds of severity"""
         return WORLD.archive("xz", "./", [{**entry, "severity": [{"type": "X", "score": "high"}]} for entry in WORLD.ubuntu()])
@@ -324,6 +357,13 @@ def main():
         "how bad the holes are": good["severity"] == {"CVE-2024-1": ["high", 8.1], "CVE-2024-2": [None, 6.1], "CVE-2024-4": ["medium", None]} and good["exploited"] == ["CVE-2024-2"] and good["about"]["attacks"] == WORLD.iso(shift=-10)[:10],
         "published scores": {vector: patches.score("CVSS:3.%s" % vector) for vector in SCORES} == SCORES and patches.score("CVSS:4.0/AV:N/AC:L") is None and patches.score("AV:N/AC:L/Au:N/C:P/I:P/A:P") is None,
         "other names for the kinds of severity": same(broken={CANONICAL[0]: unrated}),
+        "only Google has the advisories": make(out=["salsa.debian.org"])[0]["bookworm"]["openssh"] == good["bookworm"]["openssh"],
+        "Google's collection of Debian stands still": make(good, out=[sites["tracker"], sites["oval"]], broken={GOOGLE: old_google})[0] is patches.Down and make(good, out=[sites["tracker"], sites["oval"]])[0] is not patches.Down,
+        "one severity that was taken back": make({**good, "severity": {"CVE-2024-1": ["high", 9.9], "CVE-2024-2": ["low", 1.0], "CVE-2000-7": ["low", 1.0]}}, taken_back=1)[0]["severity"] == good["severity"],
+        "a typing error in the year of an update": not still_to_come(make(good, broken={"salsa.debian.org": wrong_year})[0]) and not still_to_come(make(good, broken={"changelogs.ubuntu.com": wrong_log})[0]) and not still_to_come(good),
+        "without that error": same(broken={"salsa.debian.org": lambda url, page: page}), "an archive that is two days late": make(good, broken={CANONICAL[0]: two_days_late})[0]["about"]["newest"] == WORLD.iso(2, shift=-2)[:10] and not said("an archive", broken={CANONICAL[0]: two_days_late}),
+        "the log tells what was used instead": said("an archive of Ubuntu without the last notices because", broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], behind))
+        and said("the earlier file for 3 severities because", broken=dict.fromkeys([CANONICAL[0], "codeload.github.com", GOOGLE], unrated)) and not said(""),
         "a score that changed while the word is gone": make({**good, "severity": {"CVE-2024-1": ["high", 9.9], "CVE-2024-2": ["low", 1.0]}})[0]["severity"] == {**good["severity"], "CVE-2024-2": ["low", 6.1]},
         "a list of attacks that is old or short": not refused(patches.attacks, {"dateReleased": WORLD.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 1000}) and refused(patches.attacks, {"dateReleased": PAST.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 1000})
         and refused(patches.attacks, {"dateReleased": WORLD.iso(), "vulnerabilities": [{"cveID": "CVE-1"}] * 999}),

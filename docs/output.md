@@ -48,7 +48,7 @@ A small example:
 | `probably_fixed` | `true`: only possible, and the time of the last update says that the repair is probably there. Always with `maybe`. |
 | `fixed_in` | The first version of the package that has the repair |
 | `severity` | `critical`, `high`, `medium`, `low` or `negligible`; `null` if nobody did, or only with CVSS 4, or if the patch data is from before January 2027 |
-| `severity_from` | `Ubuntu`: its own word, which fits how Ubuntu builds the program. `CVSS`: the word that belongs to the score in `cvss` (9 critical, 7 high, 4 medium, 0 negligible). Ubuntu comes first on a computer with Ubuntu, and CVSS on one with Debian, which gives no word of its own. `null` if `severity` is. |
+| `severity_from` | `Ubuntu`: its own word, which fits how Ubuntu builds the program. `CVSS`: the word that belongs to the score in `cvss` (9 critical, 7 high, 4 medium, 0 negligible). Ubuntu comes first on a computer with Ubuntu, and CVSS on one with Debian, which gives no word of its own. If one of them says nothing, the other one counts. `null` if `severity` is. |
 | `cvss` | Base score of CVSS 3, mostly from NVD; `null` if there is none |
 | `exploited` | `true`: somebody is known to use this hole in attacks, in any system, says the [list of CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog). Repair these first. `false` does not mean that nobody does. `null`: the patch data has no such list |
 | `link` | The page of the distribution about this CVE |
