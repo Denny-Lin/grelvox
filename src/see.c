@@ -817,7 +817,7 @@ static void marked(struct state *s)
 {
 	for (size_t m = 0; m < n_marks; m++) {
 		const struct mark *mark = &marks[m];
-		const struct border *border = &mark->where[s->v.system];
+		const struct border *border = &systems[s->v.system].borders[mark->border];
 		bool sure = mark->sure;
 
 		for (size_t i = 0; border->last && i < s->n_seen; i++) {
@@ -847,7 +847,7 @@ static void marked(struct state *s)
 			if (same_words(mark->source, "dovecot")) {
 				/* From elsewhere or with another greeting. The package of Debian 13 does not name it, so there it is never
 				 * sure. A container of another release of the same system looks the same. */
-				const char *name = same_words(system_kin[s->v.system], "ubuntu") ? "Dovecot \\(Ubuntu\\)" : "Dovecot \\(Debian\\)";
+				const char *name = same_words(systems[s->v.system].family, "Ubuntu") ? "Dovecot \\(Ubuntu\\)" : "Dovecot \\(Debian\\)";
 				bool named = false;
 
 				for (size_t k = 0; k < s->n_seen; k++)
@@ -896,7 +896,7 @@ static void find_libraries(struct state *s)
 		return;
 	for (size_t l = 0; l < n_libraries; l++) {
 		const struct library *library = &libraries[l];
-		const struct border *border = &library->where[system];
+		const struct border *border = &systems[system].borders[library->border];
 		const struct list *known = kept.n ? &kept : &whole.group;
 		struct list same = {0};
 		bool old = false, new = false;
@@ -915,11 +915,11 @@ static void find_libraries(struct state *s)
 				mine = true;
 				exact = exact || (said->kind == EXACT && !said->shared);
 				/* older releases have the same name */
-				doubt = doubt || said->unknown || (same_words(said->source, "postfix") && !same_words(system_code[system], "trixie") && said->has_limits && !said->least && !said->below);
+				doubt = doubt || said->unknown || (same_words(said->source, "postfix") && !systems[system].own_postfix && said->has_limits && !said->least && !said->below);
 			}
 			for (size_t k = 0; k < s->n_seen; k++)
 				if (s->seen[k].answer->port == seen->answer->port) {
-					named = named || has(own_name[system], s->seen[k].spoken);
+					named = named || has(systems[system].greeting, s->seen[k].spoken);
 					cached = cached || has(CACHE, s->seen[k].head); /* the library is that of the program in front */
 				}
 			if (!mine || cached || !(exact || (named && !doubt)) || !has(library->ready, seen->n_parts > 1 ? seen->parts[seen->n_parts - 2] : BYTES("")))
@@ -1283,9 +1283,6 @@ static void vote_for_version(struct state *s, struct votes *votes, const struct 
 
 static const char *const build_sources[] = {"redis", "valkey"};
 
-/* Newer packages that the distribution builds for an older release say for which one. */
-static const char *const backports[SYSTEMS] = {"~bpo22.04", "~bpo24.04", "~bpo12+", "~bpo13+"};
-
 static int which_release(struct state *s, struct votes *votes)
 {
 	struct pool *pool = s->pool;
@@ -1324,18 +1321,17 @@ static int which_release(struct state *s, struct votes *votes)
 				vote_for_version(s, votes, seen, source, version, system, source_of(s->data, system, source));
 				vote_for_version(s, votes, seen, source, version, system, source_of(s->data, system, longer));
 				/* Only the computer itself: a single program can be left from before an upgrade. */
-				if (strstr(version, backports[system]) && seen->answer->port == 22 && same_words(source, "openssh") && !has(OTHERS, seen->text)) {
+				if (strstr(version, systems[system].backport) && seen->answer->port == 22 && same_words(source, "openssh") && !has(OTHERS, seen->text)) {
 					vote(votes, system, 10000);
 					votes->proof[system] = true;
 				}
 			}
 		}
-		for (int kin = 0; kin < 2; kin++)
-			for (int system = 0; system < SYSTEMS && has(kin ? "Debian" : "Ubuntu", seen->spoken); system++)
-				if (same_words(system_kin[system], kin ? "debian" : "ubuntu")) {
-					vote(votes, system, 5);
-					votes->words[system] = votes->words[system] || !foreign;
-				}
+		for (int system = 0; system < SYSTEMS; system++)
+			if (has(systems[system].family, seen->spoken)) {
+				vote(votes, system, 5);
+				votes->words[system] = votes->words[system] || !foreign;
+			}
 	}
 	for (int system = 0; system < SYSTEMS; system++) {
 		if (!votes->voted[system])
@@ -1350,24 +1346,17 @@ static int which_release(struct state *s, struct votes *votes)
 	return best >= 0 && !tie && (votes->proof[best] || votes->dates[best] || votes->words[best]) ? best : -1;
 }
 
-/* How the packages of a release end, after the part that all of them have, and how newer ones for the same release look.
- * Everything else counts as made for another release: there is no end of ways to write that down. */
-#define CHANGED "(?:\\+b\\d+)?(?:[.+~](?i:(?:fips|esm)\\d*|(?:local|ppa)\\d?)(?:\\.\\d+)*)*\\z"
-#define OF_UBUNTU(number) {"\\A(?!.*(?:1[4-9]|2\\d)\\.(?:04|10)(?!\\d))(?:\\.\\d+)*" CHANGED, "\\A[^-]+-\\d+(?:ubuntu\\d+(?:\\.\\d+)?\\." number "|(?:ubuntu[\\d.]+)?~bpo" number ")(?:\\.\\d+)*" CHANGED}
-#define OF_DEBIAN(number) {"\\A(?:\\.\\d+)?(?:\\+deb" number "u\\d+)?" CHANGED, "\\A[^-]+-\\d+(?:\\.\\d+)*(?:[+~]deb" number "u\\d+|(?:\\+deb\\d+u\\d+)?~bpo" number "\\+\\d+)" CHANGED}
-static const char *const own_ssh[SYSTEMS][2] = {OF_UBUNTU("22\\.04"), OF_UBUNTU("24\\.04"), OF_DEBIAN("12"), OF_DEBIAN("13")};
-
 /* Whether an SSH package belongs to this release, also when somebody changed it: "3ubuntu0.10+Fips1" */
 static bool is_own_ssh(struct state *s, int system, const char *version)
 {
 	const struct source *about = source_of(s->data, system, "openssh");
 
-	if (has(own_ssh[system][1], bytes(version)))
+	if (has(systems[system].ssh, bytes(version)))
 		return true;
 	for (size_t v = 0; about && v < about->n_versions; v++) {
 		const char *begin = stem(s->pool, about->versions[v].name);
 
-		if (starts_with(version, begin) && has(own_ssh[system][0], bytes(version + strlen(begin))))
+		if (starts_with(version, begin) && has(systems[system].ssh_end, bytes(version + strlen(begin))))
 			return true;
 	}
 	return false;
@@ -1398,7 +1387,7 @@ static bool confirm(struct state *s, const struct votes *votes)
 			is_package = strchr(mine, '-') != NULL;
 			form = is_package ? stem(s->pool, mine) : upstream(s->pool, mine);
 			about = source_of(s->data, system, "openssh");
-			fits = strstr(mine, backports[system]) != NULL;
+			fits = strstr(mine, systems[system].backport) != NULL;
 			for (size_t v = 0; about && v < about->n_versions; v++)
 				fits = fits || same_words(is_package ? stem(s->pool, about->versions[v].name) : about->versions[v].upstream, form);
 			elsewhere = elsewhere || (is_package && !fits && !is_own_ssh(s, system, mine));
@@ -1419,12 +1408,6 @@ static bool confirm(struct state *s, const struct votes *votes)
 	return false;
 }
 
-/* What in a version names a release. Who builds a package again for another release adds its name at the end, so the last
- * one counts. */
-#define MARK "(?i:(?<![a-z0-9])(?:deb(?:ian)?|bpo)\\d+|(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\\d)\\.?(?:04|10)(?!\\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~](?:el|fc)\\d+(?![a-z]))"
-#define LAST(mark) "(?i:" mark ")(?!.*" MARK ")"
-static const char *const own_marks[SYSTEMS] = {LAST("(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)22\\.?04(?!\\d)|(?<![a-z])jammy"), LAST("(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)24\\.?04(?!\\d)|(?<![a-z])noble"), LAST("(?<![a-z0-9])(?:deb(?:ian)?|bpo)12(?!\\d)|(?<![a-z])bookworm"), LAST("(?<![a-z0-9])(?:deb(?:ian)?|bpo)13(?!\\d)|(?<![a-z])trixie")};
-
 /* Whether a package other than OpenSSH was made for another release. One that is not known can also come from the project
  * itself: only a name tells, or "ubuntu" in a version that this release never had. */
 static bool is_foreign(struct state *s, const char *source, const char *version)
@@ -1434,7 +1417,7 @@ static bool is_foreign(struct state *s, const char *source, const char *version)
 	const char *begin = stem(s->pool, replace(s->pool, "(?i)(?:[.+~](?:fips|esm|local|ppa)\\d*(?:\\.\\d+)*)+$", version, ""));
 
 	if (has(MARK, bytes(end)))
-		return !has(own_marks[s->v.system], bytes(end));
+		return !has(systems[s->v.system].mark, bytes(end));
 	for (size_t v = 0; about && v < about->n_versions; v++)
 		if (same_words(stem(s->pool, about->versions[v].name), begin))
 			return false;
@@ -1453,7 +1436,7 @@ static bool is_mixed(struct state *s)
 	static const char *const other[] = {NAMED("Debian"), NAMED("Ubuntu")};
 	static const char *const tomcat[] = {TOMCAT("Debian"), TOMCAT("Ubuntu")};
 	static const char *const samba[] = {SAMBA("D\\0e\\0b\\0i\\0a\\0n"), SAMBA("U\\0b\\0u\\0n\\0t\\0u")};
-	bool debian = s->v.system >= 0 && same_words(system_kin[s->v.system], "debian");
+	bool debian = s->v.system >= 0 && same_words(systems[s->v.system].family, "Debian");
 
 	for (size_t i = 0; s->v.system >= 0 && i < s->n_seen; i++) {
 		if (has(other[debian], s->seen[i].head) || has(tomcat[debian], s->seen[i].text) || (s->seen[i].answer->port == 445 && has(samba[debian], s->seen[i].text)))
@@ -1475,7 +1458,7 @@ static bool is_mixed(struct state *s)
 					here = here || same_words(about->past[v].plain, short_form);
 				*(system == s->v.system ? &mine : &theirs) |= here;
 			}
-			if (strstr(version, backports[s->v.system]))
+			if (strstr(version, systems[s->v.system].backport))
 				continue;
 			if (has("~bpo\\d", bytes(version)))
 				return true;
@@ -1685,6 +1668,12 @@ void check_rules(void)
 {
 	struct bytes none = BYTES("");
 
+	for (int i = 0; i < SYSTEMS; i++) {
+		has(systems[i].ssh_end, none);
+		has(systems[i].ssh, none);
+		has(systems[i].mark, none);
+		has(systems[i].greeting, none);
+	}
 	for (size_t i = 0; i < n_rules; i++)
 		has(rules[i].pattern, none);
 	for (size_t i = 0; i < n_hints; i++)

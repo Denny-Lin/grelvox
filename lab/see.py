@@ -20,9 +20,10 @@ import functools
 import json
 import re
 
+import systems
 from order import older
 
-SYSTEMS = {"jammy": "ubuntu", "noble": "ubuntu", "bookworm": "debian", "trixie": "debian"}
+SYSTEMS = systems.load()  # {code name: what belongs to this release alone}
 V = r"(\d[\w.+~:-]*)"
 # (ports or None for all, pattern, source package; {0}, {1}: numbers of the version)
 RULES = [
@@ -88,11 +89,10 @@ PAGES = {
 
 # Names of systems that this data does not cover. A version alone never tells the system.
 OTHERS = rb"Rocky|Red ?Hat|AlmaLinux|CentOS|Fedora|S[uU]SE|Alpine|-RH\b|\.el\d|Amazon|Oracle Linux|Gentoo|Raspbian|Arch Linux|(?:Free|Open|Net)BSD|\((?:Unix|Win\d\d|Darwin)\)"
-NAMES = ((rb"Ubuntu", "ubuntu"), (rb"Debian", "debian"))
+FAMILIES = ("Ubuntu", "Debian")
 NAMED = rb"(?:\n(?i:Server):[^\r\n]*|Dovecot |Postfix )\(%b(?:/GNU)?\)|Exim [\d.]+ %b|\nServer: %b DLNADOC"
 TOMCAT = rb"<h3>Apache Tomcat/[\d.]+ \(%b\)</h3></body>"
 SAMBA = rb"S\0a\0m\0b\0a\0(?: \0(?:[\d.]\0){1,20}-|,\0 )%b\0"
-BACKPORTS = {"jammy": "~bpo22.04", "noble": "~bpo24.04", "bookworm": "~bpo12+", "trixie": "~bpo13+"}  # newer ones, made for this release
 
 
 # Only programs that count with a clock that nobody can set. Redis and beanstalkd subtract two times of the day.
@@ -290,7 +290,7 @@ def read(raw, patches):
             for source, version in versions:
                 version = package(version)
                 for system in SYSTEMS:
-                    if BACKPORTS[system] in version and source == "openssh" and answer["port"] == 22 and not re.search(OTHERS, text):
+                    if SYSTEMS[system].backport in version and source == "openssh" and answer["port"] == 22 and not re.search(OTHERS, text):
                         votes[system] += 10000  # only the computer itself: a single program can be left from before an upgrade
                         proof.add(system)
                     sources = patches.get(system, {})
@@ -307,11 +307,11 @@ def read(raw, patches):
                                 votes[system] += 3
                         elif upstream(version) in {upstream(v) for v in known}:
                             votes[system] += 3
-            for word, kin in NAMES:
-                if re.search(word, spoken(answer)):
-                    votes.update({s: 5 for s, f in SYSTEMS.items() if f == kin})
+            for system, about in SYSTEMS.items():
+                if about.family.encode() in spoken(answer):
+                    votes[system] += 5
                     if not foreign:
-                        words.update(s for s, f in SYSTEMS.items() if f == kin)
+                        words.add(system)
         best = votes.most_common(2)
         system = best[0][0] if best and (len(best) == 1 or best[0][1] > best[1][1]) else None
         system = system if system in proof | dates | words else None
@@ -324,7 +324,7 @@ def read(raw, patches):
                 if source == "openssh" and system and not re.search(OTHERS, text):
                     mine, form = package(version), stem if "-" in package(version) else upstream
                     weight = 2 if answer["port"] == 22 else 1 if "-" in mine else 0
-                    fitting[weight].add(BACKPORTS[system] in mine or form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])})
+                    fitting[weight].add(SYSTEMS[system].backport in mine or form(mine) in {form(v) for v in patches[system].get("openssh", {}).get("versions", [])})
         if fitting:
             confirmed = fitting[max(fitting)] == {True}
             system = system if confirmed else None
@@ -334,7 +334,7 @@ def read(raw, patches):
         for _, versions, text in answers:
             for source, version in versions:
                 version = package(version)
-                if system and "-" in version and BACKPORTS[system] not in version:
+                if system and "-" in version and SYSTEMS[system].backport not in version:
                     have = {s: patches.get(s, {}).get(source, {}) for s in SYSTEMS}
                     homes = {s for s, about in have.items() if plain(version) in {plain(v) for v in [*about.get("versions", []), *about.get("past", [])]}}
                     if source == "openssh" and is_own_ssh(patches, system, version):
@@ -342,9 +342,9 @@ def read(raw, patches):
                     repair = source != "openssh" and is_foreign(patches, system, source, version)
                     apart = apart or bool(re.search(r"~bpo\d", version)) or system not in homes and bool(homes or repair or source == "openssh" and not re.search(OTHERS, text))
         for answer, _, text in answers:  # only where the package writes the name itself: ProFTPD on Ubuntu says "(Debian)"
-            for word, kin in NAMES:
+            for word in (family.encode() for family in FAMILIES if system and SYSTEMS[system].family != family):
                 wide = b"".join(b"\0%c" % x for x in word)
-                if system and SYSTEMS[system] != kin and (re.search(NAMED % (word, word, word), b"\n" + spoken(answer)) or re.search(TOMCAT % word, text) or answer["port"] == 445 and re.search(SAMBA % wide, text)):
+                if (re.search(NAMED % (word, word, word), b"\n" + spoken(answer)) or re.search(TOMCAT % word, text) or answer["port"] == 445 and re.search(SAMBA % wide, text)):
                     apart = True
         if confirmed:
             proof.update({system} & dates)
@@ -451,9 +451,9 @@ def hinted(answer, text, sources):
 
 
 # A fix can change an answer. Found by reading the fixes and by asking each package of a release, month by month, the same questions.
-# (source, name of the question, number of the answer (None: all together), what the whole must show, answer before, answer after,
-#  {release: (last package with the old answer, first with the new one)}, whether nothing else can change the answer: no
-#  setting, and no program between that swallows something; else it only helps the guess)
+# (name of the BORDER in the files of the systems, source, name of the question, number of the answer (None: all together), what
+#  the whole must show, answer before, answer after, whether nothing else can change the answer: no setting, and no program
+#  between that swallows something; else it only helps the guess)
 DNS_FINE = rb"^..\x124.[\x00\x05\x10\x15\x20\x25\x80\x85\x90\x95\xa0\xa5]"
 WITHIN = rb"(?:(?!\nHTTP/1\.|(?<!\r)\n<!doctype).)*?"  # not beyond the first answer, which is the control
 # The second part is there where the owner set a time limit.
@@ -469,84 +469,69 @@ DENIED = rb"^\x80\x00\x00\x14\x11{4}\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00
 CROWD_FINE = SHORT
 CROWD_BAD = rb"\x00\x26\x12%s\x81\x81\x00\x01\x00\x00\x00\x00\x00\x01\x09localhost\x00\x00\x01\x00\x01\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
 MARKS = [
-    ("dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", {"bookworm": ("1:2.3.19.1+dfsg1-2.1+deb12u1", "1:2.3.19.1+dfsg1-2.1+deb12u3"), "trixie": ("1:2.4.1+dfsg1-6+deb13u2", "1:2.4.1+dfsg1-6+deb13u4"),
-                                                                     "jammy": ("1:2.3.16+dfsg1-3ubuntu2.6", "1:2.3.16+dfsg1-3ubuntu2.7"), "noble": ("1:2.3.21+dfsg1-2ubuntu6.1", "1:2.3.21+dfsg1-2ubuntu6.3")}, True),
-    ("dovecot", "capability", None, rb"", rb"\ne BAD Missing", rb"\ne BAD Too many", {"bookworm": ("1:2.3.19.1+dfsg1-2.1+deb12u4", "1:2.3.19.1+dfsg1-2.1+deb12u6"), "trixie": ("1:2.4.1+dfsg1-6+deb13u4", "1:2.4.1+dfsg1-6+deb13u6"),
-                                                                                     "jammy": ("1:2.3.16+dfsg1-3ubuntu2.8", "1:2.3.16+dfsg1-3ubuntu2.9"), "noble": ("1:2.3.21+dfsg1-2ubuntu6.4", "1:2.3.21+dfsg1-2ubuntu6.5")}, True),
-    ("bind9", "class", 0, rb"", rb"^..\x124.[\x05\x15\x85\x95]", rb"^..\x124.[\x01\x11\x81\x91]", {"bookworm": ("1:9.18.47-1~deb12u1", "1:9.18.49-1~deb12u1"), "jammy": ("1:9.18.39-0ubuntu0.22.04.3", "1:9.18.39-0ubuntu0.22.04.4"),
-                                                                                                   "noble": ("1:9.18.39-0ubuntu0.24.04.3", "1:9.18.39-0ubuntu0.24.04.5"), "trixie": ("1:9.20.21-1~deb13u1", "1:9.20.23-1~deb13u1")}, True),
+    ("DOVECOT_NOOP", "dovecot", "capability", None, rb"", rb"\nd OK", rb"\nd BAD", True),
+    ("DOVECOT_DEEP", "dovecot", "capability", None, rb"", rb"\ne BAD Missing", rb"\ne BAD Too many", True),
+    ("BIND_CLASS", "bind9", "class", 0, rb"", rb"^..\x124.[\x05\x15\x85\x95]", rb"^..\x124.[\x01\x11\x81\x91]", True),
     # Only the fixed one leaves the addresses of the name servers out. A setting can do that too, so that tells nothing.
-    ("bind9", "any", 0, rb"", rb"^..\x124[\x84-\x87][\x00\x10\x20\x80\x90\xa0]\x00\x01\x00[\x01-\x09]\x00.\x00[\x01-\x09]\x09localhost\x00\x00\xff", rb"(?!)", {"bookworm": ("1:9.18.28-1~deb12u2", "1:9.18.33-1~deb12u2"), "jammy": ("1:9.18.28-0ubuntu0.22.04.1", "1:9.18.30-0ubuntu0.22.04.2"),
-                                                                                                                       "noble": ("1:9.18.28-0ubuntu0.24.04.1", "1:9.18.30-0ubuntu0.24.04.2")}, True),
-    ("bind9", "labels", 1, rb"^\n" + DNS_FINE[1:], DNS_FINE, rb"^..\x124.[\x01\x11\x81\x91]", {"bookworm": ("1:9.18.49-1~deb12u1", "1:9.18.49-1~deb12u2"), "jammy": ("1:9.18.39-0ubuntu0.22.04.4", "1:9.18.39-0ubuntu0.22.04.6"),
-                                                                               "noble": ("1:9.18.39-0ubuntu0.24.04.5", "1:9.18.39-0ubuntu0.24.04.7"), "trixie": ("1:9.20.23-1~deb13u1", "1:9.20.26-1~deb13u1")}, True),
-    ("bind9", "chain", 1, rb"^\n" + DNS_FINE[1:], DNS_FINE, rb"^..\x124.[\x01\x11\x81\x91]", {"jammy": ("1:9.18.39-0ubuntu0.22.04.7", "1:9.18.39-0ubuntu0.22.04.8"), "noble": ("1:9.18.39-0ubuntu0.24.04.8", "1:9.18.39-0ubuntu0.24.04.9"),
-                                                                              "trixie": ("1:9.20.29-1~deb13u1", "1:9.20.30-1~deb13u1")}, True),
+    ("BIND_ANY", "bind9", "any", 0, rb"", rb"^..\x124[\x84-\x87][\x00\x10\x20\x80\x90\xa0]\x00\x01\x00[\x01-\x09]\x00.\x00[\x01-\x09]\x09localhost\x00\x00\xff", rb"(?!)", True),
+    ("BIND_LABELS", "bind9", "labels", 1, rb"^\n" + DNS_FINE[1:], DNS_FINE, rb"^..\x124.[\x01\x11\x81\x91]", True),
+    ("BIND_CHAIN", "bind9", "chain", 1, rb"^\n" + DNS_FINE[1:], DNS_FINE, rb"^..\x124.[\x01\x11\x81\x91]", True),
     # All answers come together: the version, one without the wish, and two with it.
-    ("unbound", "padding", 1, rb"", EVEN % rb"1\.19\.2" + LONG % rb"7" + rb"$", EVEN % rb"1\.19\.2" + SHORT % rb"7" + rb"$", {"noble": ("1.19.2-1ubuntu3.7", "1.19.2-1ubuntu3.8")}, True),
-    ("unbound", "padding", 1, rb"", EVEN % rb"1\.22\.0" + LONG % rb"7" + rb"$", EVEN % rb"1\.2[26]\.\d" + SHORT % rb"7" + rb"$", {"trixie": ("1.22.0-2+deb13u2", "1.22.0-2+deb13u3")}, True),
+    ("UNBOUND_PADDING_1_19", "unbound", "padding", 1, rb"", EVEN % rb"1\.19\.2" + LONG % rb"7" + rb"$", EVEN % rb"1\.19\.2" + SHORT % rb"7" + rb"$", True),
+    ("UNBOUND_PADDING_1_22", "unbound", "padding", 1, rb"", EVEN % rb"1\.22\.0" + LONG % rb"7" + rb"$", EVEN % rb"1\.2[26]\.\d" + SHORT % rb"7" + rb"$", True),
     # A wrong option behind a hundred others: the fix no longer reads that far. One behind 99 others is refused by both.
-    ("unbound", "crowd", 2, rb"^\n" + CROWD_FINE % rb"\x35" + rb"\n+" + CROWD_BAD % rb"\x36" + rb"\n", rb"^" + CROWD_BAD % rb"\x37" + rb"$", rb"^" + CROWD_FINE % rb"\x37" + rb"$", {"jammy": ("1.13.1-1ubuntu5.14", "1.13.1-1ubuntu5.15")}, True),
+    ("UNBOUND_CROWD", "unbound", "crowd", 2, rb"^\n" + CROWD_FINE % rb"\x35" + rb"\n+" + CROWD_BAD % rb"\x36" + rb"\n", rb"^" + CROWD_BAD % rb"\x37" + rb"$", rb"^" + CROWD_FINE % rb"\x37" + rb"$", True),
     # The fix turns the old way to sign in off, whatever is in it. That part is another program of the same package.
-    ("krb5", "flavour", 0, rb"", DENIED + rb"\x00\x00\x00\x01$", DENIED + rb"\x00\x00\x00\x02$", {"jammy": ("1.19.2-2ubuntu0.10", "1.19.2-2ubuntu0.12"), "noble": ("1.20.1-6ubuntu2.10", "1.20.1-6ubuntu2.12"), "trixie": ("1.21.3-5+deb13u1", "1.21.3-5+deb13u2")}, True),
-    ("exim4", "literal", 2, rb"^\n220[^\n]*\n+501", rb"^250", rb"^501", {"bookworm": ("4.96-15+deb12u2", "4.96-15+deb12u3"), "jammy": ("4.95-4ubuntu2.2", "4.95-4ubuntu2.4")}, True),
-    ("proftpd-dfsg", "quoted", 2, rb"\n200 NOOP", rb"^200 NOOP", rb"^500", {"bookworm": ("1.3.8+dfsg-4+deb12u2", "1.3.8+dfsg-4+deb12u3"), "jammy": ("1.3.7c+dfsg-1build1", "1.3.7c+dfsg-1ubuntu0.1")}, True),
-    ("postfix", "chunk", 3, rb"SIZE 10240000\r.{0,2000}\n503 5\.5\.1", rb"^$", rb"^503 5\.5\.1", {"trixie": ("3.10.5-1~deb13u1", "3.10.11-0+deb13u1")}, False),
+    ("KRB5_FLAVOUR", "krb5", "flavour", 0, rb"", DENIED + rb"\x00\x00\x00\x01$", DENIED + rb"\x00\x00\x00\x02$", True),
+    ("EXIM_LITERAL", "exim4", "literal", 2, rb"^\n220[^\n]*\n+501", rb"^250", rb"^501", True),
+    ("PROFTPD_QUOTED", "proftpd-dfsg", "quoted", 2, rb"\n200 NOOP", rb"^200 NOOP", rb"^500", True),
+    ("POSTFIX_CHUNK", "postfix", "chunk", 3, rb"SIZE 10240000\r.{0,2000}\n503 5\.5\.1", rb"^$", rb"^503 5\.5\.1", False),
     # Without the fix there is no limit to the number of lines. With it the limit is 1000, and an owner who sets a higher one looks like one without it.
     # A program behind it can refuse too, but not with the page of nginx. Another nginx behind it could.
-    ("nginx", "heads", 1, rb"^\nHTTP/1\.1 (?:[23]\d\d|40[1-9]) " + WITHIN + rb"\nServer: nginx", rb"^HTTP/1\.1 (?:[23]\d\d|40[1-9]) .*?\nServer: nginx", rb"^HTTP/1\.1 400 [^\r\n]{0,80}\r\nServer: nginx[^\r\n]{0,80}\r\n(?:[^\r\n]{1,200}\r\n){0,12}\r\n<html>.{0,600}<center>nginx", {
-        "bookworm": ("1.22.1-9+deb12u4", "1.22.1-9+deb12u8"), "trixie": ("1.26.3-3+deb13u2", "1.26.3-3+deb13u6"), "jammy": ("1.18.0-6ubuntu14.12", "1.18.0-6ubuntu14.15"), "noble": ("1.24.0-2ubuntu7.9", "1.24.0-2ubuntu7.12")}, False),
-    ("squid", "http /", 0, rb"", rb"mailto:[^\"]{0,300}CacheErrorInfo", rb"mailto:[^\"?]{0,300}\"", {"bookworm": ("5.7-2+deb12u3", "5.7-2+deb12u4"), "jammy": ("5.9-0ubuntu0.22.04.2", "5.9-0ubuntu0.22.04.4"),
-                                                                                "noble": ("6.13-0ubuntu0.24.04.1", "6.13-0ubuntu0.24.04.3"), "trixie": ("6.13-2", "6.13-2+deb13u1")}, False),
-    ("squid", "transfer", 0, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"<pre>GET / HTTP/1\.1\n", rb"<pre>GET / HTTP/1\.1\r\n", {"noble": ("6.13-0ubuntu0.24.04.1", "6.13-0ubuntu0.24.04.3"), "trixie": ("6.13-2", "6.13-2+deb13u1")}, True),
-    ("squid", "transfer", 1, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"^HTTP/1\.1 (?:403|503) .*?\nX-Squid-Error:", rb"^HTTP/1\.1 501 .*?\nX-Squid-Error:", {
-        "jammy": ("5.9-0ubuntu0.22.04.7", "5.9-0ubuntu0.22.04.8"), "noble": ("6.14-0ubuntu0.24.04.4", "6.14-0ubuntu0.24.04.5"), "trixie": ("6.13-2+deb13u3", "6.13-2+deb13u4")}, True),
-    ("squid", "gopher", 1, rb"^\nHTTP/1\.1 400 " + WITHIN + rb"\nX-Squid-Error: ERR_INVALID_URL", rb"^HTTP/1\.1 403 .*?\nX-Squid-Error: ERR_ACCESS_DENIED", rb"^HTTP/1\.1 400 .*?\nX-Squid-Error: ERR_INVALID_URL", {"bookworm": ("5.7-2+deb12u4", "5.7-2+deb12u5"), "jammy": ("5.7-0ubuntu0.22.04.1", "5.7-0ubuntu0.22.04.2")}, True),
-    ("mosquitto", "first", "closed", rb"", rb"open", rb"closed", {"bookworm": ("2.0.11-1.2", "2.0.11-1.2+deb12u1"), "jammy": ("2.0.11-1ubuntu1", "2.0.11-1ubuntu1.1")}, False),
+    ("NGINX_HEADS", "nginx", "heads", 1, rb"^\nHTTP/1\.1 (?:[23]\d\d|40[1-9]) " + WITHIN + rb"\nServer: nginx", rb"^HTTP/1\.1 (?:[23]\d\d|40[1-9]) .*?\nServer: nginx", rb"^HTTP/1\.1 400 [^\r\n]{0,80}\r\nServer: nginx[^\r\n]{0,80}\r\n(?:[^\r\n]{1,200}\r\n){0,12}\r\n<html>.{0,600}<center>nginx", False),
+    ("SQUID_MAIL", "squid", "http /", 0, rb"", rb"mailto:[^\"]{0,300}CacheErrorInfo", rb"mailto:[^\"?]{0,300}\"", False),
+    ("SQUID_LINE_ENDS", "squid", "transfer", 0, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"<pre>GET / HTTP/1\.1\n", rb"<pre>GET / HTTP/1\.1\r\n", True),
+    ("SQUID_TRANSFER", "squid", "transfer", 1, rb"^\nHTTP/1\.1 501 " + WITHIN + rb"\nX-Squid-Error:", rb"^HTTP/1\.1 (?:403|503) .*?\nX-Squid-Error:", rb"^HTTP/1\.1 501 .*?\nX-Squid-Error:", True),
+    ("SQUID_GOPHER", "squid", "gopher", 1, rb"^\nHTTP/1\.1 400 " + WITHIN + rb"\nX-Squid-Error: ERR_INVALID_URL", rb"^HTTP/1\.1 403 .*?\nX-Squid-Error: ERR_ACCESS_DENIED", rb"^HTTP/1\.1 400 .*?\nX-Squid-Error: ERR_INVALID_URL", True),
+    ("MOSQUITTO_FIRST", "mosquitto", "first", "closed", rb"", rb"open", rb"closed", False),
     # Only a server from before the fix signs with GMAC. One that does not can have a setting against it, so that tells nothing.
-    ("samba", "signing", 0, rb"", rb"\x08\x00\x04\x00\x00\x00\x00\x00\x01\x00\x02\x00", rb"(?!)", {"bookworm": ("2:4.17.12+dfsg-0+deb12u4", "2:4.17.12+dfsg-0+deb12u5"), "trixie": ("2:4.22.11+dfsg-0+deb13u1", "2:4.22.11+dfsg-0+deb13u2"),
-                                                                                                     "jammy": ("2:4.15.13+dfsg-0ubuntu1.13", "2:4.15.13+dfsg-0ubuntu1.16"), "noble": ("2:4.19.5+dfsg-4ubuntu9.8", "2:4.19.5+dfsg-4ubuntu9.11")}, True),
-    ("tomcat10", "chunked", 1, rb"^\nHTTP/1\.1 404 \r" + WITHIN + rb"HTTP Status 404", rb"^HTTP/1\.1 404 \r.*?HTTP Status 404", rb"^HTTP/1\.1 400 \r.*?HTTP Status 400", {"bookworm": ("10.1.55-1~deb12u1", "10.1.60-1~deb12u1"),
-     "noble": ("10.1.55-1ubuntu2~24.04.1", "10.1.61~us1-0ubuntu1~24.04.2"), "trixie": ("10.1.55-1~deb13u1", "10.1.60-1~deb13u1")}, True),
-    ("tomcat10", "short", 1, rb"^\n<!doctype html" + WITHIN + rb"HTTP Status 404", rb"^<!doctype html.*?HTTP Status 404", rb"^<!doctype html.*?HTTP Status 400", {"bookworm": ("10.1.34-0+deb12u2", "10.1.52-1~deb12u1"),
-     "noble": ("10.1.16-1", "10.1.55-1ubuntu2~24.04.1"), "trixie": ("10.1.40-1", "10.1.52-1~deb13u1")}, True),
-    ("tomcat10", "range", 1, rb"^\nHTTP/1\.1 200 \r" + WITHIN + rb"\nAccept-Ranges: bytes", rb"^HTTP/1\.1 206 \r", rb"^HTTP/1\.1 200 \r", {"bookworm": ("10.1.6-1+deb12u2", "10.1.34-0+deb12u1"), "noble": ("10.1.16-1", "10.1.55-1ubuntu2~24.04.1")}, True),
-    ("rabbitmq-server", "http /js/tmpl/overview.ejs", None, rb"", rb"<%= vhosts\[i\]\.name %>", rb"\A(?!.*<%= vhosts\[i\]\.name %>).*<%= fmt_string\(vhosts\[i\]\.name\) %>", {"jammy": ("3.9.27-0ubuntu0.1", "3.9.27-0ubuntu0.2"),
-     "noble": ("3.12.1-1ubuntu1", "3.12.1-1ubuntu1.2")}, True),
-    ("rabbitmq-server", "http /js/tmpl/connection.ejs", None, rb"", rb"<%= connection\.peer_cert_issuer %>", rb"<%= fmt_string\(connection\.peer_cert_issuer\) %>", {"jammy": ("3.9.27-0ubuntu0.2", "3.9.27-0ubuntu0.6"),
-     "noble": ("3.12.1-1ubuntu1.2", "3.12.1-1ubuntu1.7")}, True),
+    ("SAMBA_SIGNING", "samba", "signing", 0, rb"", rb"\x08\x00\x04\x00\x00\x00\x00\x00\x01\x00\x02\x00", rb"(?!)", True),
+    ("TOMCAT_CHUNKED", "tomcat10", "chunked", 1, rb"^\nHTTP/1\.1 404 \r" + WITHIN + rb"HTTP Status 404", rb"^HTTP/1\.1 404 \r.*?HTTP Status 404", rb"^HTTP/1\.1 400 \r.*?HTTP Status 400", True),
+    ("TOMCAT_SHORT", "tomcat10", "short", 1, rb"^\n<!doctype html" + WITHIN + rb"HTTP Status 404", rb"^<!doctype html.*?HTTP Status 404", rb"^<!doctype html.*?HTTP Status 400", True),
+    ("TOMCAT_RANGE", "tomcat10", "range", 1, rb"^\nHTTP/1\.1 200 \r" + WITHIN + rb"\nAccept-Ranges: bytes", rb"^HTTP/1\.1 206 \r", rb"^HTTP/1\.1 200 \r", True),
+    ("RABBITMQ_OVERVIEW", "rabbitmq-server", "http /js/tmpl/overview.ejs", None, rb"", rb"<%= vhosts\[i\]\.name %>", rb"\A(?!.*<%= vhosts\[i\]\.name %>).*<%= fmt_string\(vhosts\[i\]\.name\) %>", True),
+    ("RABBITMQ_CONNECTION", "rabbitmq-server", "http /js/tmpl/connection.ejs", None, rb"", rb"<%= connection\.peer_cert_issuer %>", rb"<%= fmt_string\(connection\.peer_cert_issuer\) %>", True),
     # The fixed one hangs up here, and silence tells nothing.
-    ("varnish", "two hosts", 1, rb"^\nHTTP/1\.1 400 Bad Request", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"(?!)", {"bookworm": ("7.1.1-1.1", "7.1.1-2+deb12u1")}, True),
-    ("varnish", "no host", 1, rb"^\nHTTP/1\.1 \d" + WITHIN + rb"\nX-Varnish:", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"^HTTP/1\.1 400 Bad Request\r\n\r\n$", {"trixie": ("7.7.0-3+deb13u1", "7.7.0-3+deb13u2")}, True),
+    ("VARNISH_TWO_HOSTS", "varnish", "two hosts", 1, rb"^\nHTTP/1\.1 400 Bad Request", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"(?!)", True),
+    ("VARNISH_NO_HOST", "varnish", "no host", 1, rb"^\nHTTP/1\.1 \d" + WITHIN + rb"\nX-Varnish:", rb"^HTTP/1\.1 \d.*?\nX-Varnish:", rb"^HTTP/1\.1 400 Bad Request\r\n\r\n$", True),
     # Ubuntu greets with 31.0 and Debian with 32.0, so a copy from the other one does not count.
     # The last answer exists only behind the real OK, and must be nothing but the words of rsync: a program of the
     # owner that runs before the transfer can add its own text.
-    ("rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"\d+", rb"3\.2\.7"), RULED % (rb"\d+", rb"3\.2\.8"), {"jammy": ("3.2.7-0ubuntu0.22.04.7", "3.2.8-0ubuntu0.22.04.1"), "noble": ("3.2.7-1ubuntu1.5", "3.2.8-0ubuntu0.24.04.1")}, True),
-    ("rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"\d+", rb"3\.2\.7"), RULED % (rb"\d+", rb"3\.5\.0"), {"bookworm": ("3.2.7-1+deb12u6", "3.5.0+ds1-0+deb12u1")}, True),
-    ("rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"\d+", rb"3\.4\.1"), RULED % (rb"\d+", rb"3\.5\.0"), {"trixie": ("3.4.1+ds1-5+deb13u4", "3.5.0+ds1-0+deb13u1")}, True),
-    ("rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), {"jammy": ("3.2.7-0ubuntu0.22.04.4", "3.2.7-0ubuntu0.22.04.6")}, True),
-    ("rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), {"bookworm": ("3.2.7-1+deb12u4", "3.2.7-1+deb12u5")}, True),
-    ("rsync", "refusal", 4, rb"", REFUSED % rb"1150", REFUSED % rb"11(?:59|68)", {"bookworm": ("3.2.7-1+deb12u4", "3.2.7-1+deb12u5"),
-     "jammy": ("3.2.7-0ubuntu0.22.04.4", "3.2.7-0ubuntu0.22.04.6"), "noble": ("3.2.7-1ubuntu1.2", "3.2.7-1ubuntu1.4")}, True),
-    ("rsync", "refusal", 4, rb"", REFUSED % rb"11(?:50|59)", REFUSED % rb"1168", {"jammy": ("3.2.7-0ubuntu0.22.04.6", "3.2.7-0ubuntu0.22.04.7"), "noble": ("3.2.7-1ubuntu1.4", "3.2.7-1ubuntu1.5")}, True),
+    ("RSYNC_3_2_8", "rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"\d+", rb"3\.2\.7"), RULED % (rb"\d+", rb"3\.2\.8"), True),
+    ("RSYNC_3_5_AFTER_3_2", "rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"\d+", rb"3\.2\.7"), RULED % (rb"\d+", rb"3\.5\.0"), True),
+    ("RSYNC_3_5_AFTER_3_4", "rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"\d+", rb"3\.4\.1"), RULED % (rb"\d+", rb"3\.5\.0"), True),
+    ("RSYNC_LINE_1213_UBUNTU", "rsync", "rule", 5, rb"^\n@RSYNCD: 31\.0 sha512", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), True),
+    ("RSYNC_LINE_1213_DEBIAN", "rsync", "rule", 5, rb"^\n@RSYNCD: 32\.0", RULED % (rb"1212", rb"3\.2\.7"), RULED % (rb"1213", rb"3\.2\.7"), True),
+    ("RSYNC_LINE_1159", "rsync", "refusal", 4, rb"", REFUSED % rb"1150", REFUSED % rb"11(?:59|68)", True),
+    ("RSYNC_LINE_1168", "rsync", "refusal", 4, rb"", REFUSED % rb"11(?:50|59)", REFUSED % rb"1168", True),
 ]
 
 
 def marked(patches, system, ip, answers, out):
     """Takes away the packages that answer in another way than this server did."""
-    for source, question, number, whole, old, new, where, sure in MARKS:
+    for border, source, question, number, whole, old, new, sure in MARKS:
         for answer, _, text in answers:
             said = out.get((ip, {15672: 5672, 749: 88}.get(answer["port"], answer["port"]), source))  # RabbitMQ has its web pages at a port of their own, Kerberos its administration
-            if answer["question"] != question or system not in where or not said or said["kind"] not in ("release", "upstream") or not said.get("group"):
+            if answer["question"] != question or border not in SYSTEMS[system].borders or not said or said["kind"] not in ("release", "upstream") or not said.get("group"):
                 continue
-            last, first = where[system]
+            last, first = SYSTEMS[system].borders[border]
             parts = [base64.b64decode(a) for a in answer["answers"]]
             part = text if number is None else {True: b"closed", False: b"open"}.get(answer.get("closed"), b"") if number == "closed" else parts[number] if number < len(parts) else None
             if part is None or part == b"" and answer.get("closed") is not False or not re.search(whole, text, re.S):
                 continue
             before, after = (re.search(x, part, re.S) for x in (old, new))
             about = patches[system][source]
-            if source == "dovecot" and not any(a["port"] == answer["port"] and re.search(rb"Dovecot \(%s\)" % SYSTEMS[system].title().encode(), t) for a, _, t in answers):
+            if source == "dovecot" and not any(a["port"] == answer["port"] and re.search(rb"Dovecot \(%s\)" % SYSTEMS[system].family.encode(), t) for a, _, t in answers):
                 sure = False  # from elsewhere or with another greeting. The package of Debian 13 does not name it, so there it is never sure. A container of another release of the same system looks the same
             if source == "nginx" and re.search(CACHE, text):
                 continue  # the answer can be an old one of a program in front
@@ -561,32 +546,31 @@ def marked(patches, system, ip, answers, out):
                 said.update(how="mark", group=sorted(same), open=set(), likely={c for c, m in missing.items() if all(m)}, maybe={c for c, m in missing.items() if any(m) and not all(m)})
 
 
-# (package, question, services that use it, what comes before the last answer, answer before, answer after, {release: (last before, first after)})
+# (name of the BORDER, package, question, services that use it, what comes before the last answer, answer before, answer after)
 LIBRARIES = [
-    ("openssl", "library", r"postfix|apache2|nginx", rb"(?s)^\x16\x03\x03.*\x0e\x00\x00\x00$", rb"^\x15\x03\x03\x00\x02\x02\x50", rb"^\x15\x03\x03\x00\x02\x02\x14", {
-        "jammy": ("3.0.2-0ubuntu1.29", "3.0.2-0ubuntu1.30"), "noble": ("3.0.13-0ubuntu3.15", "3.0.13-0ubuntu3.16"), "bookworm": ("3.0.22-1~deb12u1", "3.0.22-1~deb12u2"), "trixie": ("3.5.7-1~deb13u2", "3.5.7-1~deb13u3")}),
-    ("openssl", "library zero", r"postfix|apache2|nginx", rb"^(?:220 |$)", rb"^\x15\x03\x03\x00\x02\x02\x50", rb"^\x15\x03\x03\x00\x02\x02\x2f", {"bookworm": ("3.0.16-1~deb12u1", "3.0.17-1~deb12u2")}),
+    ("OPENSSL_LIBRARY", "openssl", "library", r"postfix|apache2|nginx", rb"(?s)^\x16\x03\x03.*\x0e\x00\x00\x00$", rb"^\x15\x03\x03\x00\x02\x02\x50", rb"^\x15\x03\x03\x00\x02\x02\x14"),
+    ("OPENSSL_ZERO", "openssl", "library zero", r"postfix|apache2|nginx", rb"^(?:220 |$)", rb"^\x15\x03\x03\x00\x02\x02\x50", rb"^\x15\x03\x03\x00\x02\x02\x2f"),
     # nginx takes this for HTTP. The new answer is silence, which tells nothing.
-    ("openssl", "library plain", r"postfix|apache2", rb"^(?:220 |$)", rb"^\x15\x03\x03\x00\x02\x02\x16", rb"(?!)", {"trixie": ("3.5.5-1~deb13u2", "3.5.6-1~deb13u2")}),
+    ("OPENSSL_PLAIN", "openssl", "library plain", r"postfix|apache2", rb"^(?:220 |$)", rb"^\x15\x03\x03\x00\x02\x02\x16", rb"(?!)"),
 ]
 
 
-OWN_NAME = {"jammy": rb"Apache/[\d.]+ \(Ubuntu\)", "noble": rb"Postfix \(Ubuntu\)|Apache/[\d.]+ \(Ubuntu\)|nginx/[\d.]+ \(Ubuntu\)",
-            "bookworm": rb"Postfix \(Debian/GNU\)", "trixie": rb"Postfix \(Debian\)"}  # nginx and Postfix of jammy look as in the release before, Apache of Debian can have the same version in two
+UNKNOWN = {rule for about in SYSTEMS.values() for rule in about.borders} - {rule[0] for rule in MARKS + LIBRARIES}
+if UNKNOWN:  # a wrong name must not look like a release without this rule
+    raise ValueError("src/systems: there is no rule %s" % ", ".join(sorted(UNKNOWN)))
 
 
 def libraries(patches, system, ip, answers, out):
     """The library that a service uses for TLS, at port 0. Only services that name this release, or whose exact
     package is known, count, for a container has its own library; one of the same release looks the same. A service that
     was not started again still has the old one, so the newest answer counts: this is what runs, not what is installed."""
-    name = OWN_NAME[system]
-    groups = {}
-    for source, question, users, ready, old, new, where in LIBRARIES:
+    home, groups = SYSTEMS[system], {}
+    for border, source, question, users, ready, old, new in LIBRARIES:
         seen = set()
-        for answer in (a for a, _, _ in answers if a["question"] == question and system in where):
+        for answer in (a for a, _, _ in answers if a["question"] == question and border in home.borders):
             parts = [b""] + [base64.b64decode(a) for a in answer["answers"]]
             mine = [said for (i, p, s), said in out.items() if i == ip and p == answer["port"] and re.fullmatch(users, s)]
-            named = any(said["kind"] == "exact" and not said.get("shared") for said in mine) or any(a["port"] == answer["port"] and re.search(name, spoken(a)) for a, _, _ in answers) and not any(said.get("unknown") or said["source"] == "postfix" and system != "trixie" and said.get("limits") == (None, None) for said in mine)  # older releases have the same name
+            named = any(said["kind"] == "exact" and not said.get("shared") for said in mine) or any(a["port"] == answer["port"] and re.search(home.greeting.encode(), spoken(a)) for a, _, _ in answers) and not any(said.get("unknown") or said["source"] == "postfix" and not home.own_postfix and said.get("limits") == (None, None) for said in mine)  # older releases have the same name
             named = named and not any(a["port"] == answer["port"] and re.search(CACHE, b"\n" + spoken(a)) for a, _, _ in answers)  # the library is that of the program in front
             if len(parts) < 2 or not re.search(ready, parts[-2]) or not mine or not named:
                 continue
@@ -596,7 +580,7 @@ def libraries(patches, system, ip, answers, out):
                 seen.add("after")
         said = release(patches, system, source, None, None) if seen and source in patches[system] else None
         if said:
-            (last, first), known = where[system], groups.get(source, said["group"])
+            (last, first), known = home.borders[border], groups.get(source, said["group"])
             same = [v for v in known if (older(last, v) if "after" in seen else older(v, first))]
             groups[source] = same or [v for v in said["group"] if older(last, v)] or known  # services with two libraries: the newer one
     for source, same in groups.items():
@@ -677,22 +661,19 @@ def stem(version):
     return re.sub(r"\+deb\d+u\d+$|(?<=ubuntu\d)\.\d+$|(?<=ubuntu\d\d)\.\d+$", "", plain(version))
 
 
-# How the packages of a release end, after the part that all of them have, and how newer ones for the same release look.
-# Everything else counts as made for another release: there is no end of ways to write that down.
+# How a package of SSH can end that somebody changed. Everything else counts as made for another release: there is no end of
+# ways to write that down.
 CHANGED = r"(?:\+b\d+)?(?:[.+~](?i:(?:fips|esm)\d*|(?:local|ppa)\d?)(?:\.\d+)*)*\Z"
-OWN_SSH = {s: (r"\A(?!.*(?:1[4-9]|2\d)\.(?:04|10)(?!\d))(?:\.\d+)*" + CHANGED, r"\A[^-]+-\d+(?:ubuntu\d+(?:\.\d+)?\.%s|(?:ubuntu[\d.]+)?~bpo%s)(?:\.\d+)*" % (n, n) + CHANGED) for s, n in (("jammy", r"22\.04"), ("noble", r"24\.04"))}
-OWN_SSH.update({s: (r"\A(?:\.\d+)?(?:\+deb%su\d+)?" % n + CHANGED, r"\A[^-]+-\d+(?:\.\d+)*(?:[+~]deb%su\d+|(?:\+deb\d+u\d+)?~bpo%s\+\d+)" % (n, n) + CHANGED) for s, n in (("bookworm", "12"), ("trixie", "13"))})
 
 
 def is_own_ssh(patches, system, version):
     """Whether an SSH package belongs to this release, also when somebody changed it: 3ubuntu0.10+Fips1"""
     begins = {stem(v) for v in patches.get(system, {}).get("openssh", {}).get("versions", [])}
-    return bool(re.search(OWN_SSH[system][1], version)) or any(version.startswith(b) and re.search(OWN_SSH[system][0], version[len(b):]) for b in begins)
+    return bool(re.search(SYSTEMS[system].ssh + CHANGED, version)) or any(version.startswith(b) and re.search(SYSTEMS[system].ssh_end + CHANGED, version[len(b):]) for b in begins)
 
 
 # What in a version names a release. Who builds a package again for another release adds its name at the end, so the last one counts.
 MARK = r"(?i:(?<![a-z0-9])(?:deb(?:ian)?|bpo)\d+|(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)(?:1[4-9]|2\d)\.?(?:04|10)(?!\d)|(?<![a-z])(?:trusty|xenial|bionic|focal|groovy|hirsute|impish|jammy|kinetic|lunar|mantic|noble|oracular|plucky|questing|resolute|stretch|buster|bullseye|bookworm|trixie|forky|sid|kali)(?![a-z])|[._~](?:el|fc)\d+(?![a-z]))"
-OWN_MARKS = {"jammy": r"(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)22\.?04(?!\d)|(?<![a-z])jammy", "noble": r"(?:[.~+_]|[-~+](?:ubuntu|ubu|u)|bpo|ppa|local)24\.?04(?!\d)|(?<![a-z])noble", "bookworm": r"(?<![a-z0-9])(?:deb(?:ian)?|bpo)12(?!\d)|(?<![a-z])bookworm", "trixie": r"(?<![a-z0-9])(?:deb(?:ian)?|bpo)13(?!\d)|(?<![a-z])trixie"}
 
 
 def is_foreign(patches, system, source, version):
@@ -700,7 +681,7 @@ def is_foreign(patches, system, source, version):
     project itself: only a name tells, or "ubuntu" in a version that this release never had."""
     end = version[version.index("-"):]
     if re.search(MARK, end):
-        return not re.search("(?i:" + OWN_MARKS[system] + ")(?!.*" + MARK + ")", end)
+        return not re.search("(?i:" + SYSTEMS[system].mark + ")(?!.*" + MARK + ")", end)
     about = patches.get(system, {}).get(source, {})  # a package that never had a repair is not in the data
     return bool(re.search(r"ubuntu\d", end)) and stem(re.sub(r"(?i)(?:[.+~](?:fips|esm|local|ppa)\d*(?:\.\d+)*)+$", "", version)) not in {stem(v) for v in about.get("versions", [])} and bool(about or source.startswith("php"))
 

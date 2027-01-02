@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
   push:
-    paths: ["data/**", lab/patches.py, lab/test_patches.py, lab/order.py, lab/see.py, .github/workflows/data.yml]
+    paths: ["data/**", "src/systems/**", lab/patches.py, lab/test_patches.py, lab/systems.py, lab/order.py, lab/see.py, .github/workflows/data.yml]
 
 permissions:
   contents: read

@@ -1,5 +1,5 @@
 /* What people read, and the JSON file for other programs (docs/output.md) */
-#include "grelvox.h"
+#include "rules.h"
 
 #include <errno.h>
 #include <math.h>
@@ -48,7 +48,7 @@ static void day(char *to, size_t size, double time, bool exact)
 
 static const char *link_of(const struct said *said)
 {
-	return said->system >= 0 && !strcmp(system_kin[said->system], "debian") ? "https://security-tracker.debian.org/tracker/" : "https://ubuntu.com/security/";
+	return said->system >= 0 && !strcmp(systems[said->system].family, "Debian") ? "https://security-tracker.debian.org/tracker/" : "https://ubuntu.com/security/";
 }
 
 /* A text from a server or from a file can have signs that change the screen. */
@@ -226,6 +226,20 @@ static void print_reason(FILE *to, const struct host *host, bool color)
 	fputc('\n', to);
 }
 
+/* All that are supported: "Ubuntu 22.04 and 24.04, Debian 12 and 13" */
+static void print_systems(FILE *to)
+{
+	for (int i = 0; i < SYSTEMS; i++) {
+		bool first = !i || strcmp(systems[i].family, systems[i - 1].family), last = i + 1 == SYSTEMS || strcmp(systems[i].family, systems[i + 1].family);
+
+		if (first)
+			fprintf(to, "%s%s", i ? ", " : "", systems[i].name);
+		else
+			fprintf(to, "%s%s", last ? " and " : ", ", systems[i].number);
+	}
+	fputc('\n', to);
+}
+
 void print_result(FILE *to, const struct result *result, bool color, bool verbose)
 {
 	const struct host *host = result->host;
@@ -261,7 +275,7 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 		free(said);
 		return;
 	}
-	fprintf(to, "  %s", v->system >= 0 ? system_name[v->system] : "system not known");
+	fprintf(to, "  %s", v->system >= 0 ? systems[v->system].name : "system not known");
 	if (v->has_span) {
 		day(from, sizeof(from), v->from, false);
 		if (v->to < INFINITY)
@@ -305,8 +319,12 @@ void print_result(FILE *to, const struct result *result, bool color, bool verbos
 		}
 	if (maybe)
 		fprintf(to, "  %sMAYBE%s     %zu more CVEs in %zu program%s that do not show enough (-v lists them)\n", color ? colors[W_MAYBE] : "", color ? "\033[0m" : "", maybe, places, places > 1 ? "s" : "");
-	if (!any)
-		fputs(v->system >= 0 && !judged ? "  Nothing could be judged: there is no data for the versions that it shows\n" : v->system >= 0 ? "  No missing update found in what could be judged\n" : v->torn ? "  Nothing could be judged: its services belong to different systems, for example to containers\n" : "  Nothing could be judged: its release is not shown or not clear, or is none of Ubuntu 22.04 and 24.04, Debian 12 and 13\n", to);
+	if (!any && v->system < 0 && !v->torn) {
+		fputs("  Nothing could be judged: its release is not shown or not clear, or is none of ", to);
+		print_systems(to);
+	} else if (!any) {
+		fputs(v->system < 0 ? "  Nothing could be judged: its services belong to different systems, for example to containers\n" : judged ? "  No missing update found in what could be judged\n" : "  Nothing could be judged: there is no data for the versions that it shows\n", to);
+	}
 	if (fixed && (verbose || !any))
 		fprintf(to, "  %zu %sCVE%s probably fixed, if it was updated as a whole\n", fixed, any ? "more " : "", fixed > 1 ? "s are" : " is");
 	if (v->apart)
@@ -444,7 +462,7 @@ void write_json_result(FILE *to, FILE *hosts, const struct result *result, size_
 	fputs(", \"name\": ", hosts);
 	write_words(hosts, host->name && strcmp(host->name, host->ip) ? host->name : NULL);
 	fprintf(hosts, ", \"answered\": %s, \"system\": ", host->alive ? "true" : "false");
-	write_words(hosts, v->system >= 0 ? system_name[v->system] : NULL);
+	write_words(hosts, v->system >= 0 ? systems[v->system].name : NULL);
 	fputs(", \"updated_after\": ", hosts);
 	if (v->has_span)
 		write_time(hosts, v->from);

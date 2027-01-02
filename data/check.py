@@ -2,7 +2,7 @@
 
   python3 -I data/check.py NEW.json.gz [OLD.json.gz]
 
-It has to be of today and to hold all four releases. Compared with the file before, neither a package nor a whole release
+It has to be of today and to hold all releases. Compared with the file before, neither a package nor a whole release
 may lose or change much, because a server that gives half an answer must not make holes look closed. A usual day takes
 away up to three repairs in all four releases together, and changes none. A server that stands still must not bring back
 an older state either: then the newest versions of the packages go back.
@@ -15,14 +15,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+import systems  # noqa: E402
 from order import older  # noqa: E402
 
-RATED = {"jammy": (0.5, 0.5), "noble": (0.5, 0.5), "bookworm": (0, 0.5), "trixie": (0, 0.5)}  # how many of the repairs have at least a word of Ubuntu, and a score
-LEAST = {"jammy": 11500, "noble": 12200, "bookworm": 21900, "trixie": 26300}  # repairs: nine of ten that there were in January 2027
+SYSTEMS = systems.load()
+RATED = {"Ubuntu": (0.5, 0.5), "Debian": (0, 0.5)}  # how many of the repairs have at least a word of Ubuntu, and a score
 NEEDED = ("fixed", "versions", "past", "made", "times", "secure")
 PARTS = (*NEEDED, "pro", "dates", "built")  # the program does not read the others
-KNOWN = {("jammy", "openssh", "CVE-2024-6387"): "1:8.9p1-3ubuntu0.10", ("noble", "openssh", "CVE-2024-6387"): "1:9.6p1-3ubuntu13.3",
-         ("bookworm", "openssh", "CVE-2024-6387"): "1:9.2p1-2+deb12u3"}  # repairs that will never change
 
 
 def entries(about, part):
@@ -55,9 +54,10 @@ def newest(versions):
 
 
 def faults(new, old, today):
-    for (system, source, cve), version in KNOWN.items():
-        if new.get(system, {}).get(source, {}).get("fixed", {}).get(cve) != version:
-            yield "%s is not repaired by %s %s in %s" % (cve, source, version, system)
+    for system, its in SYSTEMS.items():
+        for (source, cve), version in its.repaired.items():
+            if new.get(system, {}).get(source, {}).get("fixed", {}).get(cve) != version:
+                yield "%s is not repaired by %s %s in %s" % (cve, source, version, system)
     date = new.get("about", {}).get("date", "")
     if not (today - datetime.timedelta(days=1)).isoformat() <= date <= today.isoformat():
         yield "it is of %r, not of today" % date
@@ -72,10 +72,10 @@ def faults(new, old, today):
         elif before and last < (datetime.date.fromisoformat(before) - datetime.timedelta(days=3)).isoformat():  # sites can differ by some days
             yield "the last entry from %s is of %r, and was of %r before" % (name, last, before)
         earlier[name] = last < before
-    for system, least in LEAST.items():
+    for system, its in SYSTEMS.items():
         now, before = new.get(system, {}), old.get(system, {})
         behind = [source for source in before.keys() & now.keys() if older(newest(now[source].get("past") or ()), newest(before[source].get("past") or ()))]
-        if len(behind) > (0 if earlier["Ubuntu" if system in ("jammy", "noble") else "Debian"] else 2):
+        if len(behind) > (0 if earlier[its.family] else 2):
             yield "%s: the newest version of %s is gone" % (system, ", ".join(sorted(behind)[:5]))
         zero = [cve for about in now.values() for cve, version in about["fixed"].items() if version.split(":", 1)[-1] in ("", "0")]
         if zero:
@@ -91,7 +91,7 @@ def faults(new, old, today):
             if lost:
                 yield "%s %s: the repair of %s is gone, and its version %s as well" % (system, source, lost[0], before[source]["fixed"][lost[0]])
         repairs = sum(len(about["fixed"]) for about in now.values())
-        if repairs < least:
+        if repairs < its.repairs:
             yield "%s: only %d repairs" % (system, repairs)
         for part in NEEDED:
             if not any(about.get(part) for about in now.values()):
@@ -117,10 +117,10 @@ def faults(new, old, today):
     severity, attacks = new.get("severity", {}), set(new.get("exploited", []))
     if severity.get("CVE-2024-6387") != ["high", 8.1] or "CVE-2023-44487" not in attacks:
         yield "the severity of CVE-2024-6387 is %r, and CVE-2023-44487 is %sin the list of attacks" % (severity.get("CVE-2024-6387"), "" if "CVE-2023-44487" in attacks else "not ")
-    for system, least in RATED.items():
+    for system, its in SYSTEMS.items():
         cves = {cve for about in new.get(system, {}).values() for cve in about["fixed"]}
         for i, name in enumerate(("word", "score")):
-            if sum(severity.get(cve, (None, None))[i] is not None for cve in cves) < least[i] * len(cves):
+            if sum(severity.get(cve, (None, None))[i] is not None for cve in cves) < RATED[its.family][i] * len(cves):
                 yield "%s: too few CVEs have a %s for their severity" % (system, name)
     before = old.get("severity", {})
     gone = sum(any(was is not None and now is None for was, now in zip(before[cve], severity.get(cve, (None, None)))) for cve in before)
@@ -138,7 +138,7 @@ def faults(new, old, today):
 
 def changes(new, old):
     """Each repair that is gone or went back, so that the log tells also what is no fault"""
-    for system in LEAST:
+    for system in SYSTEMS:
         for source, about in sorted(old.get(system, {}).items()):
             now = new.get(system, {}).get(source, {}).get("fixed", {})
             for cve, version in sorted(about["fixed"].items()):
@@ -155,7 +155,7 @@ def main():
         print(change)
     for fault in found[:40]:
         print("WRONG:", fault)
-    print(len(found), "faults.", {system: "%d packages, %d repairs" % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values())) for system in LEAST})
+    print(len(found), "faults.", {system: "%d packages, %d repairs" % (len(new.get(system, {})), sum(len(a["fixed"]) for a in new.get(system, {}).values())) for system in SYSTEMS})
     sys.exit(bool(found))
 
 

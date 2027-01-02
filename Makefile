@@ -1,6 +1,6 @@
 # make            builds grelvox
-# make check      compares the questions with the ones of the lab; with DATA=patches.json also looks at servers on this
-#                 computer, and with ANSWERS="raw.json ..." judges them and compares with lab/see.py
+# make check      compares the questions with the ones of the lab, and what both read from src/systems/; with DATA=patches.json
+#                 also looks at servers on this computer, and with ANSWERS="raw.json ..." judges them and compares with lab/see.py
 # make SAFE=1     builds with checks of every memory access, for tests (after make clean)
 
 PREFIX = /usr/local
@@ -32,6 +32,7 @@ tests/replay: tests/replay.o $(filter-out src/net.o,$(OBJECTS))
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
 
 check: grelvox tests/dump tests/questions tests/replay
+	python3 tests/releases.py tests/dump
 	python3 tests/questions.py tests/questions
 	tests/replay
 ifdef DATA
@@ -53,7 +54,7 @@ install: grelvox
 tests/dump: tests/dump.o $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(ALL_LIBS)
 
-%.o: %.c src/grelvox.h src/rules.h
+%.o: %.c src/grelvox.h src/rules.h $(wildcard src/systems/*.h)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
 clean:

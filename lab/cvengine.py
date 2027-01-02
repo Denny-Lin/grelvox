@@ -13,13 +13,15 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-RELEASES = {"jammy": ("ubuntu", "22.04"), "noble": ("ubuntu", "24.04"), "bookworm": ("debian", "12"), "trixie": ("debian", "13")}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import systems  # noqa: E402
+
 
 
 def main():
     sys.path.insert(0, sys.argv[1])
     from cveFeed import distro
-    patches, out = json.load(open(sys.argv[2])), []
+    patches, out, releases = json.load(open(sys.argv[2])), [], systems.load()
     for host in ET.parse(os.path.join(sys.argv[3], "nmap.xml")).getroot().iter("host"):
         for port in host.iter("port"):
             service = port.find("service")
@@ -30,12 +32,12 @@ def main():
             cpes = [c.text for c in service.iter("cpe")]
             info = distro.parse_distro(service.get("product", ""), service.get("version", ""), service.get("extrainfo", ""), cpes, scripts.get("banner", ""))
             rows = {}
-            for system, (family, release) in RELEASES.items():
-                about = patches[system].get(info["package"], {}) if family == info["distro"] else {}
+            for system, its in releases.items():
+                about = patches[system].get(info["package"], {}) if its.family.lower() == info["distro"] else {}
                 for cve, fix in about.get("fixed", {}).items():
-                    rows.setdefault(cve, []).append({"release": release, "fixed_version": fix, "status": "fixed"})
+                    rows.setdefault(cve, []).append({"release": its.number, "fixed_version": fix, "status": "fixed"})
                 for cve in about.get("open", []):
-                    rows.setdefault(cve, []).append({"release": release, "fixed_version": "", "status": "vulnerable"})
+                    rows.setdefault(cve, []).append({"release": its.number, "fixed_version": "", "status": "vulnerable"})
             said = {}
             for cve in named | set(rows):
                 status = distro.judge(info, rows.get(cve, []))[0]

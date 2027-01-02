@@ -12,12 +12,15 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+import systems
+
 sys.path.insert(0, sys.argv[1])
 import distro_cve  # noqa: E402
 
 enricher = distro_cve.DistroCveEnricher(os.path.abspath("work/ragnar-cache"))
 if len(sys.argv) > 3:
-    patches = {s: p for s, p in json.load(open(sys.argv[3])).items() if s in ("jammy", "noble")}
+    ubuntu = [code for code, about in systems.load().items() if about.family == "Ubuntu"]
+    patches = {s: p for s, p in json.load(open(sys.argv[3])).items() if s in ubuntu}
     for cve in set(re.findall(r"CVE-\d+-\d+", open(sys.argv[2]).read())):
         packages = {}
         for system, sources in patches.items():
